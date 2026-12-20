@@ -269,6 +269,17 @@ begin
   Doc.DefaultAttrs := a;
 
   Doc.DefineSampleStyles;               { the styles a helper program of MKWrite uses }
+  { the Bible Quote of a helper, made for a slide: large and centred }
+  if Doc.FindStyle('Bible Quote', i) then
+  begin
+    s := Doc.StyleAt(i);
+    s.Char.Has := s.Char.Has + [cfSize];
+    s.Char.SizeHalfPt := 72;
+    s.Para.Has := s.Para.Has + [pfAlign, pfAfter];
+    s.Para.V.Align := pgCenter;
+    s.Para.V.SpaceAfter := 240;
+    Doc.DefineStyle(s);
+  end;
 
   Para('Title', 'Normal', 'title', 88, pgCenter, True, True, 0, 0);
   Para('Subtitle', 'Normal', 'subtitle', 56, pgCenter, True, False, 0, 0);

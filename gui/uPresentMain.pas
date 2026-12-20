@@ -8,10 +8,13 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg;
+
+const
+  HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
+  TCmd = (cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmPicture,
@@ -40,6 +43,10 @@ type
     FNotes: TMemo;
     FNotesSplit: TSplitter;
     FNotesPushed: Boolean;
+    FHelpers: array of THelperInfo;
+    FHelperKeys, FHelperCmds: TStringList;
+    FSplitOpt: TSplitOptions;
+    FNotice: string;
     FTabBar: TFlatTabs;
     FStatus: TFlatStatus;
     FSorter: TSlideSorter;
@@ -49,6 +56,14 @@ type
     FTabs: TList;
     FCur: Integer;
     FSyncing: Boolean;
+    procedure LoadHelpers;
+    function HelpersPath: string;
+    procedure AddHelperMenu;
+    procedure RunHelperAction(HelperIdx, ActionIdx: Integer; Edit: Boolean);
+    procedure EditHelperText;
+    procedure ManageHelpers;
+    function HelperKeyCheck(const Combo, Who: string): string;
+    procedure HelperWait;
     procedure BuildMenus;
     procedure BuildToolbar;
     procedure Run(Cmd: TCmd);
@@ -190,6 +205,8 @@ begin
   FNotesSplit.Top := 8000;
   FNotesSplit.Height := S_(4);
   FNotesSplit.MinSize := S_(40);
+  FSplitOpt := DefaultSplitOptions;
+  LoadHelpers;
   BuildMenus;
   OnCloseQuery := @DoClose;
   NewTab(TDeck.Create, '');
@@ -339,6 +356,7 @@ begin
   Item('Distribute Vertically', cmDistV);
   FMenu.AddSep;
   Item('Reset to Layout Position', cmResetPlace);
+  AddHelperMenu;
   FMenu.AddMenu('View', 'V');
   Item('Dark Theme', cmDark);
 end;
@@ -379,6 +397,12 @@ end;
 
 procedure TMainForm.MenuCommand(Cmd: Integer);
 begin
+  if Cmd >= HelperCmdBase then
+  begin
+    RunHelperAction((Cmd - HelperCmdBase) div 100, (Cmd - HelperCmdBase) mod 100, False);
+    FCanvas.SetFocus;
+    Exit;
+  end;
   Run(TCmd(Cmd));
 end;
 
@@ -636,6 +660,7 @@ var
 begin
   t := Tab;
   if t = nil then Exit;
+  FNotice := '';
   ed := t.Ed;
   { text editing has its own undo: the frame under the caret first }
   if Ord(Cmd) >= Ord(cmLayoutBase) then
@@ -786,6 +811,8 @@ begin
     cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;
     cmBackward: begin ed.Backward; t.Modified := True; UpdateAll; end;
     cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;
+    cmHelperEdit: EditHelperText;
+    cmHelperManage: ManageHelpers;
     cmAutofit: begin ed.SetAutofit(not ed.AutofitOn); t.Modified := True; UpdateAll; end;
     cmSelectAll: begin FCanvas.EndEdit; ed.SelectAll; FCanvas.Refresh; end;
     cmAlignL: begin ed.AlignSelected(amLeft); t.Modified := True; UpdateAll; end;
@@ -880,6 +907,7 @@ begin
   if t = nil then Exit;
   s := 'Slide ' + IntToStr(t.Ed.SlideIndex + 1) + ' of ' + IntToStr(t.Deck.SlideCount);
   if t.Ed.CurrentSlide <> nil then s := s + '   ' + t.Ed.CurrentSlide.Layout;
+  if FNotice <> '' then s := s + '   -   ' + FNotice;
   FStatus.LeftText := s;
   FStatus.RightText := Format('%.0f x %.0f mm', [t.Deck.Width / 100, t.Deck.Height / 100]);
 end;
@@ -929,6 +957,261 @@ begin
   Tab.Modified := True;
   UpdateAll;
   FCanvas.SetFocus;
+end;
+
+{ ===================================================================== helpers }
+
+function TMainForm.HelpersPath: string;
+begin
+  Result := GetAppConfigDir(False) + 'helpers.txt';
+end;
+
+procedure TMainForm.HelperWait;
+begin
+  Application.ProcessMessages;
+end;
+
+procedure TMainForm.LoadHelpers;
+var
+  i: Integer;
+  info: THelperInfo;
+  err: string;
+begin
+  HelperProgram := 'mkpresent';
+  FHelperKeys := TStringList.Create;
+  FHelperCmds := TStringList.Create;
+  SetLength(FHelpers, 0);
+  try
+    ReadHelperConfig(HelpersPath, FHelperCmds, FHelperKeys);
+  except
+    Exit;
+  end;
+  for i := 0 to FHelperCmds.Count - 1 do
+    if DescribeHelper(FHelperCmds[i], info, err) and (Length(info.Actions) > 0) and (Length(FHelpers) < 20) then
+    begin
+      SetLength(FHelpers, Length(FHelpers) + 1);
+      FHelpers[High(FHelpers)] := info;
+    end;
+end;
+
+function KeyOwner(const Keys: TStringList; const Owner: string): string;
+var
+  i, k: Integer;
+begin
+  Result := '';
+  for i := 0 to Keys.Count - 1 do
+  begin
+    k := Pos('|', Keys[i]);
+    if (k > 0) and (Copy(Keys[i], k + 1, MaxInt) = Owner) then Exit(Copy(Keys[i], 1, k - 1));
+  end;
+end;
+
+procedure TMainForm.AddHelperMenu;
+var
+  h, a, cmd: Integer;
+  combo: string;
+  vk: Word;
+  sh: TShiftState;
+begin
+  FMenu.AddMenu('Helpers', 'P');
+  if (Length(FHelpers) = 0) and (FHelperCmds.Count = 0) then
+  begin
+    FMenu.AddItem('Helper Programs...', Ord(cmHelperManage));
+    Exit;
+  end;
+  for h := 0 to High(FHelpers) do
+    for a := 0 to Min(99, High(FHelpers[h].Actions)) do
+    begin
+      vk := 0;
+      sh := [];
+      combo := KeyOwner(FHelperKeys, FHelpers[h].Name + '/' + FHelpers[h].Actions[a].Id);
+      if combo = '' then combo := FHelpers[h].Actions[a].Key;
+      if (combo <> '') and ParseShortcut(combo, vk, sh) and FMenu.FindShortcut(vk, sh, cmd) then vk := 0;
+      if (combo <> '') and (vk = 0) then sh := [];
+      FMenu.AddItem(FHelpers[h].Actions[a].Caption, HelperCmdBase + h * 100 + a, vk, sh);
+    end;
+  FMenu.AddSep;
+  FMenu.AddItem('Edit Helper Text...', Ord(cmHelperEdit));
+  FMenu.AddItem('Helper Programs...', Ord(cmHelperManage));
+end;
+
+function TMainForm.HelperKeyCheck(const Combo, Who: string): string;
+var
+  vk: Word;
+  sh: TShiftState;
+  cmd, h, a: Integer;
+begin
+  Result := '';
+  if not ParseShortcut(Combo, vk, sh) then Exit('not a key; use Ctrl, Alt or Shift with a letter, digit or F1-F12');
+  if FMenu.FindShortcut(vk, sh, cmd) then
+  begin
+    for h := 0 to High(FHelpers) do
+      for a := 0 to High(FHelpers[h].Actions) do
+        if (cmd = HelperCmdBase + h * 100 + a) and (FHelpers[h].Name + '/' + FHelpers[h].Actions[a].Id = Who) then Exit;
+    Exit('already used by a menu item');
+  end;
+  if (sh = [ssCtrl]) and (vk in [VK_C, VK_V, VK_X, VK_Z, VK_A, VK_Q]) then Exit('a standard editing key');
+end;
+
+{ run an action: new slides (or text in the frame being edited), or (Edit) again on what it inserted }
+procedure TMainForm.RunHelperAction(HelperIdx, ActionIdx: Integer; Edit: Boolean);
+var
+  res: THelperResult;
+  info: THelperInfo;
+  mode, src, layouts: string;
+  first, last, cnt, k: Integer;
+  t: TDeckTab;
+  doc: TRichDoc;
+  names: TStringList;
+  m: TMaster;
+  slideInfo: string;
+  fs, ls: Integer;
+begin
+  if (HelperIdx < 0) or (HelperIdx > High(FHelpers)) then Exit;
+  info := FHelpers[HelperIdx];
+  if (ActionIdx < 0) or (ActionIdx > High(info.Actions)) then Exit;
+  t := Tab;
+  if t = nil then Exit;
+  CloseFlatPopups;
+  mode := 'new';
+  src := '';
+  first := 0;
+  last := -1;
+  fs := 0;
+  ls := -1;
+  doc := FCanvas.EditDoc;
+  if Edit then
+  begin
+    mode := 'edit';
+    if doc <> nil then
+    begin
+      SourceRange(doc, FCanvas.CaretPara, first, last);
+      src := doc.ParaSource(FCanvas.CaretPara);
+    end
+    else if not SourceSlideRange(t.Deck, t.Ed.SlideIndex, fs, ls, src) then
+    begin
+      FNotice := 'This slide has no text from a helper';
+      UpdateStatus;
+      Exit;
+    end;
+  end;
+  { which layouts there are, for a helper that chooses its own }
+  layouts := '';
+  m := t.Deck.Masters[0];
+  for k := 0 to High(m.Layouts) do
+  begin
+    if k > 0 then layouts := layouts + ',';
+    layouts := layouts + '"' + m.Layouts[k].Name + '"';
+  end;
+  slideInfo := '{"index":' + IntToStr(t.Ed.SlideIndex) + ',"layouts":[' + layouts + ']}';
+  HelperSlideInfo := slideInfo;
+  Screen.Cursor := crHourGlass;
+  try
+    if not RunHelper(t.Deck.Styles, info, info.Actions[ActionIdx].Id, mode, FCanvas.SelectionText, src, @HelperWait, res) then
+    begin
+      if res.Error <> '' then ShowMessage(info.Name + ': ' + res.Error);
+      Exit;
+    end;
+  finally
+    Screen.Cursor := crDefault;
+    HelperSlideInfo := '';
+  end;
+  if res.Cancelled then Exit;
+  t.Deck.SyncStyles;
+  if (doc <> nil) and (Length(res.Paras) > 0) then
+  begin
+    { into the frame being edited }
+    if FCanvas.InsertHelperParas(res.Paras, first, last - first + 1) then t.Modified := True;
+  end
+  else
+  begin
+    FCanvas.EndEdit;
+    if not Edit then
+    begin
+      names := TStringList.Create;
+      try
+        for k := 0 to High(m.Layouts) do names.Add(m.Layouts[k].Name);
+        if (Length(res.Slides) = 0) and (Length(res.Paras) > 1) then
+          if not SplitDialog(Self, FSplitOpt, names) then Exit;
+      finally
+        names.Free;
+      end;
+    end;
+    t.Ed.Push;
+    if Edit then
+    begin
+      { the slides of the passage are made again where they were }
+      for k := ls downto fs do t.Deck.DeleteSlide(k);
+      cnt := 0;
+      if not InsertHelperSlides(t.Deck, fs, res, FSplitOpt, cnt) then Exit;
+      t.Ed.SlideIndex := fs;
+    end
+    else
+    begin
+      if not InsertHelperSlides(t.Deck, t.Ed.SlideIndex + 1, res, FSplitOpt, cnt) then Exit;
+      t.Ed.SlideIndex := t.Ed.SlideIndex + 1;
+    end;
+    t.Modified := True;
+  end;
+  FNotice := 'Inserted by ' + info.Name;
+  if res.Notice <> '' then FNotice := res.Notice;
+  UpdateAll;
+end;
+
+procedure TMainForm.EditHelperText;
+var
+  src, h, a, d: string;
+  i, j, f, l: Integer;
+  doc: TRichDoc;
+begin
+  src := '';
+  doc := FCanvas.EditDoc;
+  if doc <> nil then src := doc.ParaSource(FCanvas.CaretPara)
+  else SourceSlideRange(Tab.Deck, Tab.Ed.SlideIndex, f, l, src);
+  if not ParseSource(src, h, a, d) then
+  begin
+    FNotice := 'There is no text from a helper here';
+    UpdateStatus;
+    Exit;
+  end;
+  for i := 0 to High(FHelpers) do
+    if FHelpers[i].Name = h then
+      for j := 0 to High(FHelpers[i].Actions) do
+        if FHelpers[i].Actions[j].Id = a then
+        begin
+          if not FHelpers[i].Actions[j].CanEdit then begin FNotice := 'That helper cannot edit its text again'; UpdateStatus; Exit; end;
+          RunHelperAction(i, j, True);
+          Exit;
+        end;
+  FNotice := 'The helper "' + h + '" is not set up on this computer (Helpers > Helper Programs...)';
+  UpdateStatus;
+end;
+
+procedure TMainForm.ManageHelpers;
+var
+  cmds, keys: TStringList;
+begin
+  CloseFlatPopups;
+  cmds := TStringList.Create;
+  keys := TStringList.Create;
+  try
+    cmds.Assign(FHelperCmds);
+    keys.Assign(FHelperKeys);
+    if HelperDialog(Self, cmds, keys, @HelperKeyCheck) then
+    begin
+      try
+        ForceDirectories(ExtractFilePath(HelpersPath));
+        WriteHelperConfig(HelpersPath, cmds, keys);
+        FNotice := 'Helpers saved: they appear in the Helpers menu the next time mkpresent starts';
+      except
+        on E: Exception do ShowMessage('Could not save the helpers: ' + E.Message);
+      end;
+    end;
+  finally
+    cmds.Free;
+    keys.Free;
+  end;
+  UpdateStatus;
 end;
 
 procedure TMainForm.FillStyleBox;

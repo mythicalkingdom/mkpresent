@@ -256,3 +256,16 @@ needs a single frame.
 
 Not yet: grouping (objects that stay together), rotation, autofit (text that does not fit overflows), sections,
 helpers menu, character style combo, paste of pictures from the clipboard.
+
+
+## Phase 4 (in progress)
+
+**Helpers (built).** Helpers menu as in MKWrite (same `helpers.txt` format, in mkpresent's config directory, Helper
+Programs... dialog now in mkgui). `uSlideHelper` turns an answer into slides: paragraphs are spread as chosen in the Insert
+as Slides dialog (one slide / one per paragraph / N per slide, with a layout), a reply with `slides` decides its own. In a
+text frame being edited the paragraphs go into the frame at the caret. Edit Helper Text finds the slides of the passage by
+their helper source (kept in the ODP) and makes them again. mkdoc `uHelper` has the additive `program`/`slide` request
+fields and the `slides` reply (docs/HELPERS.md in mkwrite).
+
+**Still to do:** masters and layouts editor (a layout is edited as a slide of placeholders; dragging writes the fractions),
+theme (palette of named colours and two fonts, styles that refer to theme colours), text on master pages.

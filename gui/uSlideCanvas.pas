@@ -82,6 +82,11 @@ type
     function ApplyAlign(A: TParaAlign): Boolean;
     function AttrsAtCaret(out A: TCharAttrs): Boolean;
     function ParaStyleAtCaret: string;
+    { helpers: the text frame being edited, where the caret is, and putting a helper's paragraphs in it }
+    function EditDoc: TRichDoc;
+    function CaretPara: Integer;
+    function SelectionText: string;
+    function InsertHelperParas(const Paras: TParaArray; EditFirst, EditCount: Integer): Boolean;
     procedure Clip(Op: Char);                 { 'c' copy, 'x' cut, 'v' paste: text while editing, else objects }
     property OnFormatState: TNotifyEvent read FOnFormat write FOnFormat;
   end;
@@ -562,6 +567,65 @@ begin
   o := TextTarget;
   if o = nil then Exit;
   if FEditObj <> nil then Result := o.Text.ParaStyleName(FCaret.Para) else Result := o.Text.ParaStyleName(0);
+end;
+
+function TSlideCanvas.EditDoc: TRichDoc;
+begin
+  if FEditObj <> nil then Result := FEditObj.Text else Result := nil;
+end;
+
+function TSlideCanvas.CaretPara: Integer;
+begin
+  if FEditObj <> nil then Result := FCaret.Para else Result := -1;
+end;
+
+function TSlideCanvas.SelectionText: string;
+var
+  a, b: TDocPos;
+begin
+  Result := '';
+  if HasSel then
+  begin
+    OrderedSel(a, b);
+    Result := UTF8Encode(FEditObj.Text.GetText(a, b));
+  end;
+end;
+
+function TSlideCanvas.InsertHelperParas(const Paras: TParaArray; EditFirst, EditCount: Integer): Boolean;
+var
+  doc: TRichDoc;
+  first: Integer;
+begin
+  Result := False;
+  if (FEditObj = nil) or (Length(Paras) = 0) then Exit;
+  doc := FEditObj.Text;
+  doc.BeginGroup;
+  try
+    if EditCount > 0 then
+    begin
+      first := EditFirst;
+      doc.ReplaceBlock(first, EditCount, Paras);
+    end
+    else
+    begin
+      if HasSel then DeleteSel;
+      first := FCaret.Para;
+      if doc.ParaLength(first) = 0 then doc.ReplaceBlock(first, 1, Paras)
+      else
+      begin
+        first := first + 1;
+        doc.ReplaceBlock(first, 0, Paras);
+      end;
+    end;
+  finally
+    doc.EndGroup;
+  end;
+  FCaret := doc.Clamp(DocPos(first + Length(Paras) - 1, MaxInt));
+  FAnchor := FCaret;
+  FFlValid := False;
+  Notify;
+  DiscardBitmap;
+  Result := True;
 end;
 
 procedure TSlideCanvas.Clip(Op: Char);
