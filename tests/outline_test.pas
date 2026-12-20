@@ -80,7 +80,8 @@ begin
 end;
 
 var
-  d, d2: TDeck;
+  d, d2, dd: TDeck;
+  ds: TSlide;
   w: TStringList;
   opt: TOutlineOptions;
   s: TSlide;
@@ -210,5 +211,19 @@ begin
     d.Free;
   end;
   w.Free;
+  { fields: the number is left out of an outline, the date is written as today's }
+  dd := TDeck.Create;
+  try
+    ds := dd.AddSlide('Default', 'Title and Body');
+    dd.SetText(ds.FindPlaceholder('title', 0), 'Fields', 'Title');
+    dd.SetText(ds.FindPlaceholder('body', 0), 'Today is ', 'Body 1');
+    ds.FindPlaceholder('body', 0).Text.InsertField(DocPos(0, 9), fkDate, EmptyFormat);
+    ds.FindPlaceholder('body', 0).Text.InsertField(DocPos(0, 10), fkPage, EmptyFormat);
+    md := ExportOutline(dd);
+    Check(Pos(FormatDateTime('d mmmm yyyy', Date), md) > 0, 'the date in the outline: ' + md);
+    Check(Pos('#', Copy(md, 3, MaxInt)) = 0, 'no placeholder character of a field in the outline: ' + md);
+  finally
+    dd.Free;
+  end;
   if fails = 0 then WriteLn('outline_test: all passed') else begin WriteLn('outline_test: ', fails, ' FAILED'); Halt(1); end;
 end.

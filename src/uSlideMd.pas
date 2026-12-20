@@ -623,6 +623,9 @@ begin
   begin
     r := Doc.Run(Para, j);
     t := UTF8Encode(r.Text);
+    { a field has no text of its own in an outline: the number is left out, the date is today's }
+    if r.Fmt.Field = fkDate then t := FormatDateTime('d mmmm yyyy', Date)
+    else if r.Fmt.Field <> fkNone then t := '';
     st := r.Fmt.Style;
     if SkipRef and SameText(st, RefStyle) then begin Ref := Trim(t); Continue; end;
     if t = '' then Continue;

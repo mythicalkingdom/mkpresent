@@ -8,13 +8,13 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
@@ -385,6 +385,7 @@ begin
   Item('Ellipse', cmEllipse);
   Item('Picture...', cmPicture);
   FMenu.AddSep;
+  Item('Header and Footer...', cmHeaderFooter);
   Item('Slide Number', cmFieldNumber);
   Item('Date', cmFieldDate);
   FMenu.AddMenu('Arrange', 'A');
@@ -773,6 +774,7 @@ var
   ed: TDeckEditor;
   nt: TDeckTheme;
   cc, cc2: TColorChoice;
+  fc: TFooterChoice;
   d: TOpenDialog;
   sd: TSaveDialog;
   nd: TDeck;
@@ -982,6 +984,22 @@ begin
         begin
           ed.Push;
           t.Deck.ApplyStyleSheet(sheet, renames);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
+    cmHeaderFooter:
+      if (t.Session <> nil) or (ed.CurrentSlide = nil) then FNotice := 'Not in the master view'
+      else
+      begin
+        FCanvas.EndEdit;
+        CloseFlatPopups;
+        t.Deck.FooterItems(ed.CurrentSlide, fc.Number, fc.Date, fc.Footer, fc.FooterText);
+        fc.AllSlides := False;
+        if FooterDialog(Self, t.Deck.LayoutHas(ed.CurrentSlide, 'number'), t.Deck.LayoutHas(ed.CurrentSlide, 'date'),
+          t.Deck.LayoutHas(ed.CurrentSlide, 'footer'), fc) then
+        begin
+          ed.HeaderFooter(fc.Number, fc.Date, fc.Footer, fc.FooterText, fc.AllSlides);
           t.Modified := True;
           UpdateAll;
         end;

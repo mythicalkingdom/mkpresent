@@ -187,6 +187,7 @@ begin
     o.PhIndex := pd.Index;
     o.Name := pd.Kind;
     o.Anchor := pd.Anchor;
+    o.PlaceOptional := pd.Optional;
     o.Autofit := True;
     o.HasGeom := True;
     o.Geom := FScratch.FracToRect(pd.Geom);
@@ -352,6 +353,7 @@ begin
   Result := TSlideObject.Create(okText);
   Result.Placeholder := Kind;
   Result.PhIndex := idx;
+  Result.PlaceOptional := (Kind = 'footer') or (Kind = 'number') or (Kind = 'date');
   Result.Name := Kind;
   Result.Autofit := True;
   Result.HasGeom := True;
@@ -407,7 +409,7 @@ begin
           Round(r.W * FracOne / FScratch.Width), Round(r.H * FracOne / FScratch.Height));
         if (o.Text <> nil) and (o.Text.ParaCount > 0) then pd.Style := o.Text.ParaStyleName(0) else pd.Style := 'Normal';
         pd.Anchor := o.Anchor;
-        FMaster.AddPlace(li, pd.Kind, pd.Index, pd.Geom.L, pd.Geom.T, pd.Geom.W, pd.Geom.H, pd.Style, pd.Anchor);
+        FMaster.AddPlace(li, pd.Kind, pd.Index, pd.Geom.L, pd.Geom.T, pd.Geom.W, pd.Geom.H, pd.Style, pd.Anchor, o.PlaceOptional);
       end;
     end;
     { the slides that use a layout that was renamed follow it; those whose layout is gone take the first one }

@@ -536,7 +536,7 @@ begin
         Result := Result + ' presentation:placeholder="true" mkp:ph="' + XmlEsc(pd.Kind, True) + '" mkp:phindex="' + IntToStr(pd.Index) + '"' +
           ' mkp:fl="' + IntToStr(pd.Geom.L) + '" mkp:ft="' + IntToStr(pd.Geom.T) + '" mkp:fw="' + IntToStr(pd.Geom.W) +
           '" mkp:fh="' + IntToStr(pd.Geom.H) + '" mkp:style="' + XmlEsc(pd.Style, True) + '" mkp:anchor="' + AnchorStr(pd.Anchor) +
-          '"><draw:text-box/></draw:frame>';
+          '"' + IfThen(pd.Optional, ' mkp:optional="1"', '') + '><draw:text-box/></draw:frame>';
       end;
       Result := Result + '</style:master-page>';
     end;
@@ -1080,6 +1080,7 @@ var
                 StrToIntDef(Attr(f, 'mkp:fw'), 0), StrToIntDef(Attr(f, 'mkp:fh'), 0));
               pdef.Style := Attr(f, 'mkp:style');
               pdef.Anchor := ParseAnchor(Attr(f, 'mkp:anchor'));
+              pdef.Optional := Attr(f, 'mkp:optional') = '1';
             end
             else
             begin

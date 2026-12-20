@@ -43,6 +43,7 @@ type
     Geom: TFracRect;
     Style: string;              { the paragraph style new text in it gets }
     Anchor: TVAnchor;
+    Optional: Boolean;          { not on a new slide: Insert > Header and Footer puts it there (the number and the date always are) }
   end;
   TPlaceholderArray = array of TPlaceholderDef;
 
@@ -56,6 +57,7 @@ type
   public
     Kind: TObjKind;
     Name: string;
+    PlaceOptional: Boolean;     { in the master view: the place is Optional }
     Placeholder: string;        { '' = not a placeholder }
     PhIndex: Integer;
     HasGeom: Boolean;           { true: Geom is used; a placeholder that has none follows its layout }
@@ -107,7 +109,7 @@ type
     function FindLayout(const LName: string; out Idx: Integer): Boolean;
     function AddLayout(const LName: string): Integer;
     procedure AddPlace(LayoutIdx: Integer; const PKind: string; PIndex: Integer; L, T, W, H: Integer;
-      const PStyle: string; PAnchor: TVAnchor = vaTop);
+      const PStyle: string; PAnchor: TVAnchor = vaTop; POptional: Boolean = False);
   end;
 
   TSlide = class
@@ -187,6 +189,12 @@ type
     { give a frame the deck's sheet and default font; M: the master of its slide, whose text colour then applies }
     procedure PrepareFrame(O: TSlideObject; M: TMaster = nil);
     procedure PrepareDoc(D: TRichDoc; M: TMaster = nil);   { the same for any text document of the deck (notes) }
+    function MakePlaceholder(M: TMaster; const PD: TPlaceholderDef): TSlideObject;     { a frame for a place of a layout }
+    { the number, the date and the footer of a slide: which of them it shows (those that its layout has a place for);
+      FooterText '' leaves the text of the footer as it is }
+    procedure SetFooterItems(S: TSlide; Number, Date, Footer: Boolean; const FooterText: string);
+    procedure FooterItems(S: TSlide; out Number, Date, Footer: Boolean; out FooterText: string);
+    function LayoutHas(S: TSlide; const Kind: string): Boolean;
     procedure SyncSlide(S: TSlide);                          { the frames of one slide, with the text colour of its master }
     { width of the text in a frame, in twips }
     function FrameTextWidthTw(S: TSlide; O: TSlideObject): Integer;
@@ -200,6 +208,7 @@ var
   { the slide being drawn: text on the master is the same for every slide, but the slide number field in it is not }
   FieldSlide: TSlide = nil;
 
+function IsOptionalPlace(const PD: TPlaceholderDef): Boolean;
 function DefaultTheme: TDeckTheme;
 function ThemeColorName(I: Integer): string;
 function Rect100(X, Y, W, H: Integer): TRect100;
@@ -426,7 +435,7 @@ begin
 end;
 
 procedure TMaster.AddPlace(LayoutIdx: Integer; const PKind: string; PIndex: Integer; L, T, W, H: Integer;
-  const PStyle: string; PAnchor: TVAnchor);
+  const PStyle: string; PAnchor: TVAnchor; POptional: Boolean);
 var
   n: Integer;
 begin
@@ -439,6 +448,7 @@ begin
     Geom := Frac(L, T, W, H);
     Style := PStyle;
     Anchor := PAnchor;
+    Optional := POptional;
   end;
 end;
 
@@ -472,6 +482,14 @@ end;
 
 { ===================================================================== the deck }
 
+{ the date at the left, the footer in the middle and the number at the right, along the bottom }
+procedure AddFooterPlaces(M: TMaster; L: Integer);
+begin
+  M.AddPlace(L, 'date', 0, 500, 9300, 2500, 550, 'Footer', vaMiddle, True);
+  M.AddPlace(L, 'footer', 0, 3300, 9300, 3400, 550, 'Footer', vaMiddle, True);
+  M.AddPlace(L, 'number', 0, 8000, 9300, 1500, 550, 'Footer', vaMiddle, True);
+end;
+
 constructor TDeck.Create;
 var
   m: TMaster;
@@ -493,12 +511,16 @@ begin
   m.AddPlace(l, 'subtitle', 0, 1500, 5700, 7000, 1800, 'Subtitle', vaTop);
   l := m.AddLayout('Title and Body');
   m.AddPlace(l, 'title', 0, 500, 500, 9000, 1700, 'Title', vaMiddle);
-  m.AddPlace(l, 'body', 0, 500, 2400, 9000, 7000, 'Body 1', vaTop);
+  m.AddPlace(l, 'body', 0, 500, 2400, 9000, 6700, 'Body 1', vaTop);
+  AddFooterPlaces(m, l);
   l := m.AddLayout('Scripture');
   m.AddPlace(l, 'body', 0, 800, 1200, 8400, 7000, 'Scripture', vaMiddle);
   m.AddPlace(l, 'footer', 0, 800, 8500, 8400, 900, 'Caption', vaMiddle);
+  m.AddPlace(l, 'number', 0, 8000, 9300, 1500, 550, 'Footer', vaMiddle);
+  m.AddPlace(l, 'date', 0, 500, 9300, 2500, 550, 'Footer', vaMiddle);
   l := m.AddLayout('Lyrics');
-  m.AddPlace(l, 'body', 0, 500, 700, 9000, 8600, 'Lyric', vaMiddle);
+  m.AddPlace(l, 'body', 0, 500, 700, 9000, 8400, 'Lyric', vaMiddle);
+  AddFooterPlaces(m, l);
   m.AddLayout('Blank');
 end;
 
@@ -657,6 +679,74 @@ begin
   for j := 0 to S.Objects.Count - 1 do PrepareFrame(TSlideObject(S.Objects[j]), m);
 end;
 
+function TDeck.LayoutHas(S: TSlide; const Kind: string): Boolean;
+var
+  p: TPlaceholderDef;
+  m: TMaster;
+  li, i: Integer;
+begin
+  Result := False;
+  m := FindMaster(S.Master);
+  if (m = nil) or not m.FindLayout(S.Layout, li) then Exit;
+  for i := 0 to High(m.Layouts[li].Places) do
+  begin
+    p := m.Layouts[li].Places[i];
+    if (p.Kind = Kind) and (p.Index = 0) then Exit(True);
+  end;
+end;
+
+procedure TDeck.SetFooterItems(S: TSlide; Number, Date, Footer: Boolean; const FooterText: string);
+const
+  Kinds: array[0..2] of string = ('number', 'date', 'footer');
+var
+  m: TMaster;
+  li, i, k: Integer;
+  want: Boolean;
+  o: TSlideObject;
+  pd: TPlaceholderDef;
+begin
+  m := FindMaster(S.Master);
+  if (m = nil) or not m.FindLayout(S.Layout, li) then Exit;
+  for k := 0 to 2 do
+  begin
+    case k of
+      0: want := Number;
+      1: want := Date;
+    else want := Footer;
+    end;
+    pd := Default(TPlaceholderDef);
+    pd.Kind := '';
+    for i := 0 to High(m.Layouts[li].Places) do
+      if (m.Layouts[li].Places[i].Kind = Kinds[k]) and (m.Layouts[li].Places[i].Index = 0) then pd := m.Layouts[li].Places[i];
+    if pd.Kind = '' then Continue;
+    o := S.FindPlaceholder(Kinds[k], 0);
+    if want and (o = nil) then
+    begin
+      o := MakePlaceholder(m, pd);
+      S.Objects.Add(o);
+    end
+    else if (not want) and (o <> nil) then
+    begin
+      S.Objects.Remove(o);
+      o := nil;
+    end;
+    if want and (k = 2) and (o <> nil) and (FooterText <> '') then SetText(o, FooterText, pd.Style);
+  end;
+  SyncSlide(S);
+end;
+
+procedure TDeck.FooterItems(S: TSlide; out Number, Date, Footer: Boolean; out FooterText: string);
+var
+  o: TSlideObject;
+begin
+  Number := S.FindPlaceholder('number', 0) <> nil;
+  Date := S.FindPlaceholder('date', 0) <> nil;
+  o := S.FindPlaceholder('footer', 0);
+  Footer := o <> nil;
+  FooterText := '';
+  if (o <> nil) and (o.Text <> nil) and not o.Text.IsEmpty then FooterText := UTF8Encode(o.Text.ParaText(0));
+end;
+
 procedure TDeck.SyncStyles;
 var
   i, j: Integer;
@@ -680,12 +770,32 @@ begin
   O.Text.ClearUndo;
 end;
 
+function IsOptionalPlace(const PD: TPlaceholderDef): Boolean;
+begin
+  Result := PD.Optional or (PD.Kind = 'number') or (PD.Kind = 'date');
+end;
+
+function TDeck.MakePlaceholder(M: TMaster; const PD: TPlaceholderDef): TSlideObject;
+begin
+  Result := TSlideObject.Create(okText);
+  Result.Placeholder := PD.Kind;
+  Result.PhIndex := PD.Index;
+  Result.Anchor := PD.Anchor;
+  Result.PlaceOptional := PD.Optional;
+  Result.Autofit := True;
+  Result.Name := PD.Kind;
+  PrepareFrame(Result, M);
+  Result.Text.SetParaStyle(0, 0, PD.Style);
+  { the number and the date of a slide are fields, so they are right on every slide }
+  if PD.Kind = 'number' then Result.Text.InsertField(DocPos(0, 0), fkPage, EmptyFormat)
+  else if PD.Kind = 'date' then Result.Text.InsertField(DocPos(0, 0), fkDate, EmptyFormat);
+  Result.Text.ClearUndo;
+end;
+
 function TDeck.AddSlide(const MasterName, LayoutName: string; Index: Integer): TSlide;
 var
   m: TMaster;
   li, i: Integer;
-  o: TSlideObject;
-  pd: TPlaceholderDef;
 begin
   m := FindMaster(MasterName);
   if m = nil then raise Exception.Create('No master ' + MasterName);
@@ -694,22 +804,9 @@ begin
   Result.Master := m.Name;
   Result.Layout := m.Layouts[li].Name;
   for i := 0 to High(m.Layouts[li].Places) do
-  begin
-    pd := m.Layouts[li].Places[i];
-    o := TSlideObject.Create(okText);
-    o.Placeholder := pd.Kind;
-    o.PhIndex := pd.Index;
-    o.Anchor := pd.Anchor;
-    o.Autofit := True;
-    o.Name := pd.Kind;
-    PrepareFrame(o, m);
-    o.Text.SetParaStyle(0, 0, pd.Style);
-    { the number and the date of a slide are fields, so they are right on every slide }
-    if pd.Kind = 'number' then o.Text.InsertField(DocPos(0, 0), fkPage, EmptyFormat)
-    else if pd.Kind = 'date' then o.Text.InsertField(DocPos(0, 0), fkDate, EmptyFormat);
-    o.Text.ClearUndo;
-    Result.Objects.Add(o);
-  end;
+    { the number and the date are not on a new slide: Insert > Header and Footer puts them there }
+    if not IsOptionalPlace(m.Layouts[li].Places[i]) then
+      Result.Objects.Add(MakePlaceholder(m, m.Layouts[li].Places[i]));
   Result.Notes.Free;
   Result.Notes := NewFrameDoc;
   if (Index < 0) or (Index >= FSlides.Count) then FSlides.Add(Result) else FSlides.Insert(Index, Result);
@@ -738,6 +835,7 @@ begin
   Result.HasLine := O.HasLine;
   Result.FillColor := O.FillColor;
   Result.FillSlot := O.FillSlot;
+  Result.PlaceOptional := O.PlaceOptional;
   Result.LineSlot := O.LineSlot;
   Result.LineColor := O.LineColor;
   Result.LineWidth := O.LineWidth;

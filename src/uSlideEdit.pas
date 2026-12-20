@@ -111,6 +111,8 @@ type
     { the slide (or all slides) get another master, with the layout of the same name or else its first; text is kept as
       in ChangeLayout }
     procedure ChangeMaster(const MasterName: string; AllSlides: Boolean);
+    { the slide (or all) shows the number, the date and the footer text as asked (Insert > Header and Footer) }
+    procedure HeaderFooter(Number, Date, Footer: Boolean; const FooterText: string; AllSlides: Boolean);
     procedure NewMaster(const Src, NewName: string);           { a copy of master Src }
     procedure RenameMaster(const OldName, NewName: string);
     procedure DeleteMaster(const Name: string);                { its slides move to the first other master }
@@ -974,6 +976,9 @@ begin
     end
     else nw.Objects.Add(FDeck.CloneObject(o));
   end;
+  { the number and the date stay if the new layout has them too }
+  if old.FindPlaceholder('number', 0) <> nil then FDeck.SetFooterItems(nw, True, nw.FindPlaceholder('date', 0) <> nil, nw.FindPlaceholder('footer', 0) <> nil, '');
+  if old.FindPlaceholder('date', 0) <> nil then FDeck.SetFooterItems(nw, nw.FindPlaceholder('number', 0) <> nil, True, nw.FindPlaceholder('footer', 0) <> nil, '');
   FDeck.SyncSlide(nw);
   cs := FDeck.CloneSlide(old);
   nw.Notes.Free;
@@ -1007,6 +1012,19 @@ begin
     ReplaceLayout(m, li);
   end;
   FSlide := save;
+  SetSel(-1);
+  Changed;
+end;
+
+procedure TDeckEditor.HeaderFooter(Number, Date, Footer: Boolean; const FooterText: string; AllSlides: Boolean);
+var
+  i: Integer;
+begin
+  if CurrentSlide = nil then Exit;
+  Push;
+  if AllSlides then
+    for i := 0 to FDeck.SlideCount - 1 do FDeck.SetFooterItems(FDeck.Slides[i], Number, Date, Footer, FooterText)
+  else FDeck.SetFooterItems(CurrentSlide, Number, Date, Footer, FooterText);
   SetSel(-1);
   Changed;
 end;

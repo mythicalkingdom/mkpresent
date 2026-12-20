@@ -29,7 +29,9 @@ var
   ed: TDeckEditor;
   m: TMaster;
   o: TSlideObject;
-  li, n, k: Integer;
+  li, n, k, k1i: Integer;
+  k1, k2, k3: Boolean;
+  nm: string;
   s: TSlide;
   fn: string;
   w: TStringList;
@@ -95,7 +97,7 @@ begin
     Check(m.FindLayout('Two Things', li), 'new layout');
     Check(Length(m.Layouts[li].Places) = 3, 'with its three placeholders');
     m.FindLayout('Title and Body', li);
-    Check((Length(m.Layouts[li].Places) = 2) and (m.Layouts[li].Places[1].Kind = 'body') and (m.Layouts[li].Places[1].Style = 'Body 2')
+    Check((Length(m.Layouts[li].Places) = 5) and (m.Layouts[li].Places[1].Kind = 'body') and (m.Layouts[li].Places[1].Style = 'Body 2')
       and (m.Layouts[li].Places[1].Anchor = vaMiddle), 'the body: style and anchor');
     Check(m.Layouts[li].Places[1].Geom.L = 500 + Round(1000 * FracOne / d.Width), 'its place moved by the nudge');
     Check(d.Slides[1].Layout = 'Verse', 'a slide of a renamed layout follows it');
@@ -134,6 +136,8 @@ begin
     d.Masters[0].AddPlace(li, 'number', 0, 8000, 9200, 1500, 600, 'Footer', vaMiddle);
     d.Masters[0].AddPlace(li, 'date', 0, 500, 9200, 3000, 600, 'Footer', vaMiddle);
     d.AddSlide('Default', 'Numbered', -1);
+    Check((d.Slides[d.SlideCount - 1].FindPlaceholder('number', 0) = nil) and (d.Slides[d.SlideCount - 1].FindPlaceholder('date', 0) = nil), 'a new slide has no number and no date');
+    d.SetFooterItems(d.Slides[d.SlideCount - 1], True, True, False, '');
     Check(HasField(d.Slides[d.SlideCount - 1].FindPlaceholder('number', 0), fkPage), 'a slide number placeholder holds the page field');
     Check(HasField(d.Slides[d.SlideCount - 1].FindPlaceholder('date', 0), fkDate), 'a date placeholder holds the date field');
 
@@ -166,6 +170,57 @@ begin
   finally
     d.Free;
   end;
+  { header and footer: the number, the date and the footer text of a slide }
+  d := TDeck.Create;
+  try
+    d.AddSlide('Default', 'Title and Body', -1);
+    d.AddSlide('Default', 'Title and Body', -1);
+    d.AddSlide('Default', 'Title Slide', -1);
+    Check(d.Slides[0].FindPlaceholder('footer', 0) = nil, 'the footer of a layout is not on a new slide');
+    ed := TDeckEditor.Create(d);
+    try
+      ed.SlideIndex := 0;
+      ed.HeaderFooter(True, True, True, 'Grace Community', False);
+      Check(HasField(d.Slides[0].FindPlaceholder('number', 0), fkPage) and HasField(d.Slides[0].FindPlaceholder('date', 0), fkDate), 'number and date');
+      Check(UTF8Encode(d.Slides[0].FindPlaceholder('footer', 0).Text.ParaText(0)) = 'Grace Community', 'the footer text');
+      Check(d.Slides[1].FindPlaceholder('number', 0) = nil, 'not on the other slides');
+      d.FooterItems(d.Slides[0], k1, k2, k3, nm);
+      Check(k1 and k2 and k3 and (nm = 'Grace Community'), 'the state is read back');
+      ed.HeaderFooter(True, False, True, '', True);
+      Check((d.Slides[1].FindPlaceholder('number', 0) <> nil) and (d.Slides[1].FindPlaceholder('date', 0) = nil) and (d.Slides[0].FindPlaceholder('date', 0) = nil), 'all slides');
+      Check(d.Slides[2].FindPlaceholder('number', 0) = nil, 'a layout without a place for it: nothing');
+      Check(UTF8Encode(d.Slides[0].FindPlaceholder('footer', 0).Text.ParaText(0)) = 'Grace Community', 'an empty text leaves the footer as it was');
+      ed.SlideIndex := 0;
+      ed.ChangeLayout('Lyrics');
+      Check(d.Slides[0].FindPlaceholder('number', 0) <> nil, 'the number stays when the layout changes');
+      ed.Undo;
+      Check(d.Slides[0].Layout = 'Title and Body', 'undo of the layout change');
+      ed.HeaderFooter(False, False, False, '', True);
+      Check((d.Slides[0].FindPlaceholder('number', 0) = nil) and (d.Slides[1].FindPlaceholder('footer', 0) = nil), 'hide them');
+      ed.Undo;
+      Check(d.Slides[1].FindPlaceholder('number', 0) <> nil, 'undo');
+    finally
+      ed.Free;
+    end;
+    fn := GetCurrentDir + '/build/test/footer.odp';
+    SaveOdp(d, fn);
+    d2 := TDeck.Create;
+    w := TStringList.Create;
+    try
+      LoadOdp(d2, fn, w);
+      d2.Masters[0].FindLayout('Title and Body', li);
+      k := 0;
+      for k1i := 0 to High(d2.Masters[0].Layouts[li].Places) do
+        if d2.Masters[0].Layouts[li].Places[k1i].Optional then Inc(k);
+      Check(k = 3, 'the optional places survive the file: ' + IntToStr(k));
+    finally
+      w.Free;
+      d2.Free;
+    end;
+  finally
+    d.Free;
+  end;
+
   { several masters }
   d := TDeck.Create;
   try

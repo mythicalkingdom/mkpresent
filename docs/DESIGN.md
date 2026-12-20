@@ -258,7 +258,7 @@ Not yet: grouping (objects that stay together), rotation, autofit (text that doe
 helpers menu, character style combo, paste of pictures from the clipboard.
 
 
-## Phase 4 (in progress)
+## Phase 4 (done)
 
 **Helpers (built).** Helpers menu as in MKWrite (same `helpers.txt` format, in mkpresent's config directory, Helper
 Programs... dialog now in mkgui). `uSlideHelper` turns an answer into slides: paragraphs are spread as chosen in the Insert
@@ -321,5 +321,11 @@ whole deck. Master > Text Colour... (theme colour, custom, or none) and Master >
 theme's Text colour and the text its Background colour; the check mark undoes it). Stored as `mkp:textcolor` / `mkp:textslot`
 on the master page style; follows theme changes; undo covers it.
 
-**Still to do:** a slide's own choice of showing the number/date (new placeholders only appear on slides made after the layout was edited),
-fields in the Markdown outline.
+**Header and footer (built).** A layout place can be `Optional` (not on a new slide; the number and the date always are): the
+default layouts have a date, a footer and a number along the bottom, the Scripture layout's footer is still automatic (the
+reference). Insert > Header and Footer... shows or hides the number, the date and a footer text for this slide or all of
+them, for those the layout has a place for (`TDeck.SetFooterItems`; a footer text left empty keeps the old one); changing
+layout keeps the number and the date. Stored as `mkp:optional` on the master page frame. Fields in the Markdown outline:
+the number is left out, the date written as today's.
+
+**Phase 4 is complete.** Next: phase 5, PPTX export.
