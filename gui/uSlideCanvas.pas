@@ -23,6 +23,8 @@ type
     FDragX, FDragY: Integer;
     FDragPushed: Boolean;
     FSnap: Boolean;
+    FMarq: Boolean;                       { a rubber band is being drawn }
+    FMarqX, FMarqY, FMarqX2, FMarqY2: Integer;
     { editing the text of a frame }
     FEditObj: TSlideObject;
     FCaret, FAnchor: TDocPos;
@@ -311,8 +313,21 @@ begin
   end
   else
   begin
-    o := FEd.SelectedObject;
-    if o <> nil then DrawHandles(B, ScreenRect(FEd.RectOfSelected));
+    if FEd.SelCount > 1 then
+      for i := 0 to s.Objects.Count - 1 do
+        if FEd.IsSel(i) then
+        begin
+          r := ScreenRect(FEd.Deck.RectOf(s, TSlideObject(s.Objects[i])));
+          B.RectangleAntialias(r.Left + 0.5, r.Top + 0.5, r.Right - 0.5, r.Bottom - 0.5, PixA(Theme.Accent, 160), 1, BGRAPixelTransparent);
+        end;
+    if FEd.SelCount > 0 then DrawHandles(B, ScreenRect(FEd.RectOfSelected));
+  end;
+  if FMarq then
+  begin
+    r := Rect(FOX + Round(Min(FMarqX, FMarqX2) * FScale), FOY + Round(Min(FMarqY, FMarqY2) * FScale),
+      FOX + Round(Max(FMarqX, FMarqX2) * FScale), FOY + Round(Max(FMarqY, FMarqY2) * FScale));
+    B.FillRect(r.Left, r.Top, r.Right, r.Bottom, PixA(Theme.Accent, 40), dmDrawWithTransparency);
+    B.RectangleAntialias(r.Left + 0.5, r.Top + 0.5, r.Right - 0.5, r.Bottom - 0.5, Pix(Theme.Accent), 1, BGRAPixelTransparent);
   end;
   { guides while dragging }
   if FDragH <> hdNone then
@@ -663,6 +678,7 @@ begin
           Key := 0;
         end;
       VK_ESCAPE: begin FEd.Selected := -1; Key := 0; end;
+      VK_A: if ctrl then begin FEd.SelectAll; Key := 0; end else Exit;
     else
       Exit;
     end;
@@ -778,6 +794,7 @@ procedure TSlideCanvas.DoDown(Sender: TObject; Button: TMouseButton; Shift: TShi
 var
   sx, sy, i, tol: Integer;
   h: THandle;
+  rr: TRect100;
 begin
   if (FEd = nil) or (FEd.CurrentSlide = nil) then Exit;
   SetFocus;
@@ -788,8 +805,8 @@ begin
   if FEditObj <> nil then
   begin
     { a click inside the frame places the caret; outside it ends the editing and goes on as a click on the slide }
-    if (sx >= FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).X) and (sx <= FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).X + FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).W)
-       and (sy >= FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).Y) and (sy <= FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).Y + FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).H) then
+    rr := FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj);
+    if (sx >= rr.X) and (sx <= rr.X + rr.W) and (sy >= rr.Y) and (sy <= rr.Y + rr.H) then
     begin
       MoveCaret(PosAtPoint(X, Y), ssShift in Shift, False);
       FSelDrag := True;
@@ -799,22 +816,38 @@ begin
   end;
   tol := Round(S_(HandleSz + 2) / FScale);
   h := FEd.HandleAt(sx, sy, tol);
+  if h = hdBody then h := hdNone;                 { inside the selection: what is there decides }
   if h = hdNone then
   begin
     i := FEd.ObjectAt(sx, sy);
-    FEd.Selected := i;
+    if i < 0 then
+    begin
+      { empty space: a rubber band selects what it touches }
+      if not (ssShift in Shift) then FEd.Selected := -1;
+      FMarq := True;
+      FMarqX := sx; FMarqY := sy; FMarqX2 := sx; FMarqY2 := sy;
+      SelChanged;
+      DiscardBitmap;
+      Exit;
+    end;
+    if ssShift in Shift then
+    begin
+      FEd.ToggleSel(i);
+      SelChanged;
+      DiscardBitmap;
+      Exit;
+    end;
+    if not FEd.IsSel(i) then FEd.Selected := i;
     SelChanged;
-    if i >= 0 then h := hdBody;
+    h := hdBody;
   end;
-  if h <> hdNone then
-  begin
-    FDragH := h;
-    FDragStart := FEd.RectOfSelected;
-    FDragX := sx;
-    FDragY := sy;
-    FDragPushed := False;
-    FSnap := not (ssAlt in Shift);
-  end;
+  FDragH := h;
+  FEd.BeginDrag;
+  FDragStart := FEd.UnionStart;
+  FDragX := sx;
+  FDragY := sy;
+  FDragPushed := False;
+  FSnap := not (ssAlt in Shift);
   DiscardBitmap;
 end;
 
@@ -833,6 +866,12 @@ begin
     MoveCaret(PosAtPoint(X, Y), True, False);
     Exit;
   end;
+  if FMarq then
+  begin
+    FMarqX2 := sx; FMarqY2 := sy;
+    DiscardBitmap;
+    Exit;
+  end;
   if FDragH <> hdNone then
   begin
     if not FDragPushed then
@@ -842,7 +881,7 @@ begin
       FDragPushed := True;
     end;
     r := FEd.MoveResize(FDragStart, FDragH, sx - FDragX, sy - FDragY, FSnap and not (ssAlt in Shift));
-    FEd.SetRect(FEd.SelectedObject, r);
+    FEd.DragTo(r);
     FFlValid := False;
     DiscardBitmap;
     Notify;
@@ -857,15 +896,24 @@ begin
     hdNE, hdSW: Cursor := crSizeNESW;
     hdN, hdS: Cursor := crSizeNS;
     hdE, hdW: Cursor := crSizeWE;
-    hdBody: Cursor := crSizeAll;
   else
     if FEd.ObjectAt(sx, sy) >= 0 then Cursor := crSizeAll else Cursor := crDefault;
   end;
 end;
 
 procedure TSlideCanvas.DoUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  r: TRect100;
 begin
   FSelDrag := False;
+  if FMarq then
+  begin
+    FMarq := False;
+    r := Rect100(Min(FMarqX, FMarqX2), Min(FMarqY, FMarqY2), Abs(FMarqX2 - FMarqX), Abs(FMarqY2 - FMarqY));
+    if (r.W > 20) or (r.H > 20) then FEd.SelectIn(r, True);
+    SelChanged;
+    DiscardBitmap;
+  end;
   if FDragH <> hdNone then
   begin
     FDragH := hdNone;

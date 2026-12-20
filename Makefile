@@ -16,6 +16,8 @@ test:
 	build/test/odp_test
 	$(FPC) -obuild/test/edit_test tests/edit_test.pas
 	build/test/edit_test
+	$(FPC) -obuild/test/autofit_test tests/autofit_test.pas
+	build/test/autofit_test
 	$(FPC) -obuild/test/slidepdf_test tests/slidepdf_test.pas
 	build/test/slidepdf_test
 	$(FPC) -obuild/test/outline_test tests/outline_test.pas
@@ -23,7 +25,7 @@ test:
 
 gui:
 	mkdir -p build
-	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src" gui/mkpresent.lpi
+	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKDOC))/src -Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src" gui/mkpresent.lpi
 
 clean:
 	rm -rf build

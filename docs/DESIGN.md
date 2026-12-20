@@ -250,5 +250,9 @@ Also built: the Styles dialog (shared from mkgui; the style sheet is part of und
 font, size, B/I/U, text colour, alignment; applies to the selection, or to all the text of a selected frame), a notes pane
 under the slide, and cut/copy/paste of objects (a copy keeps its text and can go to another slide or deck).
 
-Not yet: multi-select, grouping, align/distribute, rotation, autofit (text that does not fit overflows), sections,
+Multi-select: shift+click, a rubber band on empty space, Ctrl+A; move, resize (every object keeps its place in the whole),
+nudge, delete, copy/paste, order, align (Arrange menu) and distribute work on the whole selection; text formatting still
+needs a single frame.
+
+Not yet: grouping (objects that stay together), rotation, autofit (text that does not fit overflows), sections,
 helpers menu, character style combo, paste of pictures from the clipboard.

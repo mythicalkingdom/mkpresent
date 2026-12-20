@@ -23,7 +23,7 @@ procedure ExportDeckPdf(Deck: TDeck; const FileName: string; const Opt: TSlidePd
 
 implementation
 
-uses Math, fppdf, fpttf, FPImage, FPReadPNG, FPReadJPEG;
+uses Math, fppdf, fpttf, FPImage, FPReadPNG, FPReadJPEG, uAutofit;
 
 const
   PxToPt = 0.75;          { layout pixels are 1/96 inch, PDF points are 1/72 inch }
@@ -34,6 +34,7 @@ type
     FPdf: TPDFDocument;
     FFonts: TPdfFonts;
     FMeas: TPdfMeasurer;
+    FScale: Double;              { autofit of the frame being drawn }
     FPage: TPDFPage;
     FImgCache: TStringList;           { object -> PDF picture number }
     function PdfImage(O: TSlideObject): Integer;
@@ -55,6 +56,7 @@ begin
   FPdf := APdf;
   FFonts := AFonts;
   FMeas := TPdfMeasurer.Create(AFonts);
+  FScale := 1.0;
   FImgCache := TStringList.Create;
 end;
 
@@ -117,7 +119,7 @@ begin
     end;
     if Arr[i].Marker <> '' then
     begin
-      FPage.SetFont(FontIndex(Arr[i].MarkerAttrs), PdfPoints(Arr[i].MarkerAttrs));
+      FPage.SetFont(FontIndex(Arr[i].MarkerAttrs), PdfPoints(ScaledAttrs(Arr[i].MarkerAttrs, FScale)));
       FPage.SetColor(Arr[i].MarkerAttrs.Color and $FFFFFF, False);
       FPage.WriteText((ox + Arr[i].MarkerX) * PxToPt, (oy + Arr[i].Y + Arr[i].Asc) * PxToPt, UTF8Encode(Arr[i].Marker));
     end;
@@ -127,7 +129,7 @@ begin
       if s.Image <> 0 then Continue;       { pictures sit on the slide as objects, not in the text }
       if s.IsTab and (s.Leader <> '') then
       begin
-        FPage.SetFont(FontIndex(s.Attrs), PdfPoints(s.Attrs));
+        FPage.SetFont(FontIndex(s.Attrs), PdfPoints(ScaledAttrs(s.Attrs, FScale)));
         FPage.SetColor(s.Attrs.Color and $FFFFFF, False);
         FPage.WriteText((ox + Arr[i].X0 + s.X + s.LeaderX) * PxToPt, (oy + Arr[i].Y + Arr[i].Asc) * PxToPt,
           UTF8Encode(s.Leader), 0, False, False);
@@ -140,7 +142,7 @@ begin
         FPage.DrawLine((ox + Arr[i].X0 + s.X) * PxToPt, (oy + Arr[i].Y + Arr[i].H / 2) * PxToPt,
           (ox + Arr[i].X0 + s.X + s.W) * PxToPt, (oy + Arr[i].Y + Arr[i].H / 2) * PxToPt, Arr[i].H * PxToPt);
       end;
-      FPage.SetFont(FontIndex(s.Attrs), PdfPoints(s.Attrs));
+      FPage.SetFont(FontIndex(s.Attrs), PdfPoints(ScaledAttrs(s.Attrs, FScale)));
       FPage.SetColor(s.Attrs.Color and $FFFFFF, False);
       FPage.WriteText((ox + Arr[i].X0 + s.X) * PxToPt, (oy + Arr[i].Y + Arr[i].Asc - s.Attrs.Rise) * PxToPt,
         UTF8Encode(s.Text), 0, ffUnderline in s.Attrs.Flags, ffStrike in s.Attrs.Flags);
@@ -151,6 +153,7 @@ end;
 procedure TSlideWriter.Frame(O: TSlideObject; const R: TRect100; Deck: TDeck);
 var
   lay: TLayout;
+  sm: TScaledMeasurer;
   ps: TPageSetup;
   inset, availH, spare, dy: Integer;
 begin
@@ -158,12 +161,16 @@ begin
   ps := O.Text.PageSetup;
   ps.Width := Mm100ToTwips(Max(R.W - 2 * O.Inset, 100));
   O.Text.SetPageQuiet(ps);
-  lay := TLayout.Create(O.Text, FMeas);
+  inset := Mm100ToPx(O.Inset);
+  availH := Mm100ToPx(R.H) - 2 * inset;
+  FScale := 1.0;
+  if O.Autofit then FScale := FitScale(O.Text, FMeas, availH);
+  sm := TScaledMeasurer.Create(FMeas, FScale);
+  lay := TLayout.Create(O.Text, sm);
   try
     lay.Flat := True;
+    lay.SpaceScale := FScale;
     lay.Run;
-    inset := Mm100ToPx(O.Inset);
-    availH := Mm100ToPx(R.H) - 2 * inset;
     spare := availH - lay.PageH;
     case O.Anchor of
       vaMiddle: dy := Max(spare div 2, 0);
@@ -174,6 +181,8 @@ begin
     Lines(lay.Lines, Mm100ToPx(R.X) + inset, Mm100ToPx(R.Y) + inset + dy);
   finally
     lay.Free;
+    sm.Free;
+    FScale := 1.0;
   end;
 end;
 

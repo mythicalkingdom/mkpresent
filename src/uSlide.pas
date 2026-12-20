@@ -61,6 +61,7 @@ type
     HasGeom: Boolean;           { true: Geom is used; a placeholder that has none follows its layout }
     Geom: TRect100;
     Anchor: TVAnchor;
+    Autofit: Boolean;           { shrink the text when it is taller than the frame }
     Inset: Integer;
     HasFill, HasLine: Boolean;
     FillColor, LineColor: Cardinal;     { $RRGGBB }
@@ -546,6 +547,7 @@ begin
     o.Placeholder := pd.Kind;
     o.PhIndex := pd.Index;
     o.Anchor := pd.Anchor;
+    o.Autofit := True;
     o.Name := pd.Kind;
     PrepareFrame(o);
     o.Text.SetParaStyle(0, 0, pd.Style);
@@ -574,6 +576,7 @@ begin
   Result.HasGeom := O.HasGeom;
   Result.Geom := O.Geom;
   Result.Anchor := O.Anchor;
+  Result.Autofit := O.Autofit;
   Result.Inset := O.Inset;
   Result.HasFill := O.HasFill;
   Result.HasLine := O.HasLine;

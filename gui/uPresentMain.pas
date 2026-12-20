@@ -16,7 +16,7 @@ type
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmPicture,
     cmFront, cmBack, cmForward, cmBackward, cmResetPlace,
-    cmBold, cmItalic, cmUnderline, cmStyles, cmDark, cmCut, cmCopy, cmPaste, cmTextColor, cmLeft, cmCenter, cmRight,
+    cmBold, cmItalic, cmUnderline, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
 
   TDeckTab = class
@@ -304,6 +304,7 @@ begin
   Item('Copy', cmCopy, VK_C, [ssCtrl]);
   Item('Paste', cmPaste, VK_V, [ssCtrl]);
   FMenu.AddSep;
+  Item('Select All Objects', cmSelectAll, VK_A, [ssCtrl, ssShift]);
   Item('Edit Text', cmEditText, VK_F2);
   Item('Delete Object', cmDelete, VK_DELETE, [ssCtrl]);
   FMenu.AddMenu('Slide', 'S');
@@ -316,6 +317,7 @@ begin
   Item('Move Slide Down', cmSlideDown, VK_NEXT, [ssCtrl, ssShift]);
   FMenu.AddMenu('Format', 'o');
   Item('Styles...', cmStyles, VK_F11);
+  FMenu.AddCheck('Shrink Text on Overflow', Ord(cmAutofit));
   FMenu.AddMenu('Insert', 'I');
   Item('Text Box', cmTextBox);
   Item('Rectangle', cmRect);
@@ -326,6 +328,15 @@ begin
   Item('Send to Back', cmBack);
   Item('Bring Forward', cmForward);
   Item('Send Backward', cmBackward);
+  FMenu.AddSep;
+  Item('Align Left', cmAlignL);
+  Item('Align Center', cmAlignC);
+  Item('Align Right', cmAlignR);
+  Item('Align Top', cmAlignT);
+  Item('Align Middle', cmAlignM);
+  Item('Align Bottom', cmAlignB);
+  Item('Distribute Horizontally', cmDistH);
+  Item('Distribute Vertically', cmDistV);
   FMenu.AddSep;
   Item('Reset to Layout Position', cmResetPlace);
   FMenu.AddMenu('View', 'V');
@@ -775,6 +786,16 @@ begin
     cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;
     cmBackward: begin ed.Backward; t.Modified := True; UpdateAll; end;
     cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;
+    cmAutofit: begin ed.SetAutofit(not ed.AutofitOn); t.Modified := True; UpdateAll; end;
+    cmSelectAll: begin FCanvas.EndEdit; ed.SelectAll; FCanvas.Refresh; end;
+    cmAlignL: begin ed.AlignSelected(amLeft); t.Modified := True; UpdateAll; end;
+    cmAlignC: begin ed.AlignSelected(amCenter); t.Modified := True; UpdateAll; end;
+    cmAlignR: begin ed.AlignSelected(amRight); t.Modified := True; UpdateAll; end;
+    cmAlignT: begin ed.AlignSelected(amTop); t.Modified := True; UpdateAll; end;
+    cmAlignM: begin ed.AlignSelected(amMiddle); t.Modified := True; UpdateAll; end;
+    cmAlignB: begin ed.AlignSelected(amBottom); t.Modified := True; UpdateAll; end;
+    cmDistH: begin ed.DistributeSelected(True); t.Modified := True; UpdateAll; end;
+    cmDistV: begin ed.DistributeSelected(False); t.Modified := True; UpdateAll; end;
     cmCut: begin FCanvas.Clip('x'); t.Modified := True; UpdateAll; end;
     cmCopy: FCanvas.Clip('c');
     cmPaste: begin FCanvas.Clip('v'); t.Modified := True; UpdateAll; end;
@@ -882,6 +903,7 @@ begin
   FLayoutBox.ItemIndex := i;
   FSyncing := False;
   FSorter.RefreshOne(Tab.Ed.SlideIndex);
+  FMenu.SetChecked(Ord(cmAutofit), Tab.Ed.AutofitOn);
 end;
 
 procedure TMainForm.SorterSelect(Sender: TObject);

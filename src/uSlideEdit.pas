@@ -14,6 +14,8 @@ interface
 uses Classes, SysUtils, Contnrs, uSlide;
 
 type
+  TAlignMode = (amLeft, amCenter, amRight, amTop, amMiddle, amBottom);
+
   THandle = (hdNone, hdBody, hdNW, hdN, hdNE, hdE, hdSE, hdS, hdSW, hdW);
 
   TGuide = record
@@ -25,11 +27,15 @@ type
   TDeckEditor = class
   private
     FDeck: TDeck;
-    FSlide, FSel: Integer;
+    FSlide, FSel: Integer;          { FSel: the main selected object; FMulti: all selected ones (sorted), empty when none }
+    FMulti: array of Integer;
+    FDragStarts: array of TRect100;
+    FDragUnion: TRect100;
     FUndo, FRedo: TObjectList;     { of TObjectList: the slides before / after }
     FOnChange: TNotifyEvent;
     procedure SetSlide(v: Integer);
     procedure SetSel(v: Integer);
+    procedure Revalidate;
     procedure Changed;
     procedure ClearList(L: TObjectList);
   public
@@ -43,7 +49,19 @@ type
     property Selected: Integer read FSel write SetSel;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
     function CurrentSlide: TSlide;
-    function SelectedObject: TSlideObject;
+    function SelectedObject: TSlideObject;           { the selected object when exactly one is selected }
+    function SelCount: Integer;
+    function IsSel(i: Integer): Boolean;
+    procedure ToggleSel(i: Integer);                 { shift+click }
+    procedure SelectAll;
+    procedure SelectIn(const R: TRect100; Add: Boolean);   { a rubber band: the objects it touches }
+    { dragging the selection: the objects keep their places relative to the whole, which is moved or resized }
+    procedure BeginDrag;
+    procedure DragTo(const NewUnion: TRect100);
+    function UnionStart: TRect100;
+    { aligning: with several objects to their common edges, with one to the slide }
+    procedure AlignSelected(Mode: TAlignMode);
+    procedure DistributeSelected(Horizontal: Boolean);
     function RectOfSelected: TRect100;
 
     { undo }
@@ -70,6 +88,8 @@ type
     procedure CutSelected;
     function PasteObject: TSlideObject;            { nil when there is nothing to paste }
     function HasObjectClip: Boolean;
+    function AutofitOn: Boolean;                   { the selected text frames shrink their text (all of them do) }
+    procedure SetAutofit(V: Boolean);
     procedure BringToFront;
     procedure SendToBack;
     procedure Forward;
@@ -92,7 +112,7 @@ implementation
 uses Math, uRich;
 
 var
-  ObjClip: TSlideObject = nil;      { the copied object, owned here }
+  ObjClip: TObjectList = nil;       { the copied objects, owned here }
   ClipDeckW, ClipDeckH: Integer;
   PasteCount: Integer = 0;
 
@@ -124,14 +144,93 @@ procedure TDeckEditor.SetSlide(v: Integer);
 begin
   if v >= FDeck.SlideCount then v := FDeck.SlideCount - 1;
   if v < 0 then v := 0;
-  if v <> FSlide then FSel := -1;
+  if v <> FSlide then SetSel(-1);
   FSlide := v;
 end;
 
 procedure TDeckEditor.SetSel(v: Integer);
 begin
+  SetLength(FMulti, 0);
   if (CurrentSlide = nil) or (v < 0) or (v >= CurrentSlide.Objects.Count) then v := -1;
   FSel := v;
+  if v >= 0 then begin SetLength(FMulti, 1); FMulti[0] := v; end;
+end;
+
+function TDeckEditor.SelCount: Integer;
+begin
+  Result := Length(FMulti);
+end;
+
+function TDeckEditor.IsSel(i: Integer): Boolean;
+var
+  k: Integer;
+begin
+  Result := False;
+  for k := 0 to High(FMulti) do if FMulti[k] = i then Exit(True);
+end;
+
+procedure TDeckEditor.ToggleSel(i: Integer);
+var
+  k, j: Integer;
+begin
+  if (CurrentSlide = nil) or (i < 0) or (i >= CurrentSlide.Objects.Count) then Exit;
+  if IsSel(i) then
+  begin
+    for k := 0 to High(FMulti) do
+      if FMulti[k] = i then
+      begin
+        for j := k to High(FMulti) - 1 do FMulti[j] := FMulti[j + 1];
+        SetLength(FMulti, Length(FMulti) - 1);
+        Break;
+      end;
+    if FSel = i then
+      if Length(FMulti) > 0 then FSel := FMulti[High(FMulti)] else FSel := -1;
+  end
+  else
+  begin
+    SetLength(FMulti, Length(FMulti) + 1);
+    k := High(FMulti);
+    while (k > 0) and (FMulti[k - 1] > i) do begin FMulti[k] := FMulti[k - 1]; Dec(k); end;
+    FMulti[k] := i;
+    FSel := i;
+  end;
+end;
+
+procedure TDeckEditor.SelectAll;
+var
+  i: Integer;
+begin
+  SetSel(-1);
+  if CurrentSlide = nil then Exit;
+  SetLength(FMulti, CurrentSlide.Objects.Count);
+  for i := 0 to High(FMulti) do FMulti[i] := i;
+  if Length(FMulti) > 0 then FSel := High(FMulti);
+end;
+
+procedure TDeckEditor.SelectIn(const R: TRect100; Add: Boolean);
+var
+  i: Integer;
+  q: TRect100;
+begin
+  if CurrentSlide = nil then Exit;
+  if not Add then SetSel(-1);
+  for i := 0 to CurrentSlide.Objects.Count - 1 do
+  begin
+    q := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[i]));
+    if (q.X < R.X + R.W) and (q.X + q.W > R.X) and (q.Y < R.Y + R.H) and (q.Y + q.H > R.Y) and not IsSel(i) then ToggleSel(i);
+  end;
+end;
+
+procedure TDeckEditor.Revalidate;
+var
+  k, n: Integer;
+begin
+  n := 0;
+  for k := 0 to High(FMulti) do
+    if (CurrentSlide <> nil) and (FMulti[k] < CurrentSlide.Objects.Count) then begin FMulti[n] := FMulti[k]; Inc(n); end;
+  SetLength(FMulti, n);
+  if n = 0 then FSel := -1
+  else if not IsSel(FSel) then FSel := FMulti[n - 1];
 end;
 
 function TDeckEditor.CurrentSlide: TSlide;
@@ -142,14 +241,28 @@ end;
 function TDeckEditor.SelectedObject: TSlideObject;
 begin
   Result := nil;
-  if (CurrentSlide <> nil) and (FSel >= 0) and (FSel < CurrentSlide.Objects.Count) then
-    Result := TSlideObject(CurrentSlide.Objects[FSel]);
+  if (CurrentSlide <> nil) and (Length(FMulti) = 1) and (FMulti[0] < CurrentSlide.Objects.Count) then
+    Result := TSlideObject(CurrentSlide.Objects[FMulti[0]]);
 end;
 
 function TDeckEditor.RectOfSelected: TRect100;
+var
+  k: Integer;
+  q: TRect100;
+  x2, y2: Integer;
 begin
-  if SelectedObject = nil then Exit(Rect100(0, 0, 0, 0));
-  Result := FDeck.RectOf(CurrentSlide, SelectedObject);
+  if Length(FMulti) = 0 then Exit(Rect100(0, 0, 0, 0));
+  Result := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[FMulti[0]]));
+  for k := 1 to High(FMulti) do
+  begin
+    q := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[FMulti[k]]));
+    x2 := Max(Result.X + Result.W, q.X + q.W);
+    y2 := Max(Result.Y + Result.H, q.Y + q.H);
+    Result.X := Min(Result.X, q.X);
+    Result.Y := Min(Result.Y, q.Y);
+    Result.W := x2 - Result.X;
+    Result.H := y2 - Result.Y;
+  end;
 end;
 
 { ===================================================================== undo }
@@ -189,7 +302,7 @@ begin
     L.Free;
   end;
   SetSlide(FSlide);
-  SetSel(FSel);
+  Revalidate;
   Changed;
 end;
 
@@ -206,7 +319,7 @@ begin
     L.Free;
   end;
   SetSlide(FSlide);
-  SetSel(FSel);
+  Revalidate;
   Changed;
 end;
 
@@ -247,7 +360,7 @@ var
 
 begin
   Result := hdNone;
-  if SelectedObject = nil then Exit;
+  if SelCount = 0 then Exit;
   r := RectOfSelected;
   l := Near(X, r.X);
   rt := Near(X, r.X + r.W);
@@ -284,7 +397,7 @@ begin
   if s = nil then Exit;
   for i := 0 to s.Objects.Count - 1 do
   begin
-    if i = Skip then Continue;
+    if Ed.IsSel(i) then Continue;
     n := High(VX) - 3;
     if (NV > n) or (NH > High(HY) - 3) then Break;
     r := Ed.Deck.RectOf(s, TSlideObject(s.Objects[i]));
@@ -398,14 +511,22 @@ end;
 
 procedure TDeckEditor.Nudge(DX, DY: Integer);
 var
+  k: Integer;
+  o: TSlideObject;
   r: TRect100;
 begin
-  if SelectedObject = nil then Exit;
+  if SelCount = 0 then Exit;
   Push;
-  r := RectOfSelected;
-  r.X := r.X + DX;
-  r.Y := r.Y + DY;
-  SetRect(SelectedObject, r);
+  for k := 0 to High(FMulti) do
+  begin
+    o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+    r := FDeck.RectOf(CurrentSlide, o);
+    r.X := r.X + DX;
+    r.Y := r.Y + DY;
+    o.HasGeom := True;
+    o.Geom := r;
+  end;
+  Changed;
 end;
 
 procedure TDeckEditor.ResetToLayout;
@@ -422,22 +543,145 @@ end;
 { ===================================================================== objects }
 
 procedure TDeckEditor.DeleteSelected;
+var
+  k: Integer;
 begin
-  if SelectedObject = nil then Exit;
+  if SelCount = 0 then Exit;
   Push;
-  CurrentSlide.Objects.Delete(FSel);
-  FSel := -1;
+  for k := High(FMulti) downto 0 do CurrentSlide.Objects.Delete(FMulti[k]);
+  SetSel(-1);
+  Changed;
+end;
+
+function TDeckEditor.UnionStart: TRect100;
+begin
+  Result := FDragUnion;
+end;
+
+procedure TDeckEditor.BeginDrag;
+var
+  k: Integer;
+begin
+  SetLength(FDragStarts, Length(FMulti));
+  for k := 0 to High(FMulti) do
+    FDragStarts[k] := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[FMulti[k]]));
+  FDragUnion := RectOfSelected;
+end;
+
+procedure TDeckEditor.DragTo(const NewUnion: TRect100);
+var
+  k: Integer;
+  o: TSlideObject;
+  r: TRect100;
+  u: TRect100;
+begin
+  u := FDragUnion;
+  for k := 0 to High(FMulti) do
+  begin
+    o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+    r := FDragStarts[k];
+    if (u.W > 0) and (u.H > 0) then
+    begin
+      r.X := NewUnion.X + Round((FDragStarts[k].X - u.X) * NewUnion.W / u.W);
+      r.Y := NewUnion.Y + Round((FDragStarts[k].Y - u.Y) * NewUnion.H / u.H);
+      r.W := Max(1, Round(FDragStarts[k].W * NewUnion.W / u.W));
+      r.H := Max(1, Round(FDragStarts[k].H * NewUnion.H / u.H));
+    end;
+    o.HasGeom := True;
+    o.Geom := r;
+  end;
+  Changed;
+end;
+
+procedure TDeckEditor.AlignSelected(Mode: TAlignMode);
+var
+  k: Integer;
+  o: TSlideObject;
+  r, box: TRect100;
+begin
+  if SelCount = 0 then Exit;
+  Push;
+  if SelCount = 1 then box := Rect100(0, 0, FDeck.Width, FDeck.Height) else box := RectOfSelected;
+  for k := 0 to High(FMulti) do
+  begin
+    o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+    r := FDeck.RectOf(CurrentSlide, o);
+    case Mode of
+      amLeft: r.X := box.X;
+      amCenter: r.X := box.X + (box.W - r.W) div 2;
+      amRight: r.X := box.X + box.W - r.W;
+      amTop: r.Y := box.Y;
+      amMiddle: r.Y := box.Y + (box.H - r.H) div 2;
+      amBottom: r.Y := box.Y + box.H - r.H;
+    end;
+    o.HasGeom := True;
+    o.Geom := r;
+  end;
+  Changed;
+end;
+
+procedure TDeckEditor.DistributeSelected(Horizontal: Boolean);
+var
+  n, i, j, k: Integer;
+  idx: array of Integer;
+  rc: array of TRect100;
+  t: Integer;
+  r: TRect100;
+  total, gap, pos: Integer;
+  first, last: TRect100;
+  o: TSlideObject;
+begin
+  n := SelCount;
+  if n < 3 then Exit;
+  Push;
+  SetLength(idx, n);
+  SetLength(rc, n);
+  for k := 0 to n - 1 do
+  begin
+    idx[k] := k;
+    rc[k] := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[FMulti[k]]));
+  end;
+  { sort by position }
+  for i := 0 to n - 2 do
+    for j := i + 1 to n - 1 do
+      if (Horizontal and (rc[idx[j]].X < rc[idx[i]].X)) or (not Horizontal and (rc[idx[j]].Y < rc[idx[i]].Y)) then
+      begin
+        t := idx[i]; idx[i] := idx[j]; idx[j] := t;
+      end;
+  first := rc[idx[0]];
+  last := rc[idx[n - 1]];
+  total := 0;
+  for k := 0 to n - 1 do if Horizontal then Inc(total, rc[k].W) else Inc(total, rc[k].H);
+  if Horizontal then gap := (last.X + last.W - first.X - total) div (n - 1)
+  else gap := (last.Y + last.H - first.Y - total) div (n - 1);
+  if Horizontal then pos := first.X else pos := first.Y;
+  for k := 0 to n - 1 do
+  begin
+    r := rc[idx[k]];
+    if Horizontal then begin r.X := pos; Inc(pos, r.W + gap); end
+    else begin r.Y := pos; Inc(pos, r.H + gap); end;
+    o := TSlideObject(CurrentSlide.Objects[FMulti[idx[k]]]);
+    o.HasGeom := True;
+    o.Geom := r;
+  end;
   Changed;
 end;
 
 procedure TDeckEditor.CopySelected;
+var
+  k: Integer;
+  o: TSlideObject;
 begin
-  if SelectedObject = nil then Exit;
-  FreeAndNil(ObjClip);
-  ObjClip := FDeck.CloneObject(SelectedObject);
-  { a placeholder copied keeps the place it has on its slide, and is a plain object when pasted }
-  ObjClip.Geom := RectOfSelected;
-  ObjClip.HasGeom := True;
+  if SelCount = 0 then Exit;
+  ObjClip.Clear;
+  for k := 0 to High(FMulti) do
+  begin
+    o := FDeck.CloneObject(TSlideObject(CurrentSlide.Objects[FMulti[k]]));
+    { a placeholder copied keeps the place it has on its slide, and is a plain object when pasted }
+    o.Geom := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[FMulti[k]]));
+    o.HasGeom := True;
+    ObjClip.Add(o);
+  end;
   PasteCount := 0;
 end;
 
@@ -449,48 +693,95 @@ end;
 
 function TDeckEditor.HasObjectClip: Boolean;
 begin
-  Result := ObjClip <> nil;
+  Result := ObjClip.Count > 0;
 end;
 
 function TDeckEditor.PasteObject: TSlideObject;
 var
+  k, off: Integer;
   o: TSlideObject;
-  off: Integer;
+  src: TSlideObject;
 begin
   Result := nil;
-  if (ObjClip = nil) or (CurrentSlide = nil) then Exit;
+  if (ObjClip.Count = 0) or (CurrentSlide = nil) then Exit;
   Push;
-  o := FDeck.CloneObject(ObjClip);
-  o.Placeholder := '';
-  o.PhIndex := 0;
-  o.HasGeom := True;
   Inc(PasteCount);
   off := 400 * PasteCount;
-  o.Geom := ObjClip.Geom;
-  o.Geom.X := Min(o.Geom.X + off, Max(0, FDeck.Width - o.Geom.W));
-  o.Geom.Y := Min(o.Geom.Y + off, Max(0, FDeck.Height - o.Geom.H));
-  CurrentSlide.Objects.Add(o);
-  FSel := CurrentSlide.Objects.Count - 1;
+  SetSel(-1);
+  for k := 0 to ObjClip.Count - 1 do
+  begin
+    src := TSlideObject(ObjClip[k]);
+    o := FDeck.CloneObject(src);
+    o.Placeholder := '';
+    o.PhIndex := 0;
+    o.HasGeom := True;
+    o.Geom := src.Geom;
+    o.Geom.X := Min(o.Geom.X + off, Max(0, FDeck.Width - o.Geom.W));
+    o.Geom.Y := Min(o.Geom.Y + off, Max(0, FDeck.Height - o.Geom.H));
+    CurrentSlide.Objects.Add(o);
+    ToggleSel(CurrentSlide.Objects.Count - 1);
+    Result := o;
+  end;
   FDeck.SyncStyles;
   Changed;
-  Result := o;
+end;
+
+function TDeckEditor.AutofitOn: Boolean;
+var
+  k: Integer;
+  n: Integer;
+begin
+  n := 0;
+  Result := True;
+  for k := 0 to High(FMulti) do
+    with TSlideObject(CurrentSlide.Objects[FMulti[k]]) do
+      if Kind = okText then begin Inc(n); if not Autofit then Result := False; end;
+  if n = 0 then Result := False;
+end;
+
+procedure TDeckEditor.SetAutofit(V: Boolean);
+var
+  k: Integer;
+begin
+  Push;
+  for k := 0 to High(FMulti) do
+    with TSlideObject(CurrentSlide.Objects[FMulti[k]]) do
+      if Kind = okText then Autofit := V;
+  Changed;
 end;
 
 procedure TDeckEditor.BringToFront;
+var
+  k, n: Integer;
+  keep: array of TSlideObject;
 begin
-  if SelectedObject = nil then Exit;
+  if SelCount = 0 then Exit;
   Push;
-  CurrentSlide.Objects.Move(FSel, CurrentSlide.Objects.Count - 1);
-  FSel := CurrentSlide.Objects.Count - 1;
+  n := Length(FMulti);
+  SetLength(keep, n);
+  for k := 0 to n - 1 do keep[k] := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+  { the selected ones go to the end, in the order they had }
+  for k := n - 1 downto 0 do CurrentSlide.Objects.Move(FMulti[k], CurrentSlide.Objects.Count - 1);
+  { they were taken from the end downwards, so they are now in reverse order: put them right }
+  for k := 0 to n - 1 do CurrentSlide.Objects.Move(CurrentSlide.Objects.IndexOf(keep[k]), CurrentSlide.Objects.Count - n + k);
+  SetSel(-1);
+  for k := 0 to n - 1 do ToggleSel(CurrentSlide.Objects.IndexOf(keep[k]));
   Changed;
 end;
 
 procedure TDeckEditor.SendToBack;
+var
+  k, n: Integer;
+  keep: array of TSlideObject;
 begin
-  if SelectedObject = nil then Exit;
+  if SelCount = 0 then Exit;
   Push;
-  CurrentSlide.Objects.Move(FSel, 0);
-  FSel := 0;
+  n := Length(FMulti);
+  SetLength(keep, n);
+  for k := 0 to n - 1 do keep[k] := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+  for k := 0 to n - 1 do CurrentSlide.Objects.Move(CurrentSlide.Objects.IndexOf(keep[k]), k);
+  SetSel(-1);
+  for k := 0 to n - 1 do ToggleSel(CurrentSlide.Objects.IndexOf(keep[k]));
   Changed;
 end;
 
@@ -499,7 +790,7 @@ begin
   if (SelectedObject = nil) or (FSel >= CurrentSlide.Objects.Count - 1) then Exit;
   Push;
   CurrentSlide.Objects.Exchange(FSel, FSel + 1);
-  Inc(FSel);
+  SetSel(FSel + 1);
   Changed;
 end;
 
@@ -508,7 +799,7 @@ begin
   if (SelectedObject = nil) or (FSel <= 0) then Exit;
   Push;
   CurrentSlide.Objects.Exchange(FSel, FSel - 1);
-  Dec(FSel);
+  SetSel(FSel - 1);
   Changed;
 end;
 
@@ -516,7 +807,7 @@ function TDeckEditor.AddTextBox(const R: TRect100): TSlideObject;
 begin
   Push;
   Result := FDeck.AddText(CurrentSlide, R, 'Normal');
-  FSel := CurrentSlide.Objects.Count - 1;
+  SetSel(CurrentSlide.Objects.Count - 1);
   Changed;
 end;
 
@@ -524,7 +815,7 @@ function TDeckEditor.AddShape(Kind: TObjKind; const R: TRect100): TSlideObject;
 begin
   Push;
   Result := FDeck.AddShape(CurrentSlide, Kind, R);
-  FSel := CurrentSlide.Objects.Count - 1;
+  SetSel(CurrentSlide.Objects.Count - 1);
   Changed;
 end;
 
@@ -547,7 +838,7 @@ begin
   Result := FDeck.AddPicture(CurrentSlide, Data, r, Alt);
   Result.ImagePxW := PxW;
   Result.ImagePxH := PxH;
-  FSel := CurrentSlide.Objects.Count - 1;
+  SetSel(CurrentSlide.Objects.Count - 1);
   Changed;
 end;
 
@@ -565,7 +856,7 @@ begin
   Result := FDeck.AddSlide(m.Name, LayoutName, FSlide + 1);
   FSlide := FSlide + 1;
   if FDeck.SlideCount = 1 then FSlide := 0;
-  FSel := -1;
+  SetSel(-1);
   Changed;
 end;
 
@@ -575,7 +866,7 @@ begin
   Push;
   FDeck.InsertSlideAt(FSlide + 1, FDeck.CloneSlide(CurrentSlide));
   Inc(FSlide);
-  FSel := -1;
+  SetSel(-1);
   Changed;
 end;
 
@@ -586,7 +877,7 @@ begin
   FDeck.DeleteSlide(FSlide);
   if FSlide >= FDeck.SlideCount then FSlide := FDeck.SlideCount - 1;
   if FSlide < 0 then FSlide := 0;
-  FSel := -1;
+  SetSel(-1);
   Changed;
 end;
 
@@ -650,9 +941,12 @@ begin
   nw.HasBg := old.HasBg;
   nw.Bg := old.Bg;
   FDeck.DeleteSlide(FSlide);
-  FSel := -1;
+  SetSel(-1);
   Changed;
 end;
+
+initialization
+  ObjClip := TObjectList.Create(True);
 
 finalization
   ObjClip.Free;

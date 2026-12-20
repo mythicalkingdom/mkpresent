@@ -490,6 +490,7 @@ begin
           Result := Result + ' mkp:ph="' + XmlEsc(O.Placeholder, True) + '" mkp:phindex="' + IntToStr(O.PhIndex) + '"';
           if O.HasGeom then Result := Result + ' mkp:geom="own"' else Result := Result + ' presentation:user-transformed="false"';
         end;
+        if O.Autofit then Result := Result + ' mkp:autofit="1"';
         n := Slot(O.Text);
         Result := Result + '><draw:text-box>@@SLOT' + IntToStr(n) + '@@</draw:text-box></draw:frame>';
       end;
@@ -921,6 +922,7 @@ begin
       o.HasFill := o.HasFill and (Attr(Props(st, 'style:graphic-properties'), 'draw:fill') = 'solid');
       if Slide = nil then begin o.Free; Warn('Text on a master page is not read yet'); Exit; end;
       cls := Attr(el, 'presentation:class');
+      o.Autofit := Attr(el, 'mkp:autofit') = '1';
       if HasAttr(el, 'mkp:ph') then
       begin
         o.Placeholder := Attr(el, 'mkp:ph');

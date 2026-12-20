@@ -9,13 +9,15 @@ unit uSlideDraw;
 
 interface
 
-uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure;
+uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit;
 
 type
   { the layout of one text frame, for drawing it and for the caret of the editor }
   TFrameLayout = record
     Lay: TLayout;                { owned by the caller: FreeFrameLayout }
     Rect: TRect100;              { the frame on the slide }
+    Scale: Double;               { the text is drawn at this fraction of its size (autofit); 1 = as it is }
+    Meas: TTextMeasurer;         { what it was laid out with; owned }
     OriginX, OriginY: Integer;   { where the first line starts, layout pixels from the slide's top left corner }
   end;
 
@@ -104,17 +106,21 @@ var
 begin
   FillChar(Result, SizeOf(Result), 0);
   Result.Lay := nil;
+  Result.Scale := 1.0;
   if (O.Text = nil) then Exit;
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   Result.Rect := r;
   ps := O.Text.PageSetup;
   ps.Width := Mm100ToTwips(Max(r.W - 2 * O.Inset, 100));
   O.Text.SetPageQuiet(ps);
-  Result.Lay := TLayout.Create(O.Text, Measurer);
-  Result.Lay.Flat := True;
-  Result.Lay.Run;
   inset := UnitsToLayoutPx(O.Inset);
   availH := UnitsToLayoutPx(r.H) - 2 * inset;
+  if O.Autofit then Result.Scale := FitScale(O.Text, Measurer, availH);
+  Result.Meas := TScaledMeasurer.Create(Measurer, Result.Scale);
+  Result.Lay := TLayout.Create(O.Text, Result.Meas);
+  Result.Lay.Flat := True;
+  Result.Lay.SpaceScale := Result.Scale;
+  Result.Lay.Run;
   spare := availH - Result.Lay.PageH;
   case O.Anchor of
     vaMiddle: dy := Max(spare div 2, 0);
@@ -129,6 +135,7 @@ end;
 procedure FreeFrameLayout(var F: TFrameLayout);
 begin
   FreeAndNil(F.Lay);
+  FreeAndNil(F.Meas);
 end;
 
 procedure SetFont(B: TBGRABitmap; const a: TCharAttrs; f: Double);
@@ -152,6 +159,7 @@ var
   i, n, asc, dsc, x, y: Integer;
   L: TLine;
   s: TSeg;
+  ma, sa: TCharAttrs;
   col: TBGRAPixel;
   m: TPdfMeasurer;
 begin
@@ -166,8 +174,9 @@ begin
         OX + Round((F.OriginX + L.BdR) * f96), OY + Round((F.OriginY + L.Y + L.H) * f96), Pix(L.Shade), dmSet);
     if L.Marker <> '' then
     begin
-      SetFont(B, L.MarkerAttrs, f96);
-      m.Metrics(L.MarkerAttrs, asc, dsc);
+      ma := ScaledAttrs(L.MarkerAttrs, F.Scale);
+      SetFont(B, ma, f96);
+      m.Metrics(ma, asc, dsc);
       B.TextOut(OX + Round((F.OriginX + L.MarkerX) * f96), OY + Round((F.OriginY + L.Y + L.Asc - asc) * f96),
         UTF8Encode(L.Marker), Pix(L.MarkerAttrs.Color));
     end;
@@ -176,12 +185,13 @@ begin
       s := L.Segs[n];
       if (s.Text = '') or s.IsTab or (s.Image <> 0) then Continue;
       x := OX + Round((F.OriginX + L.X0 + s.X) * f96);
-      m.Metrics(s.Attrs, asc, dsc);
+      sa := ScaledAttrs(s.Attrs, F.Scale);
+      m.Metrics(sa, asc, dsc);
       y := OY + Round((F.OriginY + L.Y + L.Asc - asc - s.Attrs.Rise) * f96);
       if s.Attrs.Highlight <> 0 then
         B.FillRect(x, OY + Round((F.OriginY + L.Y) * f96), x + Round(s.W * f96), OY + Round((F.OriginY + L.Y + L.H) * f96),
           Pix(s.Attrs.Highlight), dmSet);
-      SetFont(B, s.Attrs, f96);
+      SetFont(B, sa, f96);
       col := Pix(s.Attrs.Color);
       B.TextOut(x, y, UTF8Encode(s.Text), col);
     end;
