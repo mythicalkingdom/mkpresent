@@ -224,3 +224,13 @@ needed anyway for PPTX export, so build it once, for both, when PPTX export is s
 - Text on a master page (decor is shapes and pictures only), theme colours, autofit of text, rotation, transitions.
 - Handout and notes pages in PDF; links in slide text.
 - Inline pictures and tables inside a text frame are not drawn.
+
+## Phase 2 (built): Markdown outline
+
+`uSlideMd`: `ImportOutline` / `ExportOutline` (+ `...File`). Syntax is in the header of the unit: `#` title slide (plain lines
+under it are the subtitle), `##` Title and Body slide (`SlideLevel` sets how deep headings start slides), `-` and `1.` items with
+two-space nesting to Body 1-5, `>` Scripture (a last line that looks like a reference, or starts with a dash, becomes the
+Reference part), `---` slide break (plain lines alone are a Lyrics slide), `Notes:`, `<!-- hidden -->`, `**bold**` and `*italic*`
+as the Strong and Emphasis styles. `MaxBodyLines` splits long slides ("Title (cont.)"). Export writes the same form and the
+round trip is tested (export, import, export gives the same text). Numbered lists import as bullets for now. Not in an outline:
+pictures, shapes, positions, per-run colours.

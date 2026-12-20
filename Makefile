@@ -14,6 +14,8 @@ test:
 	build/test/odp_test
 	$(FPC) -obuild/test/slidepdf_test tests/slidepdf_test.pas
 	build/test/slidepdf_test
+	$(FPC) -obuild/test/outline_test tests/outline_test.pas
+	build/test/outline_test
 
 clean:
 	rm -rf build

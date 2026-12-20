@@ -1,0 +1,746 @@
+unit uSlideMd;
+{$mode objfpc}{$H+}
+{ A deck as a Markdown outline: the quickest way to make slides, and a handout/bulletin text out of a deck.
+
+    # Title                  a title slide (the plain text under it is its subtitle); with a list under it, a Title and Body slide
+    ## Heading               a Title and Body slide (headings down to SlideLevel start slides; the default is 2)
+    - point                  Body 1; two spaces or a tab of indent make it Body 2, 3 ... 5   (1. 2. are bullets too)
+    > Matthew 6:33 KJV       a quotation: style Scripture. A last line that looks like a reference (Book 1:2) or starts
+                             with a dash becomes its Reference part. Under a heading the quotation is the body of that
+                             slide; on its own it gets a slide of its own with the Scripture layout.
+    ---                      a slide break. Text lines alone on a slide make a Lyrics slide.
+    Notes: ...               the lines after it, up to the next slide, are the speaker notes
+    <!-- hidden -->          the next slide is hidden
+    **bold**  *italic*       the character styles Strong and Emphasis
+
+  MaxBodyLines > 0 splits a slide that has more paragraphs than that into several with the same title (Title + ContSuffix).
+  Export writes the same form, so that a deck round-trips (what has no place in an outline is left out: pictures, shapes,
+  positions). No GUI dependencies. }
+
+interface
+
+uses Classes, SysUtils, uSlide;
+
+type
+  TOutlineOptions = record
+    SlideLevel: Integer;        { headings of this level and above (1..SlideLevel) start a slide; default 2 }
+    MaxBodyLines: Integer;      { 0 = no limit }
+    ContSuffix: string;         { added to the title of a continuation slide }
+    MasterName: string;         { '' = the first master }
+  end;
+
+function DefaultOutlineOptions: TOutlineOptions;
+
+{ add the slides of the outline Text (UTF-8) to the end of Deck }
+procedure ImportOutline(Deck: TDeck; const Text: string; const Opt: TOutlineOptions; Warnings: TStrings = nil);
+procedure ImportOutlineFile(Deck: TDeck; const FileName: string; const Opt: TOutlineOptions; Warnings: TStrings = nil);
+function ExportOutline(Deck: TDeck): string;
+procedure ExportOutlineFile(Deck: TDeck; const FileName: string);
+
+implementation
+
+uses uRich;
+
+const
+  StrongStyle = 'Strong';
+  EmphasisStyle = 'Emphasis';
+  RefStyle = 'Bible Reference';
+
+function DefaultOutlineOptions: TOutlineOptions;
+begin
+  Result.SlideLevel := 2;
+  Result.MaxBodyLines := 0;
+  Result.ContSuffix := ' (cont.)';
+  Result.MasterName := '';
+end;
+
+{ ===================================================================== inline markup }
+
+function Run(const Txt: string; const Style: string): TRun;
+begin
+  Result.Text := UTF8Decode(Txt);
+  Result.Fmt := EmptyFormat;
+  Result.Fmt.Style := Style;
+end;
+
+{ **bold** and *italic* (or _italic_ at word edges) become runs with the character styles Strong and Emphasis }
+function ParseInline(const S: string): TRunArray;
+var
+  buf: string;
+  bold, ital: Boolean;
+  i: Integer;
+  c, prev, nxt: Char;
+
+  procedure Flush;
+  var
+    st: string;
+  begin
+    if buf = '' then Exit;
+    if bold then st := StrongStyle else if ital then st := EmphasisStyle else st := '';
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Run(buf, st);
+    buf := '';
+  end;
+
+begin
+  Result := nil;
+  buf := '';
+  bold := False;
+  ital := False;
+  i := 1;
+  while i <= Length(S) do
+  begin
+    c := S[i];
+    if i > 1 then prev := S[i - 1] else prev := ' ';
+    if i < Length(S) then nxt := S[i + 1] else nxt := ' ';
+    if (c = '\') and (i < Length(S)) and (S[i + 1] in ['\', '*', '_', '#', '>', '-']) then
+    begin
+      buf := buf + S[i + 1];
+      Inc(i, 2);
+      Continue;
+    end;
+    if (c = '*') and (nxt = '*') then
+    begin
+      Flush;
+      bold := not bold;
+      Inc(i, 2);
+      Continue;
+    end;
+    if (c = '*') or ((c = '_') and ((not ital and (prev = ' ') and (nxt <> ' ')) or (ital and (prev <> ' ') and not (nxt in ['a'..'z', 'A'..'Z', '0'..'9'])))) then
+    begin
+      Flush;
+      ital := not ital;
+      Inc(i);
+      Continue;
+    end;
+    buf := buf + c;
+    Inc(i);
+  end;
+  Flush;
+end;
+
+function PlainOf(const Runs: TRunArray): string;
+var
+  i: Integer;
+begin
+  Result := '';
+  for i := 0 to High(Runs) do Result := Result + UTF8Encode(Runs[i].Text);
+end;
+
+{ ===================================================================== import }
+
+type
+  TItemKind = (ikText, ikBullet, ikQuote);
+
+  TItem = record
+    Kind: TItemKind;
+    Level: Integer;             { bullets: 0 .. 4 }
+    Text: string;               { quotes: one paragraph, the reference not yet taken off }
+    Ref: string;                { quotes: its reference, '' = none }
+    BreakAfter: Boolean;        { quotes: a blank > line follows (a new paragraph) }
+  end;
+
+  TPending = record
+    Active: Boolean;
+    HasHeading: Boolean;
+    Heading: string;
+    Level: Integer;
+    Items: array of TItem;
+    Notes: TStringList;
+    Hidden: Boolean;
+  end;
+
+  TImporter = class
+  public
+    Deck: TDeck;
+    Opt: TOutlineOptions;
+    Warnings: TStrings;
+    P: TPending;
+    HideNext: Boolean;
+    InNotes: Boolean;
+    Master: TMaster;
+    procedure Warn(const msg: string);
+    procedure Reset;
+    procedure Flush;
+    procedure Line(const L: string);
+    function Layout(const Name: string): string;
+    function NewSlide(const LayoutName: string; Hidden: Boolean): TSlide;
+    procedure Fill(S: TSlide; const Kind: string; const Paras: array of TPara);
+    procedure PutNotes(S: TSlide);
+    procedure Tidy(S: TSlide);
+    procedure Emit(const Title: string; const Items: array of TItem; First, Last: Integer; Cont: Boolean);
+  end;
+
+procedure TImporter.Warn(const msg: string);
+begin
+  if (Warnings <> nil) and (Warnings.IndexOf(msg) < 0) then Warnings.Add(msg);
+end;
+
+procedure TImporter.Reset;
+begin
+  P.Active := False;
+  P.HasHeading := False;
+  P.Heading := '';
+  P.Level := 0;
+  P.Items := nil;
+  P.Notes.Clear;
+  P.Hidden := False;
+  InNotes := False;
+end;
+
+function TImporter.Layout(const Name: string): string;
+var
+  i: Integer;
+begin
+  if Master.FindLayout(Name, i) then Exit(Master.Layouts[i].Name);
+  Warn('The layout "' + Name + '" does not exist; "' + Master.Layouts[0].Name + '" is used instead');
+  Result := Master.Layouts[0].Name;
+end;
+
+function TImporter.NewSlide(const LayoutName: string; Hidden: Boolean): TSlide;
+begin
+  Result := Deck.AddSlide(Master.Name, Layout(LayoutName));
+  Result.Hidden := Hidden;
+end;
+
+function MakePara(const Style: string; const Runs: TRunArray): TPara;
+begin
+  Result := Default(TPara);
+  Result.StyleName := Style;
+  Result.Runs := Runs;
+  if Length(Result.Runs) = 0 then
+  begin
+    SetLength(Result.Runs, 1);
+    Result.Runs[0] := Run('', '');
+  end;
+end;
+
+procedure TImporter.Fill(S: TSlide; const Kind: string; const Paras: array of TPara);
+var
+  o: TSlideObject;
+  a: TParaArray;
+  i: Integer;
+begin
+  o := S.FindPlaceholder(Kind, 0);
+  if (o = nil) or (Length(Paras) = 0) then Exit;
+  SetLength(a, Length(Paras));
+  for i := 0 to High(Paras) do a[i] := Paras[i];
+  o.Text.ReplaceAll(a);
+  o.Text.ClearUndo;
+end;
+
+procedure TImporter.PutNotes(S: TSlide);
+var
+  a: TParaArray;
+  i: Integer;
+begin
+  if P.Notes.Count = 0 then Exit;
+  SetLength(a, P.Notes.Count);
+  for i := 0 to P.Notes.Count - 1 do a[i] := MakePara('Note', ParseInline(P.Notes[i]));
+  S.Notes.ReplaceAll(a);
+  S.Notes.ClearUndo;
+end;
+
+{ placeholders that got no text are taken away (a footer, a subtitle ...), except the body of a slide }
+procedure TImporter.Tidy(S: TSlide);
+var
+  i: Integer;
+  o: TSlideObject;
+begin
+  for i := S.Objects.Count - 1 downto 0 do
+  begin
+    o := TSlideObject(S.Objects[i]);
+    if (o.Placeholder <> '') and (o.Placeholder <> 'body') and (o.Text <> nil) and o.Text.IsEmpty then S.Objects.Delete(i);
+  end;
+end;
+
+function LooksLikeReference(const S: string): Boolean;
+var
+  i, j: Integer;
+  t: string;
+begin
+  Result := False;
+  t := Trim(S);
+  if (t = '') or (Length(t) > 48) then Exit;
+  { a letter somewhere before digits ':' digits, and no sentence in it }
+  i := Pos(':', t);
+  if (i < 3) or (i >= Length(t)) then Exit;
+  if not (t[i - 1] in ['0'..'9']) or not (t[i + 1] in ['0'..'9']) then Exit;
+  j := 1;
+  while (j < i) and not (t[j] in ['A'..'Z', 'a'..'z']) and (Ord(t[j]) < 128) do Inc(j);
+  Result := (j < i);
+  if Result and ((Pos('. ', t) > 0) and (Pos('. ', t) < i - 3)) then Result := False;
+end;
+
+{ one slide, or several when the body is longer than MaxBodyLines }
+procedure TImporter.Emit(const Title: string; const Items: array of TItem; First, Last: Integer; Cont: Boolean);
+var
+  s: TSlide;
+  paras: TParaArray;
+  i, n: Integer;
+  it: TItem;
+  runs: TRunArray;
+  st: string;
+  hasQuote, hasBullet, hasText: Boolean;
+  lay: string;
+  lines, startAt, stopAt, chunk: Integer;
+  ti: string;
+begin
+  hasQuote := False; hasBullet := False; hasText := False;
+  for i := First to Last do
+    case Items[i].Kind of
+      ikQuote: hasQuote := True;
+      ikBullet: hasBullet := True;
+    else
+      hasText := True;
+    end;
+  startAt := First;
+  chunk := 0;
+  repeat
+    stopAt := Last;
+    if Opt.MaxBodyLines > 0 then
+    begin
+      lines := 0;
+      for i := startAt to Last do
+      begin
+        Inc(lines);
+        if lines > Opt.MaxBodyLines then begin stopAt := i - 1; Break; end;
+      end;
+    end;
+    ti := Title;
+    if (chunk > 0) and (ti <> '') then ti := ti + Opt.ContSuffix;
+    { which layout }
+    if ti <> '' then lay := 'Title and Body'
+    else if hasQuote and not hasBullet and not hasText then lay := 'Scripture'
+    else if hasText and not hasBullet and not hasQuote then lay := 'Lyrics'
+    else lay := 'Title and Body';
+    s := NewSlide(lay, (chunk = 0) and P.Hidden);
+    if ti <> '' then Fill(s, 'title', [MakePara('Title', ParseInline(ti))]);
+    paras := nil;
+    for i := startAt to stopAt do
+    begin
+      it := Items[i];
+      SetLength(paras, Length(paras) + 1);
+      case it.Kind of
+        ikBullet:
+          paras[High(paras)] := MakePara('Body ' + IntToStr(it.Level + 1), ParseInline(it.Text));
+        ikQuote:
+          begin
+            runs := ParseInline(it.Text);
+            if it.Ref <> '' then
+            begin
+              SetLength(runs, Length(runs) + 2);
+              runs[High(runs) - 1] := Run(' ', '');
+              runs[High(runs)] := Run(it.Ref, RefStyle);
+            end;
+            paras[High(paras)] := MakePara('Scripture', runs);
+          end;
+      else
+        if lay = 'Lyrics' then st := 'Lyric' else st := 'Normal';
+        paras[High(paras)] := MakePara(st, ParseInline(it.Text));
+      end;
+    end;
+    Fill(s, 'body', paras);
+    if chunk = 0 then PutNotes(s);
+    Tidy(s);
+    startAt := stopAt + 1;
+    Inc(chunk);
+  until startAt > Last;
+end;
+
+procedure TImporter.Flush;
+var
+  i, n: Integer;
+  title: string;
+  s: TSlide;
+  only: TParaArray;
+  allText: Boolean;
+  sub: TParaArray;
+  trimmed: Integer;
+begin
+  if not P.Active then Exit;
+  title := P.Heading;
+  n := Length(P.Items);
+  if P.HasHeading and (P.Level = 1) then
+  begin
+    if Deck.Title = '' then Deck.Title := PlainOf(ParseInline(title));
+    allText := True;
+    for i := 0 to n - 1 do
+      if P.Items[i].Kind <> ikText then allText := False;
+    if allText and (n <= 3) then
+    begin
+      { a title slide: the plain lines under the heading are its subtitle }
+      s := NewSlide('Title Slide', P.Hidden);
+      Fill(s, 'title', [MakePara('Title', ParseInline(title))]);
+      sub := nil;
+      for i := 0 to n - 1 do
+      begin
+        SetLength(sub, Length(sub) + 1);
+        sub[High(sub)] := MakePara('Subtitle', ParseInline(P.Items[i].Text));
+      end;
+      Fill(s, 'subtitle', sub);
+      PutNotes(s);
+      Tidy(s);
+      Reset;
+      Exit;
+    end;
+  end;
+  if (n = 0) and not P.HasHeading then begin Reset; Exit; end;
+  if n = 0 then
+  begin
+    { a heading with nothing under it: a slide with just the title }
+    s := NewSlide('Title and Body', P.Hidden);
+    Fill(s, 'title', [MakePara('Title', ParseInline(title))]);
+    PutNotes(s);
+    Tidy(s);
+    Reset;
+    Exit;
+  end;
+  Emit(title, P.Items, 0, n - 1, False);
+  Reset;
+end;
+
+procedure TImporter.Line(const L: string);
+var
+  t, rest: string;
+  lvl, i, indent: Integer;
+  it: TItem;
+  m: Integer;
+  newSlide_: Boolean;
+
+  procedure Add(const Item: TItem);
+  begin
+    if (Length(P.Items) = 0) and not P.HasHeading then
+    begin
+      P.Hidden := HideNext;
+      HideNext := False;
+    end;
+    P.Active := True;
+    SetLength(P.Items, Length(P.Items) + 1);
+    P.Items[High(P.Items)] := Item;
+  end;
+
+begin
+  t := TrimRight(L);
+  { notes run to the next slide }
+  if InNotes then
+  begin
+    if not ((Copy(t, 1, 1) = '#') or (Trim(t) = '---') or (Trim(t) = '***') or (Pos('<!--', Trim(t)) = 1)) then
+    begin
+      if Trim(t) <> '' then P.Notes.Add(Trim(t));
+      Exit;
+    end;
+    InNotes := False;
+  end;
+  if Trim(t) = '' then
+  begin
+    { a blank line inside a quotation ends the paragraph; elsewhere it means nothing }
+    if (Length(P.Items) > 0) and (P.Items[High(P.Items)].Kind = ikQuote) then P.Items[High(P.Items)].BreakAfter := True;
+    Exit;
+  end;
+  if (Pos('<!--', Trim(t)) = 1) then
+  begin
+    if Pos('hidden', LowerCase(t)) > 0 then HideNext := True;
+    Exit;
+  end;
+  if (Trim(t) = '---') or (Trim(t) = '***') or (Trim(t) = '___') then
+  begin
+    Flush;
+    Exit;
+  end;
+  if (Copy(t, 1, 1) = '#') then
+  begin
+    lvl := 0;
+    while (lvl < Length(t)) and (t[lvl + 1] = '#') do Inc(lvl);
+    if (lvl <= 6) and (Copy(t, lvl + 1, 1) = ' ') then
+    begin
+      rest := Trim(Copy(t, lvl + 1, MaxInt));
+      if lvl <= Opt.SlideLevel then
+      begin
+        Flush;
+        P.Active := True;
+        P.HasHeading := True;
+        P.Heading := rest;
+        P.Level := lvl;
+        P.Hidden := HideNext;
+        HideNext := False;
+        Exit;
+      end;
+      it.Kind := ikText; it.Level := 0; it.Text := '**' + rest + '**'; it.Ref := ''; it.BreakAfter := False;
+      Add(it);
+      Exit;
+    end;
+  end;
+  if LowerCase(Copy(Trim(t), 1, 6)) = 'notes:' then
+  begin
+    rest := Trim(Copy(Trim(t), 7, MaxInt));
+    P.Active := True;
+    P.Notes.Clear;
+    if rest <> '' then P.Notes.Add(rest);
+    InNotes := True;
+    Exit;
+  end;
+  if Copy(Trim(t), 1, 1) = '>' then
+  begin
+    rest := Trim(Copy(Trim(t), 2, MaxInt));
+    if rest = '' then
+    begin
+      if (Length(P.Items) > 0) and (P.Items[High(P.Items)].Kind = ikQuote) then P.Items[High(P.Items)].BreakAfter := True;
+      Exit;
+    end;
+    if (Length(P.Items) > 0) and (P.Items[High(P.Items)].Kind = ikQuote) and not P.Items[High(P.Items)].BreakAfter and
+       (P.Items[High(P.Items)].Ref = '') then
+    begin
+      { more of the same paragraph; but a line that is a reference closes it }
+      if (Copy(rest, 1, 2) = #$E2#$80) or (Copy(rest, 1, 2) = '--') or LooksLikeReference(rest) then
+      begin
+        if (Copy(rest, 1, 3) = #$E2#$80#$94) or (Copy(rest, 1, 3) = #$E2#$80#$93) then rest := Trim(Copy(rest, 4, MaxInt))
+        else if Copy(rest, 1, 2) = '--' then rest := Trim(Copy(rest, 3, MaxInt));
+        P.Items[High(P.Items)].Ref := rest;
+        P.Items[High(P.Items)].BreakAfter := True;
+      end
+      else P.Items[High(P.Items)].Text := P.Items[High(P.Items)].Text + ' ' + rest;
+    end
+    else
+    begin
+      it.Kind := ikQuote; it.Level := 0; it.Text := rest; it.Ref := ''; it.BreakAfter := False;
+      if (Copy(rest, 1, 3) = #$E2#$80#$94) or (Copy(rest, 1, 2) = '--') then
+      begin
+        { a reference alone after a finished paragraph belongs to that paragraph }
+        if (Length(P.Items) > 0) and (P.Items[High(P.Items)].Kind = ikQuote) and (P.Items[High(P.Items)].Ref = '') then
+        begin
+          if Copy(rest, 1, 2) = '--' then rest := Trim(Copy(rest, 3, MaxInt)) else rest := Trim(Copy(rest, 4, MaxInt));
+          P.Items[High(P.Items)].Ref := rest;
+          Exit;
+        end;
+      end
+      else if LooksLikeReference(rest) and (Length(P.Items) > 0) and (P.Items[High(P.Items)].Kind = ikQuote) and
+              (P.Items[High(P.Items)].Ref = '') then
+      begin
+        P.Items[High(P.Items)].Ref := rest;
+        Exit;
+      end;
+      Add(it);
+    end;
+    Exit;
+  end;
+  { a list item: indent, a marker, the text }
+  indent := 0;
+  i := 1;
+  while (i <= Length(t)) and (t[i] in [' ', #9]) do
+  begin
+    if t[i] = #9 then Inc(indent, 2) else Inc(indent);
+    Inc(i);
+  end;
+  rest := Copy(t, i, MaxInt);
+  m := 0;
+  if (Length(rest) >= 2) and (rest[1] in ['-', '*', '+']) and (rest[2] = ' ') then m := 2
+  else
+  begin
+    lvl := 1;
+    while (lvl <= Length(rest)) and (rest[lvl] in ['0'..'9']) do Inc(lvl);
+    if (lvl > 1) and (lvl < Length(rest)) and (rest[lvl] in ['.', ')']) and (rest[lvl + 1] = ' ') then m := lvl + 1;
+  end;
+  if m > 0 then
+  begin
+    it.Kind := ikBullet;
+    it.Level := indent div 2;
+    if it.Level > 4 then it.Level := 4;
+    it.Text := Trim(Copy(rest, m + 1, MaxInt));
+    it.Ref := '';
+    it.BreakAfter := False;
+    Add(it);
+    Exit;
+  end;
+  it.Kind := ikText; it.Level := 0; it.Text := Trim(t); it.Ref := ''; it.BreakAfter := False;
+  Add(it);
+end;
+
+procedure ImportOutline(Deck: TDeck; const Text: string; const Opt: TOutlineOptions; Warnings: TStrings);
+var
+  imp: TImporter;
+  sl: TStringList;
+  i: Integer;
+  s: string;
+begin
+  imp := TImporter.Create;
+  sl := TStringList.Create;
+  try
+    imp.Deck := Deck;
+    imp.Opt := Opt;
+    imp.Warnings := Warnings;
+    if Opt.MasterName <> '' then imp.Master := Deck.FindMaster(Opt.MasterName) else imp.Master := Deck.Masters[0];
+    if imp.Master = nil then raise Exception.Create('No master ' + Opt.MasterName);
+    if Length(imp.Master.Layouts) = 0 then raise Exception.Create('The master has no layouts');
+    imp.P.Notes := TStringList.Create;
+    imp.Reset;
+    s := StringReplace(Text, #13#10, #10, [rfReplaceAll]);
+    s := StringReplace(s, #13, #10, [rfReplaceAll]);
+    sl.Text := s;
+    for i := 0 to sl.Count - 1 do imp.Line(sl[i]);
+    imp.Flush;
+    imp.P.Notes.Free;
+  finally
+    sl.Free;
+    imp.Free;
+  end;
+end;
+
+procedure ImportOutlineFile(Deck: TDeck; const FileName: string; const Opt: TOutlineOptions; Warnings: TStrings);
+var
+  sl: TStringList;
+begin
+  sl := TStringList.Create;
+  try
+    sl.LoadFromFile(FileName);
+    ImportOutline(Deck, sl.Text, Opt, Warnings);
+  finally
+    sl.Free;
+  end;
+end;
+
+{ ===================================================================== export }
+
+function EscapeInline(const S: string): string;
+var
+  i: Integer;
+begin
+  Result := '';
+  for i := 1 to Length(S) do
+    if S[i] in ['\', '*'] then Result := Result + '\' + S[i] else Result := Result + S[i];
+end;
+
+{ the runs of a paragraph as inline Markdown; runs of the reference style are left out (the caller writes them) }
+function InlineOf(Doc: TRichDoc; Para: Integer; SkipRef: Boolean; out Ref: string): string;
+var
+  j: Integer;
+  r: TRun;
+  t, st: string;
+begin
+  Result := '';
+  Ref := '';
+  for j := 0 to Doc.RunCount(Para) - 1 do
+  begin
+    r := Doc.Run(Para, j);
+    t := UTF8Encode(r.Text);
+    st := r.Fmt.Style;
+    if SkipRef and SameText(st, RefStyle) then begin Ref := Trim(t); Continue; end;
+    if t = '' then Continue;
+    t := EscapeInline(t);
+    if SameText(st, StrongStyle) or (cfBold in r.Fmt.Props.Has) and (ffBold in r.Fmt.Props.Flags) then t := '**' + t + '**'
+    else if SameText(st, EmphasisStyle) or (cfItalic in r.Fmt.Props.Has) and (ffItalic in r.Fmt.Props.Flags) then t := '*' + t + '*';
+    Result := Result + t;
+  end;
+  Result := Trim(Result);
+end;
+
+function FirstParaText(O: TSlideObject): string;
+var
+  r: string;
+begin
+  Result := '';
+  if (O = nil) or (O.Text = nil) or O.Text.IsEmpty then Exit;
+  Result := InlineOf(O.Text, 0, False, r);
+end;
+
+function ExportOutline(Deck: TDeck): string;
+var
+  i, j, k: Integer;
+  s: TSlide;
+  o: TSlideObject;
+  out_: TStringList;
+  title, ref, line, st: string;
+  txt: TRichDoc;
+  sty: TParaStyle;
+  lvl: Integer;
+  wroteHead: Boolean;
+  prevQuote: Boolean;
+begin
+  out_ := TStringList.Create;
+  try
+    for i := 0 to Deck.SlideCount - 1 do
+    begin
+      s := Deck.Slides[i];
+      title := FirstParaText(s.FindPlaceholder('title', 0));
+      wroteHead := title <> '';
+      if i > 0 then out_.Add('');
+      if (i > 0) and not wroteHead then out_.Add('---');
+      if s.Hidden then out_.Add('<!-- hidden -->');
+      if SameText(s.Layout, 'Title Slide') and wroteHead then
+      begin
+        out_.Add('# ' + title);
+        o := s.FindPlaceholder('subtitle', 0);
+        if (o <> nil) and not o.Text.IsEmpty then
+        begin
+          out_.Add('');
+          for j := 0 to o.Text.ParaCount - 1 do
+          begin
+            line := InlineOf(o.Text, j, False, ref);
+            if line <> '' then out_.Add(line);
+          end;
+        end;
+      end
+      else
+      begin
+        if wroteHead then out_.Add('## ' + title);
+        o := s.FindPlaceholder('body', 0);
+        if (o <> nil) and not o.Text.IsEmpty then
+        begin
+          txt := o.Text;
+          if wroteHead then out_.Add('');
+          prevQuote := False;
+          for j := 0 to txt.ParaCount - 1 do
+          begin
+            st := txt.ParaStyleName(j);
+            sty := txt.ParaStyle(j);
+            if txt.StyleIsA(st, 'Scripture') or txt.StyleIsA(st, 'Bible Quote') then
+            begin
+              line := InlineOf(txt, j, True, ref);
+              if prevQuote then out_.Add('>');
+              out_.Add('> ' + line);
+              if ref <> '' then out_.Add('> ' + ref);
+              prevQuote := True;
+              Continue;
+            end;
+            prevQuote := False;
+            line := InlineOf(txt, j, False, ref);
+            if sty.ListKind <> lkNone then
+            begin
+              lvl := sty.ListLevel;
+              out_.Add(StringOfChar(' ', lvl * 2) + '- ' + line);
+            end
+            else if line <> '' then out_.Add(line);
+          end;
+        end;
+      end;
+      if (s.Notes <> nil) and not s.Notes.IsEmpty then
+      begin
+        out_.Add('');
+        for k := 0 to s.Notes.ParaCount - 1 do
+        begin
+          line := InlineOf(s.Notes, k, False, ref);
+          if line = '' then Continue;
+          if k = 0 then out_.Add('Notes: ' + line) else out_.Add(line);
+        end;
+      end;
+    end;
+    Result := out_.Text;
+  finally
+    out_.Free;
+  end;
+end;
+
+procedure ExportOutlineFile(Deck: TDeck; const FileName: string);
+var
+  sl: TStringList;
+begin
+  sl := TStringList.Create;
+  try
+    sl.Text := ExportOutline(Deck);
+    sl.SaveToFile(FileName);
+  finally
+    sl.Free;
+  end;
+end;
+
+end.
