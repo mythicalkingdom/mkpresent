@@ -16,7 +16,7 @@ type
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmPicture,
     cmFront, cmBack, cmForward, cmBackward, cmResetPlace,
-    cmBold, cmItalic, cmUnderline, cmStyles, cmDark,
+    cmBold, cmItalic, cmUnderline, cmStyles, cmDark, cmCut, cmCopy, cmPaste, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
 
   TDeckTab = class
@@ -33,7 +33,13 @@ type
   TMainForm = class(TForm)
   private
     FMenu: TFlatMenuBar;
-    FBar: TPanel;
+    FBar, FBar2: TPanel;
+    FStyleBox, FFontBox, FSizeBox: TFlatCombo;
+    FBtnB, FBtnI, FBtnU: TFlatTool;
+    FPalette: TFlatPalette;
+    FNotes: TMemo;
+    FNotesSplit: TSplitter;
+    FNotesPushed: Boolean;
     FTabBar: TFlatTabs;
     FStatus: TFlatStatus;
     FSorter: TSlideSorter;
@@ -72,7 +78,17 @@ type
     procedure DoClose(Sender: TObject; var CanClose: Boolean);
     procedure InsertPicture;
     procedure FillLayoutBox;
-    function AddButton(const Cap, Tip: string; Cmd: TCmd; x: Integer; Style: TFontStyles): TFlatTool;
+    function AddButton(const Cap, Tip: string; Cmd: TCmd; x: Integer; Style: TFontStyles; Bar: TPanel = nil): TFlatTool;
+    function FormatCombo(x, w: Integer; Edit: Boolean; Sel: TNotifyEvent): TFlatCombo;
+    procedure StyleSelect(Sender: TObject);
+    procedure FontSelect(Sender: TObject);
+    procedure SizeSelect(Sender: TObject);
+    procedure ColorPicked(Sender: TObject);
+    procedure FormatState(Sender: TObject);
+    procedure FillStyleBox;
+    procedure NotesChange(Sender: TObject);
+    procedure NotesEnter(Sender: TObject);
+    procedure LoadNotes;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -123,6 +139,7 @@ begin
   FMenu.OnCommand := @MenuCommand;
   BuildToolbar;
   FBar.Top := FMenu.Height;
+  FBar2.Top := FBar.Top + FBar.Height;
   FStatus := TFlatStatus.Create(Self);
   FStatus.Parent := Self;
   FStatus.Align := alBottom;
@@ -131,7 +148,7 @@ begin
   FTabBar.Parent := Self;
   FTabBar.Align := alTop;
   FTabBar.Height := S_(34);
-  FTabBar.Top := FBar.Top + FBar.Height;
+  FTabBar.Top := FBar2.Top + FBar2.Height;
   FTabBar.OnSelect := @TabSelected;
   FTabBar.OnClose := @TabClosed;
   FTabBar.OnMoved := @TabMoved;
@@ -152,6 +169,27 @@ begin
   FCanvas.Align := alClient;
   FCanvas.OnChanged := @CanvasChanged;
   FCanvas.OnSelection := @CanvasSelection;
+  FCanvas.OnFormatState := @FormatState;
+  FNotes := TMemo.Create(Self);
+  FNotes.Parent := Self;
+  FNotes.Align := alBottom;
+  FNotes.Height := S_(80);
+  FStatus.Top := 10000;       { bottom controls stack by Top: status lowest, then the notes, then their splitter }
+  FNotes.Top := 9000;
+  FNotes.BorderStyle := bsNone;
+  FNotes.Color := Theme.Panel;
+  FNotes.Font.Name := Theme.SansName;
+  FNotes.Font.Height := -S_(15);
+  FNotes.Font.Color := Theme.Text;
+  FNotes.ScrollBars := ssAutoVertical;
+  FNotes.OnChange := @NotesChange;
+  FNotes.OnEnter := @NotesEnter;
+  FNotesSplit := TSplitter.Create(Self);
+  FNotesSplit.Parent := Self;
+  FNotesSplit.Align := alBottom;
+  FNotesSplit.Top := 8000;
+  FNotesSplit.Height := S_(4);
+  FNotesSplit.MinSize := S_(40);
   BuildMenus;
   OnCloseQuery := @DoClose;
   NewTab(TDeck.Create, '');
@@ -168,10 +206,11 @@ begin
   inherited Destroy;
 end;
 
-function TMainForm.AddButton(const Cap, Tip: string; Cmd: TCmd; x: Integer; Style: TFontStyles): TFlatTool;
+function TMainForm.AddButton(const Cap, Tip: string; Cmd: TCmd; x: Integer; Style: TFontStyles; Bar: TPanel): TFlatTool;
 begin
   Result := TFlatTool.Create(Self);
-  Result.Parent := FBar;
+  if Bar = nil then Bar := FBar;
+  Result.Parent := Bar;
   Result.SetBounds(x, S_(5), S_(32), S_(32));
   Result.Text := Cap;
   Result.Hint := Tip;
@@ -201,9 +240,40 @@ begin
   AddButton(#$25AD, 'Rectangle', cmRect, x, []);                        Inc(x, S_(34));
   AddButton(#$25EF, 'Ellipse', cmEllipse, x, []);                       Inc(x, S_(34));
   AddButton(#$25A3, 'Picture', cmPicture, x, []);                       Inc(x, S_(46));
-  AddButton('B', 'Bold (Ctrl+B)', cmBold, x, [fsBold]);                 Inc(x, S_(34));
-  AddButton('I', 'Italic (Ctrl+I)', cmItalic, x, [fsItalic]);           Inc(x, S_(34));
-  AddButton('U', 'Underline (Ctrl+U)', cmUnderline, x, [fsUnderline]);
+  { the second row: the text }
+  FBar2 := TPanel.Create(Self);
+  FBar2.Parent := Self;
+  FBar2.Align := alTop;
+  FBar2.Height := S_(42);
+  FBar2.BevelOuter := bvNone;
+  FBar2.Color := Theme.Bg;
+  x := S_(10);
+  FStyleBox := FormatCombo(x, S_(150), False, @StyleSelect);             Inc(x, S_(156));
+  FFontBox := FormatCombo(x, S_(200), True, @FontSelect);
+  FFontBox.Items.Assign(Screen.Fonts);                                   Inc(x, S_(206));
+  FSizeBox := FormatCombo(x, S_(80), True, @SizeSelect);
+  FSizeBox.Items.CommaText := '12,14,16,18,20,24,28,32,36,40,44,48,54,60,72,88';
+                                                                         Inc(x, S_(92));
+  FBtnB := AddButton('B', 'Bold (Ctrl+B)', cmBold, x, [fsBold], FBar2);              Inc(x, S_(34));
+  FBtnI := AddButton('I', 'Italic (Ctrl+I)', cmItalic, x, [fsItalic], FBar2);        Inc(x, S_(34));
+  FBtnU := AddButton('U', 'Underline (Ctrl+U)', cmUnderline, x, [fsUnderline], FBar2); Inc(x, S_(34));
+  AddButton('A', 'Text color', cmTextColor, x, [], FBar2).Bar := -2;                Inc(x, S_(44));
+  AddButton('', 'Align left', cmLeft, x, [], FBar2).Glyph := tgLeft;                Inc(x, S_(34));
+  AddButton('', 'Center', cmCenter, x, [], FBar2).Glyph := tgCenter;                Inc(x, S_(34));
+  AddButton('', 'Align right', cmRight, x, [], FBar2).Glyph := tgRight;
+  FPalette := TFlatPalette.Create(Self);
+  FPalette.Parent := Self;
+  FPalette.Visible := False;
+  FPalette.OnPick := @ColorPicked;
+end;
+
+function TMainForm.FormatCombo(x, w: Integer; Edit: Boolean; Sel: TNotifyEvent): TFlatCombo;
+begin
+  Result := TFlatCombo.Create(Self);
+  Result.Parent := FBar2;
+  Result.SetBounds(x, S_(5), w, S_(32));
+  Result.Editable := Edit;
+  Result.OnSelect := Sel;
 end;
 
 procedure TMainForm.BuildMenus;
@@ -229,6 +299,10 @@ begin
   FMenu.AddMenu('Edit', 'E');
   Item('Undo', cmUndo, VK_Z, [ssCtrl]);
   Item('Redo', cmRedo, VK_Y, [ssCtrl]);
+  FMenu.AddSep;
+  Item('Cut', cmCut, VK_X, [ssCtrl]);
+  Item('Copy', cmCopy, VK_C, [ssCtrl]);
+  Item('Paste', cmPaste, VK_V, [ssCtrl]);
   FMenu.AddSep;
   Item('Edit Text', cmEditText, VK_F2);
   Item('Delete Object', cmDelete, VK_DELETE, [ssCtrl]);
@@ -278,7 +352,8 @@ begin
   { while typing in a frame, only commands with Ctrl (save, new ...) are the menu's }
   if FCanvas.Editing and not (ssCtrl in Shift) then Exit;
   if FCanvas.Editing and (ssCtrl in Shift) and (Key in [VK_Z, VK_Y, VK_B, VK_I, VK_U, VK_A, VK_C, VK_X, VK_V]) then Exit;
-  if not FCanvas.Focused and (ActiveControl is TEdit) then Exit;
+  { typing in the notes or in the font box: the keys are for that field }
+  if (ActiveControl is TCustomEdit) and (not (ssCtrl in Shift) or (Key in [VK_C, VK_X, VK_V, VK_Z, VK_Y, VK_A])) then Exit;
   if FMenu.FindShortcut(Key, Shift, cmd) then
   begin
     Key := 0;
@@ -700,6 +775,15 @@ begin
     cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;
     cmBackward: begin ed.Backward; t.Modified := True; UpdateAll; end;
     cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;
+    cmCut: begin FCanvas.Clip('x'); t.Modified := True; UpdateAll; end;
+    cmCopy: FCanvas.Clip('c');
+    cmPaste: begin FCanvas.Clip('v'); t.Modified := True; UpdateAll; end;
+    cmLeft: FCanvas.ApplyAlign(pgLeft);
+    cmCenter: FCanvas.ApplyAlign(pgCenter);
+    cmRight: FCanvas.ApplyAlign(pgRight);
+    cmTextColor:
+      if FCanvas.TextTarget <> nil then
+        FPalette.Popup(Self, ClientToScreen(Point(FBar2.Left + S_(530), FBar2.Top + FBar2.Height)), 'Automatic');
     cmBold: if FCanvas.ToggleFlag(ffBold) then t.Modified := True;
     cmItalic: if FCanvas.ToggleFlag(ffItalic) then t.Modified := True;
     cmUnderline: if FCanvas.ToggleFlag(ffUnderline) then t.Modified := True;
@@ -721,8 +805,14 @@ begin
         ApplyThemeColors(not Dark);
         Color := Theme.Bg;
         FBar.Color := Theme.Bg;
+        FBar2.Color := Theme.Bg;
+        FNotes.Color := Theme.Panel;
+        FNotes.Font.Color := Theme.Text;
         FMenu.ApplyTheme;
         FLayoutBox.ApplyTheme;
+        FStyleBox.ApplyTheme;
+        FFontBox.ApplyTheme;
+        FSizeBox.ApplyTheme;
         FStatus.DiscardBitmap;
         FTabBar.DiscardBitmap;
         FSorter.Refresh;
@@ -744,6 +834,8 @@ begin
   FCanvas.Refresh;
   FSorter.Refresh;
   FSorter.ScrollToCurrent;
+  FillStyleBox;
+  LoadNotes;
   FTabBar.SetTab(FCur, t.Caption, t.Modified);
   UpdateTitle;
   UpdateStatus;
@@ -795,6 +887,7 @@ end;
 procedure TMainForm.SorterSelect(Sender: TObject);
 begin
   FCanvas.EndEdit;
+  LoadNotes;
   FCanvas.Refresh;
   UpdateStatus;
   CanvasSelection(nil);
@@ -814,6 +907,141 @@ begin
   Tab.Modified := True;
   UpdateAll;
   FCanvas.SetFocus;
+end;
+
+procedure TMainForm.FillStyleBox;
+var
+  i: Integer;
+  d: TStyleDef;
+begin
+  FStyleBox.Items.Clear;
+  if Tab = nil then Exit;
+  for i := 0 to Tab.Deck.Styles.StyleCount - 1 do
+  begin
+    d := Tab.Deck.Styles.StyleAt(i);
+    if d.Kind = skParagraph then FStyleBox.Items.Add(d.Name);
+  end;
+end;
+
+procedure TMainForm.StyleSelect(Sender: TObject);
+begin
+  if FSyncing or (FStyleBox.ItemIndex < 0) then Exit;
+  FCanvas.ApplyParaStyle(FStyleBox.Items[FStyleBox.ItemIndex]);
+  FCanvas.SetFocus;
+end;
+
+procedure TMainForm.FontSelect(Sender: TObject);
+begin
+  if FSyncing or (FFontBox.Text = '') then Exit;
+  FCanvas.ApplyChar(PropsFont(FFontBox.Text));
+  FCanvas.SetFocus;
+end;
+
+procedure TMainForm.SizeSelect(Sender: TObject);
+var
+  v: Double;
+begin
+  if FSyncing then Exit;
+  if TryStrToFloat(StringReplace(FSizeBox.Text, ',', '.', []), v, DefaultFormatSettings) and (v >= 4) and (v <= 400) then
+  begin
+    FCanvas.ApplyChar(PropsSize(Round(v * 2)));
+    FCanvas.SetFocus;
+  end;
+end;
+
+procedure TMainForm.ColorPicked(Sender: TObject);
+var
+  cd: TColorDialog;
+begin
+  case FPalette.Kind of
+    pkColor: FCanvas.ApplyChar(PropsColor(FPalette.Color));
+    pkNone: FCanvas.ApplyChar(PropsColor(0), [cfColor]);
+    pkMore:
+      begin
+        cd := TColorDialog.Create(Self);
+        try
+          if cd.Execute then
+            FCanvas.ApplyChar(PropsColor(((cd.Color and $FF) shl 16) or (cd.Color and $FF00) or ((cd.Color shr 16) and $FF)));
+        finally
+          cd.Free;
+        end;
+      end;
+  end;
+  FCanvas.SetFocus;
+end;
+
+procedure TMainForm.FormatState(Sender: TObject);
+var
+  a: TCharAttrs;
+  sn: string;
+begin
+  if FBtnB = nil then Exit;
+  FSyncing := True;
+  try
+    if FCanvas.AttrsAtCaret(a) then
+    begin
+      FFontBox.Text := a.FontName;
+      if Odd(a.SizeHalfPt) then FSizeBox.Text := FormatFloat('0.0', a.SizeHalfPt / 2) else FSizeBox.Text := IntToStr(a.SizeHalfPt div 2);
+      FBtnB.Down := ffBold in a.Flags;
+      FBtnI.Down := ffItalic in a.Flags;
+      FBtnU.Down := ffUnderline in a.Flags;
+      sn := FCanvas.ParaStyleAtCaret;
+      FStyleBox.ItemIndex := FStyleBox.Items.IndexOf(sn);
+      if FStyleBox.ItemIndex < 0 then FStyleBox.Text := sn;
+    end
+    else
+    begin
+      FBtnB.Down := False; FBtnI.Down := False; FBtnU.Down := False;
+      FStyleBox.ItemIndex := -1;
+      FFontBox.Text := '';
+      FSizeBox.Text := '';
+    end;
+  finally
+    FSyncing := False;
+  end;
+end;
+
+procedure TMainForm.LoadNotes;
+var
+  s: TSlide;
+begin
+  FSyncing := True;
+  try
+    s := nil;
+    if Tab <> nil then s := Tab.Ed.CurrentSlide;
+    FNotes.Enabled := s <> nil;
+    if s <> nil then FNotes.Lines.Text := StringReplace(UTF8Encode(s.Notes.PlainText), #10, LineEnding, [rfReplaceAll])
+    else FNotes.Lines.Text := '';
+  finally
+    FSyncing := False;
+  end;
+end;
+
+procedure TMainForm.NotesEnter(Sender: TObject);
+begin
+  FNotesPushed := False;        { the first change after the notes got the focus is one undo step }
+end;
+
+procedure TMainForm.NotesChange(Sender: TObject);
+var
+  s: TSlide;
+  txt: string;
+begin
+  if FSyncing or (Tab = nil) then Exit;
+  s := Tab.Ed.CurrentSlide;
+  if s = nil then Exit;
+  txt := FNotes.Lines.Text;
+  while (Length(txt) >= Length(LineEnding)) and (Copy(txt, Length(txt) - Length(LineEnding) + 1, Length(LineEnding)) = LineEnding) do
+    SetLength(txt, Length(txt) - Length(LineEnding));
+  txt := StringReplace(txt, LineEnding, #10, [rfReplaceAll]);
+  if UTF8Encode(s.Notes.PlainText) = txt then Exit;
+  if not FNotesPushed then begin Tab.Ed.Push; FNotesPushed := True; end;
+  s.Notes.SetPlainText(UTF8Decode(txt));
+  s.Notes.SetParaStyle(0, s.Notes.ParaCount - 1, 'Note');
+  s.Notes.ClearUndo;
+  Tab.Modified := True;
+  FTabBar.SetTab(FCur, Tab.Caption, True);
+  UpdateTitle;
 end;
 
 procedure TMainForm.OpenForDemo;

@@ -65,6 +65,11 @@ type
 
     { objects }
     procedure DeleteSelected;
+    { objects as the clipboard of the program: kept as a copy, so it can go to another slide or another deck }
+    procedure CopySelected;
+    procedure CutSelected;
+    function PasteObject: TSlideObject;            { nil when there is nothing to paste }
+    function HasObjectClip: Boolean;
     procedure BringToFront;
     procedure SendToBack;
     procedure Forward;
@@ -85,6 +90,11 @@ type
 implementation
 
 uses Math, uRich;
+
+var
+  ObjClip: TSlideObject = nil;      { the copied object, owned here }
+  ClipDeckW, ClipDeckH: Integer;
+  PasteCount: Integer = 0;
 
 constructor TDeckEditor.Create(ADeck: TDeck);
 begin
@@ -420,6 +430,52 @@ begin
   Changed;
 end;
 
+procedure TDeckEditor.CopySelected;
+begin
+  if SelectedObject = nil then Exit;
+  FreeAndNil(ObjClip);
+  ObjClip := FDeck.CloneObject(SelectedObject);
+  { a placeholder copied keeps the place it has on its slide, and is a plain object when pasted }
+  ObjClip.Geom := RectOfSelected;
+  ObjClip.HasGeom := True;
+  PasteCount := 0;
+end;
+
+procedure TDeckEditor.CutSelected;
+begin
+  CopySelected;
+  DeleteSelected;
+end;
+
+function TDeckEditor.HasObjectClip: Boolean;
+begin
+  Result := ObjClip <> nil;
+end;
+
+function TDeckEditor.PasteObject: TSlideObject;
+var
+  o: TSlideObject;
+  off: Integer;
+begin
+  Result := nil;
+  if (ObjClip = nil) or (CurrentSlide = nil) then Exit;
+  Push;
+  o := FDeck.CloneObject(ObjClip);
+  o.Placeholder := '';
+  o.PhIndex := 0;
+  o.HasGeom := True;
+  Inc(PasteCount);
+  off := 400 * PasteCount;
+  o.Geom := ObjClip.Geom;
+  o.Geom.X := Min(o.Geom.X + off, Max(0, FDeck.Width - o.Geom.W));
+  o.Geom.Y := Min(o.Geom.Y + off, Max(0, FDeck.Height - o.Geom.H));
+  CurrentSlide.Objects.Add(o);
+  FSel := CurrentSlide.Objects.Count - 1;
+  FDeck.SyncStyles;
+  Changed;
+  Result := o;
+end;
+
 procedure TDeckEditor.BringToFront;
 begin
   if SelectedObject = nil then Exit;
@@ -597,5 +653,8 @@ begin
   FSel := -1;
   Changed;
 end;
+
+finalization
+  ObjClip.Free;
 
 end.

@@ -246,5 +246,9 @@ editing in a frame with caret/selection/Ctrl+B/I/U/Tab for sub-points), `uSorter
 `uPresentMain` (tabs, menus, file/PDF/outline commands). `uFlat`, `uTabs`, `uTheme` are the shared flat widgets of the
 project mkgui (git submodule `mkgui`, used by MKWrite too).
 
-Not yet: notes pane, styles dialog, multi-select, grouping, align/distribute, rotation, copy/paste of objects, autofit
-(text that does not fit overflows), a style/font toolbar for text, sections, helpers menu.
+Also built: the Styles dialog (shared from mkgui; the style sheet is part of undo), a second toolbar row (paragraph style,
+font, size, B/I/U, text colour, alignment; applies to the selection, or to all the text of a selected frame), a notes pane
+under the slide, and cut/copy/paste of objects (a copy keeps its text and can go to another slide or deck).
+
+Not yet: multi-select, grouping, align/distribute, rotation, autofit (text that does not fit overflows), sections,
+helpers menu, character style combo, paste of pictures from the clipboard.

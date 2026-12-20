@@ -16,7 +16,7 @@ type
     FEd: TDeckEditor;
     FOX, FOY: Integer;
     FScale: Double;
-    FOnChanged, FOnSelection: TNotifyEvent;
+    FOnChanged, FOnSelection, FOnFormat: TNotifyEvent;
     { dragging an object }
     FDragH: THandle;
     FDragStart: TRect100;
@@ -53,7 +53,6 @@ type
     function StepLeft(P: TDocPos): TDocPos;
     function StepRight(P: TDocPos): TDocPos;
     procedure MoveCaret(P: TDocPos; Extend, KeepGoal: Boolean);
-    procedure Toggle(F: TFontFlag);
     procedure Notify;
     procedure SelChanged;
     function DrawHandles(B: TBGRABitmap; const R: TRect): Boolean;
@@ -73,7 +72,16 @@ type
     property Editor: TDeckEditor read FEd;
     property OnChanged: TNotifyEvent read FOnChanged write FOnChanged;         { the deck was changed (it needs saving) }
     property OnSelection: TNotifyEvent read FOnSelection write FOnSelection;   { the selected object or slide changed }
+    { formatting: what is selected in the frame, or all of the text when a frame is selected but not being edited }
+    function TextTarget: TSlideObject;
     function ToggleFlag(F: TFontFlag): Boolean;
+    function ApplyChar(const P: TCharProps; Drop: TCharFields = []): Boolean;
+    function ApplyParaStyle(const StyleName: string): Boolean;
+    function ApplyAlign(A: TParaAlign): Boolean;
+    function AttrsAtCaret(out A: TCharAttrs): Boolean;
+    function ParaStyleAtCaret: string;
+    procedure Clip(Op: Char);                 { 'c' copy, 'x' cut, 'v' paste: text while editing, else objects }
+    property OnFormatState: TNotifyEvent read FOnFormat write FOnFormat;
   end;
 
 implementation
@@ -122,6 +130,7 @@ end;
 procedure TSlideCanvas.SelChanged;
 begin
   if Assigned(FOnSelection) then FOnSelection(Self);
+  if Assigned(FOnFormat) then FOnFormat(Self);
 end;
 
 function TSlideCanvas.Editing: Boolean;
@@ -376,6 +385,7 @@ begin
   if not KeepGoal then FGoalX := -1;
   FBlinkOn := True;
   DiscardBitmap;
+  if Assigned(FOnFormat) then FOnFormat(Self);
 end;
 
 procedure TSlideCanvas.DocChanged(Sender: TObject);
@@ -409,25 +419,182 @@ begin
   Notify;
 end;
 
-function TSlideCanvas.ToggleFlag(F: TFontFlag): Boolean;
+function TSlideCanvas.TextTarget: TSlideObject;
 begin
-  Result := False;
-  if FEditObj <> nil then begin Toggle(F); Result := True; end;
+  Result := FEditObj;
+  if (Result = nil) and (FEd <> nil) then
+  begin
+    Result := FEd.SelectedObject;
+    if (Result <> nil) and (Result.Kind <> okText) then Result := nil;
+  end;
 end;
 
-procedure TSlideCanvas.Toggle(F: TFontFlag);
+{ the range to format: the selection, or all the text when the frame is only selected; False when there is none }
+function RangeOf(Self_: TSlideCanvas; O: TSlideObject; Editing, Sel: Boolean; A0, B0: TDocPos; out A, B: TDocPos): Boolean;
+begin
+  if Editing then
+  begin
+    A := A0; B := B0;
+    Result := Sel;
+  end
+  else
+  begin
+    A := DocPos(0, 0);
+    B := O.Text.DocEnd;
+    Result := True;
+  end;
+end;
+
+function TSlideCanvas.ApplyChar(const P: TCharProps; Drop: TCharFields): Boolean;
+var
+  o: TSlideObject;
+  a, b: TDocPos;
+begin
+  Result := False;
+  o := TextTarget;
+  if o = nil then Exit;
+  if FEditObj <> nil then OrderedSel(a, b) else a := DocPos(0, 0);
+  if not RangeOf(Self, o, FEditObj <> nil, HasSel, a, b, a, b) then Exit;
+  if FEditObj = nil then FEd.Push;
+  o.Text.ApplyChar(a, b, P, Drop);
+  FFlValid := False;
+  Notify;
+  DiscardBitmap;
+  Result := True;
+end;
+
+function TSlideCanvas.ToggleFlag(F: TFontFlag): Boolean;
+var
+  o: TSlideObject;
+  at: TCharAttrs;
+  a, b: TDocPos;
+begin
+  Result := False;
+  o := TextTarget;
+  if o = nil then Exit;
+  if FEditObj <> nil then OrderedSel(a, b) else a := DocPos(0, 0);
+  if not RangeOf(Self, o, FEditObj <> nil, HasSel, a, b, a, b) then Exit;
+  { on when the first character has it off, as in MKWrite }
+  at := o.Text.EffectiveAt(DocPos(a.Para, Min(a.Offset + 1, o.Text.ParaLength(a.Para))));
+  Result := ApplyChar(PropsFlag(F, not (F in at.Flags)));
+end;
+
+function TSlideCanvas.ApplyParaStyle(const StyleName: string): Boolean;
+var
+  o: TSlideObject;
+  a, b: TDocPos;
+begin
+  Result := False;
+  o := TextTarget;
+  if o = nil then Exit;
+  if FEditObj <> nil then
+  begin
+    OrderedSel(a, b);
+  end
+  else
+  begin
+    FEd.Push;
+    a := DocPos(0, 0);
+    b := o.Text.DocEnd;
+  end;
+  o.Text.SetParaStyle(a.Para, b.Para, StyleName);
+  FFlValid := False;
+  Notify;
+  DiscardBitmap;
+  Result := True;
+end;
+
+function TSlideCanvas.ApplyAlign(A: TParaAlign): Boolean;
+var
+  o: TSlideObject;
+  p1, p2: TDocPos;
+begin
+  Result := False;
+  o := TextTarget;
+  if o = nil then Exit;
+  if FEditObj <> nil then OrderedSel(p1, p2)
+  else begin FEd.Push; p1 := DocPos(0, 0); p2 := o.Text.DocEnd; end;
+  o.Text.ApplyPara(p1.Para, p2.Para, ParaAlign(A));
+  FFlValid := False;
+  Notify;
+  DiscardBitmap;
+  Result := True;
+end;
+
+function TSlideCanvas.AttrsAtCaret(out A: TCharAttrs): Boolean;
+var
+  o: TSlideObject;
+  p: TDocPos;
+begin
+  Result := False;
+  o := TextTarget;
+  if o = nil then Exit;
+  if FEditObj <> nil then
+  begin
+    p := FCaret;
+    if p.Offset < o.Text.ParaLength(p.Para) then Inc(p.Offset);
+  end
+  else p := DocPos(0, Min(1, o.Text.ParaLength(0)));
+  A := o.Text.EffectiveAt(p);
+  Result := True;
+end;
+
+function TSlideCanvas.ParaStyleAtCaret: string;
+var
+  o: TSlideObject;
+begin
+  Result := '';
+  o := TextTarget;
+  if o = nil then Exit;
+  if FEditObj <> nil then Result := o.Text.ParaStyleName(FCaret.Para) else Result := o.Text.ParaStyleName(0);
+end;
+
+procedure TSlideCanvas.Clip(Op: Char);
 var
   a, b: TDocPos;
-  at: TCharAttrs;
-  doc: TRichDoc;
+  txt: string;
+  o: TSlideObject;
 begin
-  if not HasSel then Exit;
-  doc := FEditObj.Text;
-  OrderedSel(a, b);
-  { on when any of it is off: the first character decides, as in MKWrite }
-  at := doc.EffectiveAt(DocPos(a.Para, Min(a.Offset + 1, doc.ParaLength(a.Para))));
-  doc.ApplyChar(a, b, PropsFlag(F, not (F in at.Flags)));
-  Notify;
+  if FEd = nil then Exit;
+  if FEditObj <> nil then
+  begin
+    case Op of
+      'c', 'x':
+        if HasSel then
+        begin
+          OrderedSel(a, b);
+          Clipboard.AsText := UTF8Encode(FEditObj.Text.GetText(a, b));
+          if Op = 'x' then begin DeleteSel; Notify; end;
+        end;
+      'v':
+        begin
+          txt := Clipboard.AsText;
+          if txt <> '' then
+            InsertStr(UTF8Decode(StringReplace(StringReplace(txt, #13#10, #10, [rfReplaceAll]), #13, #10, [rfReplaceAll])));
+        end;
+    end;
+    Exit;
+  end;
+  case Op of
+    'c': FEd.CopySelected;
+    'x': begin FEd.CutSelected; Notify; end;
+    'v':
+      begin
+        if FEd.HasObjectClip then FEd.PasteObject
+        else
+        begin
+          { text from outside becomes a text box }
+          txt := Clipboard.AsText;
+          if txt = '' then Exit;
+          o := FEd.AddTextBox(Rect100(FEd.Deck.Width div 4, FEd.Deck.Height div 3, FEd.Deck.Width div 2, 2200));
+          FEd.Deck.SetText(o, txt, 'Normal');
+        end;
+        Notify;
+      end;
+  end;
+  FFlValid := False;
+  DiscardBitmap;
+  SelChanged;
 end;
 
 { ===================================================================== editing }
@@ -580,9 +747,9 @@ begin
         Key := 0;
       end;
     VK_A: if ctrl then begin FAnchor := DocPos(0, 0); MoveCaret(FEditObj.Text.DocEnd, True, False); FAnchor := DocPos(0, 0); Key := 0; end;
-    VK_B: if ctrl then begin Toggle(ffBold); Key := 0; end;
-    VK_I: if ctrl then begin Toggle(ffItalic); Key := 0; end;
-    VK_U: if ctrl then begin Toggle(ffUnderline); Key := 0; end;
+    VK_B: if ctrl then begin ToggleFlag(ffBold); Key := 0; end;
+    VK_I: if ctrl then begin ToggleFlag(ffItalic); Key := 0; end;
+    VK_U: if ctrl then begin ToggleFlag(ffUnderline); Key := 0; end;
     VK_Z:
       if ctrl then
       begin
@@ -591,24 +758,9 @@ begin
         Key := 0;
       end;
     VK_Y: if ctrl then begin FEditObj.Text.Redo; Notify; Key := 0; end;
-    VK_C, VK_X:
-      if ctrl then
-      begin
-        if HasSel then
-        begin
-          OrderedSel(p, q);
-          Clipboard.AsText := UTF8Encode(FEditObj.Text.GetText(p, q));
-          if Key = VK_X then begin DeleteSel; Notify; end;
-        end;
-        Key := 0;
-      end;
-    VK_V:
-      if ctrl then
-      begin
-        txt := Clipboard.AsText;
-        if txt <> '' then InsertStr(UTF8Decode(StringReplace(StringReplace(txt, #13#10, #10, [rfReplaceAll]), #13, #10, [rfReplaceAll])));
-        Key := 0;
-      end;
+    VK_C: if ctrl then begin Clip('c'); Key := 0; end;
+    VK_X: if ctrl then begin Clip('x'); Key := 0; end;
+    VK_V: if ctrl then begin Clip('v'); Key := 0; end;
   end;
 end;
 
