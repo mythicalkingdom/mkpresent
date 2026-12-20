@@ -243,8 +243,8 @@ the slide and to other objects, z-order, slide operations, whole-deck undo by sn
 measurer shared by the editor and the PDF export, so the screen breaks lines where the PDF does), and `gui/`:
 `uSlideDraw` (one routine draws slide, thumbnail and later presenter), `uSlideCanvas` (select, move, resize, nudge, text
 editing in a frame with caret/selection/Ctrl+B/I/U/Tab for sub-points), `uSorter` (thumbnails, drag to reorder),
-`uPresentMain` (tabs, menus, file/PDF/outline commands). `uFlat`, `uTabs`, `uTheme` are copies of MKWrite's flat widgets
-(TECH DEBT: to become a shared GUI unit set; only the settings file name was changed).
+`uPresentMain` (tabs, menus, file/PDF/outline commands). `uFlat`, `uTabs`, `uTheme` are the shared flat widgets of the
+project mkgui (git submodule `mkgui`, used by MKWrite too).
 
 Not yet: notes pane, styles dialog, multi-select, grouping, align/distribute, rotation, copy/paste of objects, autofit
 (text that does not fit overflows), a style/font toolbar for text, sections, helpers menu.

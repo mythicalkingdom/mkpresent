@@ -4,6 +4,7 @@
 #   make clean
 # The text engine (rich text model, layout, ODT, PDF fonts ...) is the project mkdoc, a git submodule (MKDOC=../mkdoc for a sibling checkout).
 MKDOC ?= mkdoc
+MKGUI ?= mkgui
 FPC = fpc -Mobjfpc -Sh -FUbuild/test -Fusrc -Fu$(MKDOC)/src
 .DEFAULT_GOAL := test
 
@@ -22,7 +23,7 @@ test:
 
 gui:
 	mkdir -p build
-	lazbuild gui/mkpresent.lpi
+	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src" gui/mkpresent.lpi
 
 clean:
 	rm -rf build

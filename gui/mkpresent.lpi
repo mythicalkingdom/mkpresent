@@ -52,8 +52,8 @@
       <Filename Value="../build/mkpresent"/>
     </Target>
     <SearchPaths>
-      <IncludeFiles Value="../src;../mkdoc/src"/>
-      <OtherUnitFiles Value="../src;../mkdoc/src"/>
+      <IncludeFiles Value="../src;../mkdoc/src;../mkgui/src"/>
+      <OtherUnitFiles Value="../src;../mkdoc/src;../mkgui/src"/>
       <UnitOutputDirectory Value="../build/gui-units"/>
     </SearchPaths>
     <Parsing>
