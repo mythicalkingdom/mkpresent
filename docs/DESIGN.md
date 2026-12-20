@@ -375,3 +375,13 @@ makes the editor and PDF a little tighter than other programs; a shared-layout c
   window above the show. The keys work in either window.
 Not done: animations of objects within a slide, going back with a reverse transition, rehearsed timings, a laser pointer,
 transition duration in seconds (PowerPoint's p14:dur), sound.
+
+## Phase 7a: PowerPoint import (built)
+`src/uPptxIn.pas`, `LoadPptx(Deck, File, Report)`; File > Open takes .pptx too and opens an unsaved deck (Save As makes the .odp),
+with a message listing what was not brought over. Read: slide size, theme colours and fonts, every master (background, shapes
+as decor, layouts and their places), slides (placeholders, text boxes, rectangles, ellipses, PNG/JPEG pictures, backgrounds,
+hidden, transitions, notes, page/date fields). Text is resolved through the chain PowerPoint uses (shape list style, layout, master
+place, master text styles, presentation defaults) and kept as direct formatting on our styles by kind (Title, Body 1-5...).
+Not read (reported): tables, charts, diagrams, connectors, scaled groups, other picture types, shapes other than rectangles and
+ellipses, layout-only shapes, picture/gradient backgrounds, animations. `tools/pptx2odp in.pptx out.odp|out.pdf` checks it.
+Checked with our own export (test round trip) and two real decks (a 36-slide PowerPoint file and a python-pptx deck).

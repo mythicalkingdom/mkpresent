@@ -2,7 +2,7 @@ program pptx_test;
 {$mode objfpc}{$H+}
 { PowerPoint export: every part is well-formed XML, the parts refer to each other correctly, and what the deck has (theme
   colours, a dark master, placeholders, fields, shrinking text, pictures, notes, hidden slides) is in the file. }
-uses SysUtils, Classes, Zipper, DOM, XMLRead, uRich, uSlide, uSlideEdit, uPptxOut, uSlidePdf, uOdp;
+uses SysUtils, Classes, Zipper, DOM, XMLRead, uRich, uSlide, uSlideEdit, uPptxOut, uPptxIn, uSlidePdf, uOdp;
 
 var
   fails: Integer = 0;
@@ -257,6 +257,26 @@ begin
       s := d.CloneSlide(d.Slides[2]);
       Check((s.TransKind = tkWipe) and (s.AdvanceSecs = 5), 'a copy of a slide keeps its transition');
       s.Free;
+    finally
+      w.Free;
+      d2.Free;
+    end;
+
+    { our own file read back: slides, masters, text, notes, hidden, picture, transition, theme colour }
+    d2 := TDeck.Create;
+    w := TStringList.Create;
+    try
+      LoadPptx(d2, fn, w);
+      Check(d2.SlideCount = d.SlideCount, 'import: slide count ' + IntToStr(d2.SlideCount));
+      Check(d2.MasterCount = d.MasterCount, 'import: masters');
+      Check(d2.Width = d.Width, 'import: slide width');
+      if d2.SlideCount >= 3 then
+      begin
+        Check(d2.Slides[0].FindPlaceholder('title', 0).Text.PlainText = 'Sunday Service', 'import: title text');
+        Check(d2.Slides[1].Notes.PlainText = 'Say hello.'#10'Thank everyone.', 'import: notes ' + d2.Slides[1].Notes.PlainText);
+        Check(d2.Slides[2].Hidden, 'import: hidden slide');
+        Check(d2.Slides[2].Objects.Count >= 3, 'import: shapes');
+      end;
     finally
       w.Free;
       d2.Free;

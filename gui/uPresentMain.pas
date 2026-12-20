@@ -7,7 +7,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
-  BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp,
+  BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp, uPptxIn,
   uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uShow;
 
 const
@@ -706,7 +706,8 @@ begin
   w := TStringList.Create;
   try
     try
-      LoadOdp(d, FileName, w);
+      if LowerCase(ExtractFileExt(FileName)) = '.pptx' then LoadPptx(d, FileName, w)
+      else LoadOdp(d, FileName, w);
     except
       on E: Exception do
       begin
@@ -715,10 +716,12 @@ begin
         Exit;
       end;
     end;
+    if (LowerCase(ExtractFileExt(FileName)) = '.pptx') and (w.Count > 0) then
+      MessageDlg('Import from PowerPoint', 'Not everything could be brought over:' + LineEnding + LineEnding + w.Text, mtInformation, [mbOK], 0);
   finally
     w.Free;
   end;
-  NewTab(d, FileName, True);
+  if LowerCase(ExtractFileExt(FileName)) = '.pptx' then NewTab(d, '') else NewTab(d, FileName, True);
 end;
 
 procedure TMainForm.OpenUser(const FileName: string);
@@ -726,7 +729,7 @@ var
   nd: TDeck;
   w: TStringList;
 begin
-  if LowerCase(ExtractFileExt(FileName)) = '.odp' then OpenFile(FileName)
+  if (LowerCase(ExtractFileExt(FileName)) = '.odp') or (LowerCase(ExtractFileExt(FileName)) = '.pptx') then OpenFile(FileName)
   else
   begin
     { a Markdown outline becomes a new deck }
@@ -819,7 +822,7 @@ begin
       begin
         d := TOpenDialog.Create(Self);
         try
-          d.Filter := 'Presentations (*.odp)|*.odp|All files|*';
+          d.Filter := 'Presentations (*.odp;*.pptx)|*.odp;*.pptx|All files|*';
           if d.Execute then OpenFile(d.FileName);
         finally
           d.Free;
