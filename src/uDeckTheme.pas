@@ -10,8 +10,8 @@ function ThemeEqual(const A, B: TDeckTheme): Boolean;
 function ThemeToStr(const T: TDeckTheme): string;                   { for the file: RRGGBB,...|head font|body font }
 function ThemeFromStr(const S: string; out T: TDeckTheme): Boolean;
 { the deck gets NewTheme: shapes, backgrounds and decor that are set to a colour of the theme (their slot) take its new
-  colour; styles and default text that have a colour or font of the old theme take the new one (by value, until styles
-  can refer to the theme too); titles and subtitles follow the heading font }
+  colour; text, in styles and in frames, that is set to a colour of the theme (TCharProps.ColorSlot) follows it too; the
+  default text colour and the fonts of the old theme are carried over by value; titles and subtitles follow the heading font }
 procedure ApplyTheme(Deck: TDeck; const NewTheme: TDeckTheme);
 
 implementation
@@ -96,6 +96,7 @@ var
   a: TCharAttrs;
   ms: TMaster;
   sl: TSlide;
+  cols: array[0..7] of Cardinal;
 begin
   old := Deck.Theme;
   m.N := 0;
@@ -111,7 +112,6 @@ begin
   sheet := Deck.Styles.StyleSheet;
   for i := 0 to High(sheet) do
   begin
-    if (cfColor in sheet[i].Char.Has) then sheet[i].Char.Color := Mapped(m, sheet[i].Char.Color);
     if (cfName in sheet[i].Char.Has) then
     begin
       if sheet[i].Char.FontName = old.HeadFont then sheet[i].Char.FontName := NewTheme.HeadFont
@@ -144,6 +144,18 @@ begin
   end;
   Deck.Theme := NewTheme;
   Deck.SyncStyles;
+  { text set to a colour of the theme: in the styles, the frames, the notes }
+  for i := 0 to 7 do cols[i] := NewTheme.Colors[i];
+  Deck.Styles.ApplyThemeColors(cols);
+  for k := 0 to Deck.MasterCount - 1 do
+    for j := 0 to Deck.Masters[k].Decor.Count - 1 do
+      if TSlideObject(Deck.Masters[k].Decor[j]).Text <> nil then TSlideObject(Deck.Masters[k].Decor[j]).Text.ApplyThemeColors(cols);
+  for k := 0 to Deck.SlideCount - 1 do
+  begin
+    Deck.Slides[k].Notes.ApplyThemeColors(cols);
+    for j := 0 to Deck.Slides[k].Objects.Count - 1 do
+      if TSlideObject(Deck.Slides[k].Objects[j]).Text <> nil then TSlideObject(Deck.Slides[k].Objects[j]).Text.ApplyThemeColors(cols);
+  end;
 end;
 
 end.

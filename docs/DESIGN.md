@@ -279,8 +279,13 @@ and close apply the master view first. A layout's `TSlide.Tag` links it to the o
 **Theme (built).** `TDeck.Theme`: eight named colours (Text, Background, Accent 1-6) and a heading and body font, in
 Format > Theme.... Styles and objects keep plain colours and font names (so mkdoc and MKWrite are untouched); changing the
 theme (`uDeckTheme.ApplyTheme`) carries over everything that had an old theme colour or font: style colours and fonts,
-default text, shape fills and lines, backgrounds, master decor; titles and subtitles follow the heading font. Styles and default text still follow by
-value, until styles can refer to the theme (step 2). Shapes, backgrounds and master decor have a proper field: `FillSlot`,
+default text, shape fills and lines, backgrounds, master decor; titles and subtitles follow the heading font. Text has the same: `TCharProps.ColorSlot` in
+mkdoc (0 = own colour, 1..8 = theme slot + 1; `Color` stays equal to the slot's colour, so every renderer is unchanged);
+`TRichDoc.ApplyThemeColors` recolours styles and runs, `ApplyTheme` calls it for the deck styles, every frame, notes and
+master text; formatting with a colour of its own (`PropsColor`) takes the slot away; ODT/ODP store `mkw:color-slot`; other
+formats get the plain colour. The toolbar's text colour palette (mkgui `TFlatPalette.SetThemeColors`) has a row of the
+theme colours. The default text colour and the fonts of the old theme are still carried over by value, and the Styles
+dialog does not offer theme colours yet. Shapes, backgrounds and master decor have a proper field: `FillSlot`,
 `LineSlot` (objects), `BgSlot` (slides), `BackgroundSlot` (masters): -1 = the colour is its own, 0..7 = a colour of the
 theme. The colour value is kept equal to the slot's colour (so drawing and export read one field), `ApplyTheme` refreshes it,
 and a colour picked by hand never follows. Format > Shape Fill... / Shape Outline... and Master > Background Colour...

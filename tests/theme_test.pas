@@ -50,7 +50,15 @@ begin
     s.BgSlot := 1;
     d.Masters[0].Decor.Add(d.CloneObject(o));
 
+    { text: a run in a theme colour, one with the same value of its own }
+    d.SetText(TSlideObject(s.Objects[0]), 'Heading words here', 'Title');
+    TSlideObject(s.Objects[0]).Text.ApplyChar(DocPos(0, 0), DocPos(0, 7), PropsThemeColor(3, d.Theme.Colors[3]));
+    TSlideObject(s.Objects[0]).Text.ApplyChar(DocPos(0, 8), DocPos(0, 13), PropsColor(d.Theme.Colors[3]));
+    s.Notes.SetPlainText('note text');
+    s.Notes.ApplyChar(DocPos(0, 0), DocPos(0, 4), PropsThemeColor(3, d.Theme.Colors[3]));
+
     t := d.Theme;
+    t.Colors[3] := $00A0A0;
     t.Colors[2] := $0050A0;
     t.Colors[0] := $101040;
     t.Colors[1] := $FAF5E6;
@@ -73,6 +81,9 @@ begin
       Check((cfName in st.Char.Has) and (st.Char.FontName = 'DejaVu Serif'), 'titles take the heading font');
       st := StyleNamed(d, 'Subtitle');
       Check(st.Char.FontName = 'DejaVu Serif', 'subtitles too');
+      Check(TSlideObject(s.Objects[0]).Text.EffectiveAt(DocPos(0, 3)).Color = $00A0A0, 'text in a theme colour follows it');
+      Check(TSlideObject(s.Objects[0]).Text.EffectiveAt(DocPos(0, 10)).Color = DefaultTheme.Colors[3], 'text of the same value but its own does not');
+      Check(s.Notes.EffectiveAt(DocPos(0, 1)).Color = $00A0A0, 'nor do notes');
       Check(ThemeEqual(d.Theme, t), 'the deck has the new theme');
       { a second change maps from the first }
       t2 := t;
@@ -116,6 +127,10 @@ begin
       Check(ThemeEqual(d2.Theme, t), 'the theme survives the file');
       Check((TSlideObject(d2.Slides[0].Objects[2]).FillSlot = 2) and (TSlideObject(d2.Slides[0].Objects[3]).FillSlot = -1) and
         (TSlideObject(d2.Slides[0].Objects[3]).LineSlot = 0), 'and so do the slots of the shapes');
+      Check(TSlideObject(d2.Slides[0].Objects[0]).Text.EffectiveAt(DocPos(0, 3)).Color = $00A0A0, 'a text colour of the theme survives the file');
+      d2.Theme := DefaultTheme;
+      ApplyTheme(d2, DefaultTheme);
+      Check(TSlideObject(d2.Slides[0].Objects[0]).Text.EffectiveAt(DocPos(0, 3)).Color = DefaultTheme.Colors[3], 'and still follows the theme after it');
       Check((d2.Slides[0].BgSlot = 1) and (d2.Masters[0].BackgroundSlot = 1), 'and of the backgrounds');
     finally
       w.Free;

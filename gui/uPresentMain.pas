@@ -878,7 +878,10 @@ begin
     cmRight: FCanvas.ApplyAlign(pgRight);
     cmTextColor:
       if FCanvas.TextTarget <> nil then
+      begin
+        FPalette.SetThemeColors(t.Deck.Theme.Colors);
         FPalette.Popup(Self, ClientToScreen(Point(FBar2.Left + S_(530), FBar2.Top + FBar2.Height)), 'Automatic');
+      end;
     cmBold: if FCanvas.ToggleFlag(ffBold) then t.Modified := True;
     cmItalic: if FCanvas.ToggleFlag(ffItalic) then t.Modified := True;
     cmUnderline: if FCanvas.ToggleFlag(ffUnderline) then t.Modified := True;
@@ -1508,6 +1511,7 @@ var
 begin
   case FPalette.Kind of
     pkColor: FCanvas.ApplyChar(PropsColor(FPalette.Color));
+    pkTheme: FCanvas.ApplyChar(PropsThemeColor(FPalette.Slot, FPalette.Color));
     pkNone: FCanvas.ApplyChar(PropsColor(0), [cfColor]);
     pkMore:
       begin
