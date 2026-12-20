@@ -8,7 +8,7 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
-  uSlidePdf, uSlideMd, uImage, uRich;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg;
 
 type
   TCmd = (cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
@@ -16,7 +16,7 @@ type
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmPicture,
     cmFront, cmBack, cmForward, cmBackward, cmResetPlace,
-    cmBold, cmItalic, cmUnderline, cmDark,
+    cmBold, cmItalic, cmUnderline, cmStyles, cmDark,
     cmLayoutBase = 100);
 
   TDeckTab = class
@@ -240,6 +240,8 @@ begin
   FMenu.AddSep;
   Item('Move Slide Up', cmSlideUp, VK_PRIOR, [ssCtrl, ssShift]);
   Item('Move Slide Down', cmSlideDown, VK_NEXT, [ssCtrl, ssShift]);
+  FMenu.AddMenu('Format', 'o');
+  Item('Styles...', cmStyles, VK_F11);
   FMenu.AddMenu('Insert', 'I');
   Item('Text Box', cmTextBox);
   Item('Rectangle', cmRect);
@@ -543,6 +545,8 @@ var
   w: TStringList;
   i, k: Integer;
   m: TMaster;
+  sheet: TStyleDefArray;
+  renames: TStyleRenames;
 begin
   t := Tab;
   if t = nil then Exit;
@@ -699,6 +703,18 @@ begin
     cmBold: if FCanvas.ToggleFlag(ffBold) then t.Modified := True;
     cmItalic: if FCanvas.ToggleFlag(ffItalic) then t.Modified := True;
     cmUnderline: if FCanvas.ToggleFlag(ffUnderline) then t.Modified := True;
+    cmStyles:
+      begin
+        FCanvas.EndEdit;
+        CloseFlatPopups;
+        if StyleDialogEdit(Self, t.Deck.Styles, sheet, renames) then
+        begin
+          ed.Push;
+          t.Deck.ApplyStyleSheet(sheet, renames);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
     cmDark:
       begin
         PutSetting('dark', IntToStr(Ord(not Dark)));

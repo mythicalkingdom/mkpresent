@@ -138,6 +138,8 @@ type
     function SnapshotSlides: TObjectList;               { a copy of all slides; the caller owns the list }
     procedure RestoreSlides(L: TObjectList);            { the deck takes the slides of L (and L's ownership of them) }
     procedure InsertSlideAt(Index: Integer; S: TSlide);
+    { a new style sheet for the deck and for the text of every frame: paragraphs of renamed styles follow the new names }
+    procedure ApplyStyleSheet(const Sheet: TStyleDefArray; const Renames: TStyleRenames);
     { replace the text of a frame by lines (separated by #10), each in Style }
     procedure SetText(O: TSlideObject; const Lines, Style: string);
 
@@ -617,19 +619,59 @@ end;
 function TDeck.SnapshotSlides: TObjectList;
 var
   i: Integer;
+  h: TRichDoc;
 begin
   Result := TObjectList.Create(True);
   for i := 0 to SlideCount - 1 do Result.Add(CloneSlide(Slides[i]));
+  { the last item holds the style sheet of that moment, in a document of its own }
+  h := TRichDoc.Create;
+  h.ApplyStyleSheet(Styles.StyleSheet, nil);
+  h.DefaultAttrs := Styles.DefaultAttrs;
+  h.DefaultStyle := Styles.DefaultStyle;
+  Result.Add(h);
 end;
 
 procedure TDeck.RestoreSlides(L: TObjectList);
 var
   i: Integer;
+  h: TRichDoc;
 begin
   FSlides.Clear;
-  for i := 0 to L.Count - 1 do FSlides.Add(L[i]);
   L.OwnsObjects := False;
+  if (L.Count > 0) and (L[L.Count - 1] is TRichDoc) then
+  begin
+    h := TRichDoc(L[L.Count - 1]);
+    Styles.ApplyStyleSheet(h.StyleSheet, nil);
+    Styles.DefaultAttrs := h.DefaultAttrs;
+    Styles.DefaultStyle := h.DefaultStyle;
+    Styles.ClearUndo;
+    h.Free;
+    L.Delete(L.Count - 1);
+  end;
+  for i := 0 to L.Count - 1 do FSlides.Add(L[i]);
   L.Clear;
+end;
+
+procedure TDeck.ApplyStyleSheet(const Sheet: TStyleDefArray; const Renames: TStyleRenames);
+var
+  i, j: Integer;
+  m: TMaster;
+begin
+  Styles.ApplyStyleSheet(Sheet, Renames);
+  Styles.ClearUndo;
+  for i := 0 to SlideCount - 1 do
+  begin
+    for j := 0 to Slides[i].Objects.Count - 1 do
+      if TSlideObject(Slides[i].Objects[j]).Text <> nil then TSlideObject(Slides[i].Objects[j]).Text.ApplyStyleSheet(Sheet, Renames);
+    Slides[i].Notes.ApplyStyleSheet(Sheet, Renames);
+  end;
+  for i := 0 to MasterCount - 1 do
+  begin
+    m := Masters[i];
+    for j := 0 to m.Decor.Count - 1 do
+      if TSlideObject(m.Decor[j]).Text <> nil then TSlideObject(m.Decor[j]).Text.ApplyStyleSheet(Sheet, Renames);
+  end;
+  SyncStyles;
 end;
 
 procedure TDeck.InsertSlideAt(Index: Integer; S: TSlide);

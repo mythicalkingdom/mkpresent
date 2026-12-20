@@ -23,6 +23,8 @@ var
   o, o2: TSlideObject;
   r, r0: TRect100;
   i: Integer;
+  sheet: TStyleDefArray;
+  rn: TStyleRenames;
 begin
   d := TDeck.Create;
   e := TDeckEditor.Create(d);
@@ -105,8 +107,25 @@ begin
     Check(U(e.CurrentSlide.FindPlaceholder('title', 0).Text.PlainText) = 'Hello', 'the text came back with it');
     Check(U(e.CurrentSlide.FindPlaceholder('body', 0).Text.PlainText) = 'one'#10'two', 'and the body text, style ' + e.CurrentSlide.FindPlaceholder('body', 0).Text.ParaStyleName(0));
 
-    { slides }
+    { a new style sheet: renamed styles are followed by the text of the frames, and undo brings all of it back }
     e.ClearUndo;
+    sheet := d.Styles.StyleSheet;
+    SetLength(rn, 1);
+    rn[0].OldName := 'Title';
+    rn[0].NewName := 'Heading';
+    for i := 0 to High(sheet) do
+      if sheet[i].Name = 'Title' then begin sheet[i].Name := 'Heading'; sheet[i].Para.V.Align := pgLeft; end;
+    e.Push;
+    d.ApplyStyleSheet(sheet, rn);
+    Check(e.CurrentSlide.FindPlaceholder('title', 0).Text.ParaStyleName(0) = 'Heading', 'the frame follows the renamed style');
+    Check(d.Styles.StyleSheet[0].Name <> '', 'the deck has the sheet');
+    e.Undo;
+    Check(e.CurrentSlide.FindPlaceholder('title', 0).Text.ParaStyleName(0) = 'Title', 'undo: the old style name is back');
+    Check(d.Styles.FindStyle('Title', i), 'undo: the old sheet is back');
+    Check(not d.Styles.FindStyle('Heading', i), 'undo: the new style is gone');
+    e.ClearUndo;
+
+    { slides }
     e.DuplicateSlide;
     Check((d.SlideCount = 2) and (e.SlideIndex = 1), 'duplicate: the copy is the current slide');
     Check(U(d.Slides[1].FindPlaceholder('title', 0).Text.PlainText) = 'Hello', 'the copy has the text');
