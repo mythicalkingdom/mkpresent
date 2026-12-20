@@ -312,6 +312,14 @@ placeholders (layout of the same name, else the first). One undo step each.
 **Theme colours in the Styles dialog (built).** The colour button opens the palette with the theme row when the program sets
 `StyleThemeOn` / `StyleThemeColors` (mkgui `uStyleDlg`); a style given a theme colour keeps its slot.
 
-**Still to do:** a text colour for a master (a dark master needs light text: the styles are shared by the whole deck),
-a slide's own choice of showing the number/date (new placeholders only appear on slides made after the layout was edited),
+**Text colour of a master (built).** `TMaster.HasTextColor / TextColor / TextColorSlot` (a theme slot or its own colour). When
+a frame is prepared (`TDeck.PrepareDoc(D, Master)`, in `SyncStyles` / `SyncSlide`), the frame's copy of the deck style sheet
+is changed for that master: paragraph styles that have no colour of their own, or whose colour is the theme's Text colour,
+get the master's colour, as does the default text colour. Styles coloured on purpose, character styles and colours given
+to text directly are left alone. The deck's own sheet is not touched, so the Styles dialog still edits one sheet for the
+whole deck. Master > Text Colour... (theme colour, custom, or none) and Master > Dark Master (the background becomes the
+theme's Text colour and the text its Background colour; the check mark undoes it). Stored as `mkp:textcolor` / `mkp:textslot`
+on the master page style; follows theme changes; undo covers it.
+
+**Still to do:** a slide's own choice of showing the number/date (new placeholders only appear on slides made after the layout was edited),
 fields in the Markdown outline.

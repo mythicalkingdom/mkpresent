@@ -57,6 +57,12 @@ begin
     s.Notes.SetPlainText('note text');
     s.Notes.ApplyChar(DocPos(0, 0), DocPos(0, 4), PropsThemeColor(3, d.Theme.Colors[3]));
 
+    d.Masters[0].HasTextColor := True;                                 { a master whose text is the theme's Background colour }
+    d.Masters[0].TextColorSlot := 1;
+    d.Masters[0].TextColor := d.Theme.Colors[1];
+    d.SyncStyles;
+    Check(TSlideObject(s.Objects[0]).Text.EffectiveAt(DocPos(0, 15)).Color = d.Theme.Colors[1], 'text takes the colour of its master');
+
     t := d.Theme;
     t.Colors[3] := $00A0A0;
     t.Colors[2] := $0050A0;
@@ -73,6 +79,7 @@ begin
       Check(own.LineColor = $101040, 'a line in the text colour follows it');
       Check(TSlideObject(d.Masters[0].Decor[0]).FillColor = $0050A0, 'decor follows too');
       Check(same.FillColor = DefaultTheme.Colors[2], 'a colour picked by hand stays, though it equals the theme colour');
+      Check(TSlideObject(s.Objects[0]).Text.EffectiveAt(DocPos(0, 15)).Color = $FAF5E6, 'the text colour of a master follows the theme');
       Check(s.Bg = $FAF5E6, 'a background set to the theme background follows it');
       Check(d.Masters[0].Background = $FAF5E6, 'so does the background of the master');
       Check(d.Styles.DefaultAttrs.Color = $101040, 'default text colour');

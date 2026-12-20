@@ -517,7 +517,9 @@ begin
     dp := 'mkpdpM' + IntToStr(mi + 1);
     DpXml := DpXml + '<style:style style:name="' + dp + '" style:family="drawing-page"><style:drawing-page-properties' +
       ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(m.Background) + '"' +
-      ' mkp:bgslot="' + IntToStr(m.BackgroundSlot) + '"/></style:style>';
+      ' mkp:bgslot="' + IntToStr(m.BackgroundSlot) + '"' +
+      IfThen(m.HasTextColor, ' mkp:textcolor="' + IntToHex(m.TextColor, 6) + '" mkp:textslot="' + IntToStr(m.TextColorSlot) + '"', '') +
+      '/></style:style>';
     for li := 0 to High(m.Layouts) do
     begin
       Result := Result + '<style:master-page style:name="' + EncName(m.Name + '-' + m.Layouts[li].Name) + '"' +
@@ -1010,6 +1012,7 @@ var
   var
     pname, mn, ln, cls, kind, dpn: string;
     mm: TMaster;
+    tcv: Int64;
     L: Integer;
     f: TDOMNode;
     pdef: TPlaceholderDef;
@@ -1042,6 +1045,12 @@ var
     begin
       mm.Background := col;
       mm.BackgroundSlot := StrToIntDef(Attr(gp2, 'mkp:bgslot'), -1);
+    end;
+    if (gp2 <> nil) and HasAttr(gp2, 'mkp:textcolor') and TryStrToInt64('$' + Attr(gp2, 'mkp:textcolor'), tcv) then
+    begin
+      mm.HasTextColor := True;
+      mm.TextColor := tcv and $FFFFFF;
+      mm.TextColorSlot := StrToIntDef(Attr(gp2, 'mkp:textslot'), -1);
     end;
     L := mm.AddLayout(ln);
     if first then dl := TList.Create else dl := nil;

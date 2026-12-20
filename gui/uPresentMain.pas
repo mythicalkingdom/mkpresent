@@ -14,7 +14,7 @@ const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
@@ -364,6 +364,8 @@ begin
   Item('Rename Layout...', cmLayoutRename);
   Item('Delete Layout', cmLayoutDelete);
   Item('Background Colour...', cmMasterBg);
+  Item('Text Colour...', cmMasterText);
+  FMenu.AddCheck('Dark Master (Light Text on Dark)', Ord(cmMasterDark));
   FMenu.AddSep;
   Item('Add Title Placeholder', cmPhTitle);
   Item('Add Subtitle Placeholder', cmPhSubtitle);
@@ -942,6 +944,7 @@ begin
     cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;
     cmMasterEnter..cmPhNumber, cmPhDate: MasterCommand(Cmd);
     cmMasterUse..cmMasterDelete: MasterAdmin(Cmd);
+    cmMasterText, cmMasterDark: MasterCommand(Cmd);
     cmHelperEdit: EditHelperText;
     cmHelperManage: ManageHelpers;
     cmAutofit: begin ed.SetAutofit(not ed.AutofitOn); t.Modified := True; UpdateAll; end;
@@ -1169,6 +1172,7 @@ begin
   FCanvas.SetEditor(t.Ed);
   FSorter.SetEditor(t.Ed);
   FLayoutBox.Enabled := False;
+  FMenu.SetChecked(Ord(cmMasterDark), t.Session.IsDark);
   FNotice := 'Master view: slide 1 is the master (background, shapes on every slide), the others are the layouts';
   UpdateAll;
 end;
@@ -1283,6 +1287,27 @@ begin
           t.Modified := True;
           UpdateAll;
         end;
+      end;
+    cmMasterText:
+      begin
+        cc.None := not t.Session.TextColorOn;
+        cc.Slot := t.Session.TextColorSlot;
+        cc.Color := t.Session.TextColor;
+        if ColorChoiceDialog(Self, 'Text colour of this master (None: the colours of the styles)', t.Deck.Theme, True, cc, cc2) then
+        begin
+          t.Ed.Push;
+          t.Session.SetTextColor(not cc2.None, cc2.Color, cc2.Slot);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
+    cmMasterDark:
+      begin
+        t.Ed.Push;
+        t.Session.SetDark(not t.Session.IsDark);
+        FMenu.SetChecked(Ord(cmMasterDark), t.Session.IsDark);
+        t.Modified := True;
+        UpdateAll;
       end;
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmPhDate:
       if li >= 0 then

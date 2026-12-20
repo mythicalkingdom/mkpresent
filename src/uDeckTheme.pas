@@ -134,6 +134,7 @@ begin
   begin
     ms := Deck.Masters[k];
     if (ms.BackgroundSlot >= 0) and (ms.BackgroundSlot <= 7) then ms.Background := NewTheme.Colors[ms.BackgroundSlot];
+    if (ms.TextColorSlot >= 0) and (ms.TextColorSlot <= 7) then ms.TextColor := NewTheme.Colors[ms.TextColorSlot];
     for j := 0 to ms.Decor.Count - 1 do Resolve(NewTheme, TSlideObject(ms.Decor[j]));
   end;
   for k := 0 to Deck.SlideCount - 1 do

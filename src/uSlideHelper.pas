@@ -96,6 +96,7 @@ begin
       end;
       Inc(Count);
     end;
+    Deck.SyncStyles;
     Exit(True);
   end;
 
@@ -122,6 +123,7 @@ begin
     Inc(Count);
     Inc(i, k);
   end;
+  Deck.SyncStyles;
   Result := True;
 end;
 

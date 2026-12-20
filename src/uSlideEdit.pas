@@ -974,6 +974,7 @@ begin
     end
     else nw.Objects.Add(FDeck.CloneObject(o));
   end;
+  FDeck.SyncSlide(nw);
   cs := FDeck.CloneSlide(old);
   nw.Notes.Free;
   nw.Notes := cs.Notes;

@@ -180,13 +180,22 @@ begin
       Check(d.MasterCount = 2, 'a name that is taken is refused');
       d.FindMaster('Dark').Background := $101010;
       d.FindMaster('Dark').BackgroundSlot := -1;
+      d.FindMaster('Dark').HasTextColor := True;
+      d.FindMaster('Dark').TextColor := $F0F0F0;
+      d.FindMaster('Dark').TextColorSlot := -1;
+      Check(d.Slides[0].FindPlaceholder('title', 0).Text.EffectiveAt(DocPos(0, 2)).Color = $202020, 'before: dark text on the first master');
       ed.SlideIndex := 0;
       ed.ChangeMaster('Dark', False);
+      Check(d.Slides[0].FindPlaceholder('title', 0).Text.EffectiveAt(DocPos(0, 2)).Color = $F0F0F0, 'a master with a text colour: its slides have it');
+      Check(d.Slides[1].FindPlaceholder('body', 0).Text.EffectiveAt(DocPos(0, 0)).Color = $202020, 'the slides of the other master do not');
       Check((d.Slides[0].Master = 'Dark') and (d.Slides[0].Layout = 'Title and Body') and (d.Slides[1].Master = 'Default'), 'one slide changes master, same layout');
       Check(UTF8Encode(d.Slides[0].FindPlaceholder('title', 0).Text.ParaText(0)) = 'Kept title', 'and keeps its text');
       ed.ChangeMaster('Dark', True);
       Check((d.Slides[1].Master = 'Dark') and (d.Slides[1].Layout = 'Scripture'), 'all slides');
+      Check(d.Slides[1].FindPlaceholder('body', 0).Text.EffectiveAt(DocPos(0, 0)).Color = $F0F0F0, 'the text colour with them');
       ed.RenameMaster('Dark', 'Night');
+      d.FindMaster('Night').TextColorSlot := 1;                  { the theme's Background colour }
+      d.FindMaster('Night').TextColor := d.Theme.Colors[1];
       Check((d.Slides[0].Master = 'Night') and (d.FindMaster('Night') <> nil) and (d.FindMaster('Dark') = nil), 'rename: the slides follow');
       fn := GetCurrentDir + '/build/test/masters2.odp';
       SaveOdp(d, fn);
@@ -196,6 +205,8 @@ begin
         LoadOdp(d2, fn, w);
         Check((d2.MasterCount = 2) and (d2.FindMaster('Night') <> nil) and (d2.Slides[1].Master = 'Night') and (d2.FindMaster('Night').Background = $101010),
           'two masters survive the file');
+        Check(d2.FindMaster('Night').HasTextColor and (d2.FindMaster('Night').TextColorSlot = 1) and (d2.FindMaster('Night').TextColor = d.Theme.Colors[1]), 'the text colour of a master survives the file');
+        Check(d2.Slides[0].FindPlaceholder('title', 0).Text.EffectiveAt(DocPos(0, 2)).Color = d.Theme.Colors[1], 'and reaches the text of its slides');
       finally
         w.Free;
         d2.Free;

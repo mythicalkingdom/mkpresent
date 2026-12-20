@@ -37,6 +37,14 @@ type
     procedure SyncDecor;                                { after the decor (slide 0) was edited }
     function Background: Cardinal;
     function BackgroundSlot: Integer;
+    { the text colour of the master (On = False: the styles' own) }
+    function TextColorOn: Boolean;
+    function TextColor: Cardinal;
+    function TextColorSlot: Integer;
+    procedure SetTextColor(On: Boolean; C: Cardinal; Slot: Integer);
+    { a dark master: the background is the theme's Text colour and the text its Background colour; or back }
+    function IsDark: Boolean;
+    procedure SetDark(Dark: Boolean);
     procedure SetBackground(C: Cardinal; Slot: Integer);
     function AddLayout(const LName: string; CopyOf: Integer): Integer;     { returns its layout number }
     procedure RenameLayout(I: Integer; const NewName: string);
@@ -122,6 +130,12 @@ begin
   w.Background := FMaster.Background;
   e.BackgroundSlot := FMaster.BackgroundSlot;
   w.BackgroundSlot := FMaster.BackgroundSlot;
+  e.HasTextColor := FMaster.HasTextColor;
+  e.TextColor := FMaster.TextColor;
+  e.TextColorSlot := FMaster.TextColorSlot;
+  w.HasTextColor := FMaster.HasTextColor;
+  w.TextColor := FMaster.TextColor;
+  w.TextColorSlot := FMaster.TextColorSlot;
   { slide 0: the decor as objects }
   s0 := TSlide.Create;
   s0.Master := EditMasterName;
@@ -218,6 +232,52 @@ begin
   Result := EditM.Background;
 end;
 
+function TMasterSession.TextColorOn: Boolean;
+begin
+  Result := EditM.HasTextColor;
+end;
+
+function TMasterSession.TextColor: Cardinal;
+begin
+  Result := EditM.TextColor;
+end;
+
+function TMasterSession.TextColorSlot: Integer;
+begin
+  Result := EditM.TextColorSlot;
+end;
+
+procedure TMasterSession.SetTextColor(On: Boolean; C: Cardinal; Slot: Integer);
+begin
+  if On and (Slot >= 0) then C := FScratch.Theme.Colors[Slot];
+  EditM.HasTextColor := On;
+  EditM.TextColor := C;
+  EditM.TextColorSlot := Slot;
+  WorkM.HasTextColor := On;
+  WorkM.TextColor := C;
+  WorkM.TextColorSlot := Slot;
+  FScratch.SyncStyles;
+end;
+
+function TMasterSession.IsDark: Boolean;
+begin
+  Result := (EditM.BackgroundSlot = 0) and EditM.HasTextColor and (EditM.TextColorSlot = 1);
+end;
+
+procedure TMasterSession.SetDark(Dark: Boolean);
+begin
+  if Dark then
+  begin
+    SetBackground(FScratch.Theme.Colors[0], 0);
+    SetTextColor(True, FScratch.Theme.Colors[1], 1);
+  end
+  else
+  begin
+    SetBackground(FScratch.Theme.Colors[1], 1);
+    SetTextColor(False, 0, -1);
+  end;
+end;
+
 function TMasterSession.BackgroundSlot: Integer;
 begin
   Result := EditM.BackgroundSlot;
@@ -305,6 +365,7 @@ begin
   FScratch.PrepareFrame(Result);
   FillPrompt(FScratch, Result, Kind, DefaultStyleFor(Kind));
   s.Objects.Add(Result);
+  FScratch.SyncSlide(s);
 end;
 
 procedure TMasterSession.Commit;
@@ -321,6 +382,9 @@ var
 begin
   FMaster.Background := EditM.Background;
   FMaster.BackgroundSlot := EditM.BackgroundSlot;
+  FMaster.HasTextColor := EditM.HasTextColor;
+  FMaster.TextColor := EditM.TextColor;
+  FMaster.TextColorSlot := EditM.TextColorSlot;
   FMaster.Decor.Clear;
   for i := 0 to FScratch.Slides[0].Objects.Count - 1 do
     FMaster.Decor.Add(FReal.CloneObject(TSlideObject(FScratch.Slides[0].Objects[i])));

@@ -95,6 +95,11 @@ type
     Name: string;
     Background: Cardinal;               { $RRGGBB }
     BackgroundSlot: Integer;            { as FillSlot: -1 or a colour of the theme }
+    { the colour of the text on this master (a dark master needs light text): the paragraph styles that have no colour of
+      their own, or the Text colour of the theme, take it for the slides of this master }
+    HasTextColor: Boolean;
+    TextColor: Cardinal;
+    TextColorSlot: Integer;             { -1 or a colour of the theme }
     Decor: TObjectList;                 { objects drawn on every slide of this master, below the slide's own }
     Layouts: TLayoutArray;
     constructor Create(const AName: string);
@@ -179,8 +184,10 @@ type
 
     { copy the deck's style sheet and default font to every text frame (after the sheet was edited) }
     procedure SyncStyles;
-    procedure PrepareFrame(O: TSlideObject);    { give a frame the deck's sheet and default font }
-    procedure PrepareDoc(D: TRichDoc);          { the same for any text document of the deck (notes) }
+    { give a frame the deck's sheet and default font; M: the master of its slide, whose text colour then applies }
+    procedure PrepareFrame(O: TSlideObject; M: TMaster = nil);
+    procedure PrepareDoc(D: TRichDoc; M: TMaster = nil);   { the same for any text document of the deck (notes) }
+    procedure SyncSlide(S: TSlide);                          { the frames of one slide, with the text colour of its master }
     { width of the text in a frame, in twips }
     function FrameTextWidthTw(S: TSlide; O: TSlideObject): Integer;
   end;
@@ -387,6 +394,7 @@ begin
   Name := AName;
   Background := $FFFFFF;
   BackgroundSlot := 1;
+  TextColorSlot := -1;
   Decor := TObjectList.Create(True);
 end;
 
@@ -604,13 +612,29 @@ begin
   Result.ClearUndo;
 end;
 
-procedure TDeck.PrepareDoc(D: TRichDoc);
+procedure TDeck.PrepareDoc(D: TRichDoc; M: TMaster);
 var
   ps: TPageSetup;
+  sheet: TStyleDefArray;
+  a: TCharAttrs;
+  i: Integer;
 begin
   if D = nil then Exit;
-  D.ApplyStyleSheet(Styles.StyleSheet, nil);
-  D.DefaultAttrs := Styles.DefaultAttrs;
+  sheet := Styles.StyleSheet;
+  a := Styles.DefaultAttrs;
+  if (M <> nil) and M.HasTextColor then
+  begin
+    for i := 0 to High(sheet) do
+      if (sheet[i].Kind = skParagraph) and (not (cfColor in sheet[i].Char.Has) or (sheet[i].Char.ColorSlot = 1)) then
+      begin
+        Include(sheet[i].Char.Has, cfColor);
+        sheet[i].Char.Color := M.TextColor;
+        sheet[i].Char.ColorSlot := M.TextColorSlot + 1;
+      end;
+    a.Color := M.TextColor;
+  end;
+  D.ApplyStyleSheet(sheet, nil);
+  D.DefaultAttrs := a;
   D.DefaultStyle := Styles.DefaultStyle;
   ps := D.PageSetup;
   ps.MarginLeft := 0; ps.MarginRight := 0; ps.MarginTop := 0; ps.MarginBottom := 0;
@@ -619,9 +643,18 @@ begin
   D.ClearUndo;
 end;
 
-procedure TDeck.PrepareFrame(O: TSlideObject);
+procedure TDeck.PrepareFrame(O: TSlideObject; M: TMaster);
 begin
-  PrepareDoc(O.Text);
+  PrepareDoc(O.Text, M);
+end;
+
+procedure TDeck.SyncSlide(S: TSlide);
+var
+  j: Integer;
+  m: TMaster;
+begin
+  m := FindMaster(S.Master);
+  for j := 0 to S.Objects.Count - 1 do PrepareFrame(TSlideObject(S.Objects[j]), m);
 end;
 
 procedure TDeck.SyncStyles;
@@ -632,11 +665,11 @@ begin
   for i := 0 to SlideCount - 1 do
   begin
     s := Slides[i];
-    for j := 0 to s.Objects.Count - 1 do PrepareFrame(TSlideObject(s.Objects[j]));
+    SyncSlide(s);
     PrepareDoc(s.Notes);
   end;
   for i := 0 to MasterCount - 1 do
-    for j := 0 to Masters[i].Decor.Count - 1 do PrepareFrame(TSlideObject(Masters[i].Decor[j]));
+    for j := 0 to Masters[i].Decor.Count - 1 do PrepareFrame(TSlideObject(Masters[i].Decor[j]), Masters[i]);
 end;
 
 procedure TDeck.SetText(O: TSlideObject; const Lines, Style: string);
@@ -669,7 +702,7 @@ begin
     o.Anchor := pd.Anchor;
     o.Autofit := True;
     o.Name := pd.Kind;
-    PrepareFrame(o);
+    PrepareFrame(o, m);
     o.Text.SetParaStyle(0, 0, pd.Style);
     { the number and the date of a slide are fields, so they are right on every slide }
     if pd.Kind = 'number' then o.Text.InsertField(DocPos(0, 0), fkPage, EmptyFormat)
@@ -753,6 +786,9 @@ begin
   Result := TMaster.Create(M.Name);
   Result.Background := M.Background;
   Result.BackgroundSlot := M.BackgroundSlot;
+  Result.HasTextColor := M.HasTextColor;
+  Result.TextColor := M.TextColor;
+  Result.TextColorSlot := M.TextColorSlot;
   for i := 0 to M.Decor.Count - 1 do Result.Decor.Add(CloneObject(TSlideObject(M.Decor[i])));
   SetLength(Result.Layouts, Length(M.Layouts));
   for i := 0 to High(M.Layouts) do
