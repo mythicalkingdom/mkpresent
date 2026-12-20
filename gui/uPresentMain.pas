@@ -7,14 +7,14 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
-  BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut;
+  BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp,
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uShow;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmTransition, cmShowStart, cmShowCurrent, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
@@ -47,6 +47,7 @@ type
     FNotes: TMemo;
     FNotesSplit: TSplitter;
     FNotesPushed: Boolean;
+    FPresenterView: Boolean;
     FHelpers: array of THelperInfo;
     FHelperKeys, FHelperCmds: TStringList;
     FSplitOpt: TSplitOptions;
@@ -226,6 +227,7 @@ begin
   FNotesSplit.MinSize := S_(40);
   FSplitOpt := DefaultSplitOptions;
   LoadHelpers;
+  FPresenterView := Screen.MonitorCount > 1;
   BuildMenus;
   OnCloseQuery := @DoClose;
   NewTab(TDeck.Create, '');
@@ -349,6 +351,7 @@ begin
   Item('Duplicate Slide', cmDupSlide, VK_D, [ssCtrl, ssShift]);
   Item('Delete Slide', cmDelSlide);
   Item('Hide / Show Slide', cmHide);
+  Item('Transition...', cmTransition);
   FMenu.AddSep;
   Item('Move Slide Up', cmSlideUp, VK_PRIOR, [ssCtrl, ssShift]);
   Item('Move Slide Down', cmSlideDown, VK_NEXT, [ssCtrl, ssShift]);
@@ -408,6 +411,10 @@ begin
   AddHelperMenu;
   FMenu.AddMenu('View', 'V');
   Item('Dark Theme', cmDark);
+  FMenu.AddMenu('Slide Show', 'W');
+  Item('From Beginning', cmShowStart, VK_F5);
+  Item('From Current Slide', cmShowCurrent, VK_F5, [ssShift]);
+  FMenu.AddCheck('Presenter View', Ord(cmShowPresenter));
   FMenu.AddMenu('Help', 'H');
   Item('About mkpresent', cmAbout);
 end;
@@ -778,6 +785,7 @@ var
   nt: TDeckTheme;
   cc, cc2: TColorChoice;
   fc: TFooterChoice;
+  tc: TTransChoice;
   rl: TStringList;
   d: TOpenDialog;
   sd: TSaveDialog;
@@ -1013,6 +1021,38 @@ begin
           t.Modified := True;
           UpdateAll;
         end;
+      end;
+    cmTransition:
+      if (t.Session <> nil) or (ed.CurrentSlide = nil) then FNotice := 'Not in the master view'
+      else
+      begin
+        FCanvas.EndEdit;
+        CloseFlatPopups;
+        tc.Kind := ed.CurrentSlide.TransKind;
+        tc.Dir := ed.CurrentSlide.TransDir;
+        tc.Speed := ed.CurrentSlide.TransSpeed;
+        tc.AdvanceSecs := ed.CurrentSlide.AdvanceSecs;
+        tc.AllSlides := False;
+        if TransitionDialog(Self, tc) then
+        begin
+          ed.SetTransition(tc.Kind, tc.Dir, tc.Speed, tc.AdvanceSecs, tc.AllSlides);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
+    cmShowPresenter:
+      begin
+        FPresenterView := not FPresenterView;
+        FMenu.SetChecked(Ord(cmShowPresenter), FPresenterView);
+      end;
+    cmShowStart, cmShowCurrent:
+      if t.Session <> nil then FNotice := 'Leave the master view first'
+      else
+      begin
+        FCanvas.EndEdit;
+        CloseFlatPopups;
+        RunSlideShow(Self, t.Deck, IfThen(Cmd = cmShowStart, 0, ed.SlideIndex), FPresenterView);
+        UpdateAll;
       end;
     cmAbout:
       begin

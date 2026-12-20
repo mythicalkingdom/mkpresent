@@ -563,11 +563,17 @@ begin
       Continue;
     end;
     dp := '';
-    if s.HasBg or s.Hidden then
+    if s.HasBg or s.Hidden or (s.TransKind <> tkNone) or (s.AdvanceSecs > 0) then
     begin
       dp := 'mkpdp' + IntToStr(si + 1);
       DpXml := DpXml + '<style:style style:name="' + dp + '" style:family="drawing-page"><style:drawing-page-properties';
       if s.Hidden then DpXml := DpXml + ' presentation:visibility="hidden"';
+      if s.TransKind <> tkNone then
+        DpXml := DpXml + ' mkp:trans="' + TransKindNames[s.TransKind] + '" mkp:transdir="' + TransDirNames[s.TransDir] + '" presentation:transition-speed="' +
+          TransSpeedNames[s.TransSpeed] + '"';
+      if s.AdvanceSecs > 0 then
+        DpXml := DpXml + ' presentation:transition-type="automatic" presentation:duration="PT' + FormatFloat('00', s.AdvanceSecs div 3600) + 'H' +
+          FormatFloat('00', s.AdvanceSecs div 60 mod 60) + 'M' + FormatFloat('00', s.AdvanceSecs mod 60) + 'S"';
       if s.HasBg then DpXml := DpXml + ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(s.Bg) + '" mkp:bgslot="' + IntToStr(s.BgSlot) + '"';
       DpXml := DpXml + '/></style:style>';
     end;
@@ -857,6 +863,31 @@ begin
     Result := ChildEl(st, Tag);
     if Result <> nil then Exit;
     nm := Attr(st, 'style:parent-style-name');
+  end;
+end;
+
+{ PT01H02M03S -> seconds (0 if it is not that) }
+function ParseIsoSecs(const S: string): Integer;
+var
+  i, n: Integer;
+  c: Char;
+begin
+  Result := 0;
+  n := 0;
+  if Copy(S, 1, 2) <> 'PT' then Exit;
+  for i := 3 to Length(S) do
+  begin
+    c := S[i];
+    if c in ['0'..'9'] then n := n * 10 + Ord(c) - 48
+    else
+    begin
+      case c of
+        'H': Inc(Result, n * 3600);
+        'M': Inc(Result, n * 60);
+        'S': Inc(Result, n);
+      end;
+      n := 0;
+    end;
   end;
 end;
 
@@ -1230,6 +1261,10 @@ begin
         if gp <> nil then
         begin
           sl.Hidden := Attr(gp, 'presentation:visibility') = 'hidden';
+          sl.TransKind := TransKindFromName(Attr(gp, 'mkp:trans'));
+          sl.TransDir := TransDirFromName(Attr(gp, 'mkp:transdir'));
+          if sl.TransKind <> tkNone then sl.TransSpeed := TransSpeedFromName(Attr(gp, 'presentation:transition-speed'));
+          if Attr(gp, 'presentation:transition-type') = 'automatic' then sl.AdvanceSecs := ParseIsoSecs(Attr(gp, 'presentation:duration'));
           if (Attr(gp, 'draw:fill') = 'solid') and ParseColor(Attr(gp, 'draw:fill-color'), col) then
           begin
             sl.HasBg := True;

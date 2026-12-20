@@ -358,4 +358,20 @@ bisect by swapping parts into a file python-pptx wrote.
 
 Open: the line height of our measurer (Liberation Sans 1.03 x size) is below the font's real line height (about 1.15 x), which
 makes the editor and PDF a little tighter than other programs; a shared-layout change for mkdoc, not done here.
-Next: phase 6, presenter mode and transitions (PPTX transitions with them).
+
+## Phase 6: slide show, presenter view, transitions (built)
+- **Model:** `TSlide.TransKind` (none, fade, dissolve, push, wipe, cover), `TransDir` (the side the new slide comes from),
+  `TransSpeed` (slow 1.2 s, medium 0.7 s, fast 0.35 s), `AdvanceSecs` (0 = wait for the audience). A slide's transition is the one
+  it arrives with. ODP: `mkp:trans`, `mkp:transdir`, `presentation:transition-speed` and the standard automatic advance
+  (`presentation:transition-type="automatic"`, `presentation:duration`) on the drawing-page style; Impress ignores the effects.
+  PPTX: `<p:transition spd advTm>` with fade/dissolve/push/wipe/cover (dir = the way it moves; not yet checked in PowerPoint).
+- **Editor:** Slide > Transition... (this slide or all), `TDeckEditor.SetTransition`, undoable.
+- **Show:** Slide Show menu (F5 from the beginning, Shift+F5 from the current slide, Presenter View check). `gui/uShow.pas`: a
+  borderless window on the audience monitor (the non-main one when there are two), slides drawn by `DrawSlide` into a bitmap
+  of the screen size, letterboxed; `gui/uTransFx.pas` blends the old and new bitmap. Keys: space, Enter, arrows, Page keys,
+  click (right click back), Home/End, B/W blank, number + Enter, Esc. Hidden slides are skipped, auto-advance runs from a timer,
+  an end screen follows the last slide.
+- **Presenter view:** this slide, the next one, the notes, the clock and elapsed time, on the main monitor; with one monitor it is a
+  window above the show. The keys work in either window.
+Not done: animations of objects within a slide, going back with a reverse transition, rehearsed timings, a laser pointer,
+transition duration in seconds (PowerPoint's p14:dur), sound.

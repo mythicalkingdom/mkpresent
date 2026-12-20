@@ -1,0 +1,485 @@
+unit uShow;
+{$mode objfpc}{$H+}
+{ The slide show: a full-screen window for the audience and, if wanted, a presenter view (this slide, the next, the notes,
+  the time). Keys as in PowerPoint and Impress: space, Enter, arrows, Page keys move; B and W blank the screen; a number
+  and Enter go to that slide; Home and End; Esc ends. A slide arrives with its own transition and the show goes on by
+  itself after its auto-advance time. Hidden slides are skipped. }
+
+interface
+
+uses Classes, SysUtils, Math, Forms, Controls, Graphics, ExtCtrls, LCLType, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
+  uSlide, uSlideDraw, uTransFx;
+
+{ Start: the slide to begin with; Presenter: also open the presenter view }
+procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
+
+implementation
+
+type
+  TShow = class;
+
+  TShowForm = class(TForm)
+  public
+    Ctl: TShow;
+    VS: TBGRAVirtualScreen;
+    IsPresenter: Boolean;
+    procedure Redraw(Sender: TObject; B: TBGRABitmap);
+    procedure KeyDownH(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure KeyPressH(Sender: TObject; var Key: Char);
+    procedure MouseDownH(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure ResizeH(Sender: TObject);
+    procedure ShowH(Sender: TObject);
+  end;
+
+  TShow = class
+  public
+    Deck: TDeck;
+    Vis: array of Integer;       { the slides that are shown (not hidden), by number in the deck }
+    Pos: Integer;                { index in Vis; Length(Vis) = the end screen }
+    Mode: Integer;               { 0 slide, 1 black, 2 white }
+    NumBuf: string;
+    Aud, Pres: TShowForm;
+    Timer: TTimer;
+    { audience pictures }
+    CurBmp, FromBmp, Frame: TBGRABitmap;
+    Animating: Boolean;
+    AnimKind: TTransKind;
+    AnimDir: TTransDir;
+    AnimT0: QWord;
+    AnimMs: Integer;
+    Deadline: QWord;             { when the show goes on by itself, 0 = never }
+    Started: QWord;
+    NextBmp: TBGRABitmap;        { presenter view caches }
+    CurSmall: TBGRABitmap;
+    CacheKey: string;
+    LastSec: QWord;
+    destructor Destroy; override;
+    procedure Tick(Sender: TObject);
+    function RenderSlide(Idx, W, H: Integer): TBGRABitmap;
+    procedure Invalidate;
+    procedure ResetCaches;
+    procedure GoTo_(NewPos: Integer; Animate: Boolean);
+    procedure Next;
+    procedure Prev;
+    procedure Quit;
+    procedure KeyDown(var Key: Word);
+    procedure KeyChar(C: Char);
+    procedure Click(Right: Boolean);
+    function SlideAt(P: Integer): TSlide;
+    procedure ArmAdvance;
+    procedure DrawAudience(B: TBGRABitmap);
+    procedure DrawPresenter(B: TBGRABitmap);
+  end;
+
+destructor TShow.Destroy;
+begin
+  CurBmp.Free;
+  FromBmp.Free;
+  Frame.Free;
+  NextBmp.Free;
+  CurSmall.Free;
+  inherited Destroy;
+end;
+
+function TShow.SlideAt(P: Integer): TSlide;
+begin
+  if (P >= 0) and (P < Length(Vis)) then Result := Deck.Slides[Vis[P]] else Result := nil;
+end;
+
+{ the slide in a bitmap of W x H, centred on black, as large as fits }
+function TShow.RenderSlide(Idx, W, H: Integer): TBGRABitmap;
+var
+  sc: Double;
+  ox, oy: Integer;
+begin
+  Result := TBGRABitmap.Create(Max(W, 1), Max(H, 1), BGRABlack);
+  if (Idx < 0) or (Idx >= Deck.SlideCount) then Exit;
+  sc := Min(W / Deck.Width, H / Deck.Height);
+  ox := (W - Round(Deck.Width * sc)) div 2;
+  oy := (H - Round(Deck.Height * sc)) div 2;
+  DrawSlide(Result, Deck, Deck.Slides[Idx], ox, oy, sc);
+end;
+
+procedure TShow.ResetCaches;
+begin
+  FreeAndNil(CurBmp);
+  FreeAndNil(FromBmp);
+  FreeAndNil(Frame);
+  FreeAndNil(NextBmp);
+  FreeAndNil(CurSmall);
+  CacheKey := '';
+  Animating := False;
+end;
+
+procedure TShow.Invalidate;
+begin
+  if Aud <> nil then Aud.VS.DiscardBitmap;
+  if Pres <> nil then Pres.VS.DiscardBitmap;
+end;
+
+procedure TShow.ArmAdvance;
+var
+  s: TSlide;
+begin
+  Deadline := 0;
+  s := SlideAt(Pos);
+  if (s <> nil) and (s.AdvanceSecs > 0) then Deadline := GetTickCount64 + QWord(s.AdvanceSecs) * 1000;
+end;
+
+procedure TShow.GoTo_(NewPos: Integer; Animate: Boolean);
+var
+  s: TSlide;
+  w, h: Integer;
+begin
+  NewPos := Max(0, Min(NewPos, Length(Vis)));
+  if NewPos = Pos then Exit;
+  w := Aud.VS.Width;
+  h := Aud.VS.Height;
+  if (CurBmp = nil) or (CurBmp.Width <> w) or (CurBmp.Height <> h) then
+  begin
+    FreeAndNil(CurBmp);
+    if Pos < Length(Vis) then CurBmp := RenderSlide(Vis[Pos], w, h) else CurBmp := TBGRABitmap.Create(w, h, BGRABlack);
+  end;
+  FreeAndNil(FromBmp);
+  FromBmp := CurBmp;
+  CurBmp := nil;
+  Pos := NewPos;
+  if Pos < Length(Vis) then CurBmp := RenderSlide(Vis[Pos], w, h) else CurBmp := TBGRABitmap.Create(w, h, BGRABlack);
+  FreeAndNil(NextBmp);
+  FreeAndNil(CurSmall);
+  Mode := 0;
+  s := SlideAt(Pos);
+  Animating := Animate and (s <> nil) and (s.TransKind <> tkNone) and (Mode = 0);
+  if Animating then
+  begin
+    AnimKind := s.TransKind;
+    AnimDir := s.TransDir;
+    AnimMs := TransitionMs(s.TransSpeed);
+    AnimT0 := GetTickCount64;
+  end
+  else ArmAdvance;
+  Invalidate;
+end;
+
+procedure TShow.Next;
+begin
+  if Animating then begin Animating := False; ArmAdvance; Invalidate; Exit; end;
+  if Pos >= Length(Vis) then Quit else GoTo_(Pos + 1, True);
+end;
+
+procedure TShow.Prev;
+begin
+  Animating := False;
+  if Pos > 0 then GoTo_(Pos - 1, False);
+end;
+
+procedure TShow.Quit;
+begin
+  Timer.Enabled := False;
+  if Pres <> nil then Pres.Close;
+  Aud.Close;
+end;
+
+procedure TShow.Tick(Sender: TObject);
+begin
+  if (Pres <> nil) and (not Pres.Visible) and (Aud.Visible) then begin Pres.Show; Pres.BringToFront; end;
+  if Animating then
+  begin
+    if GetTickCount64 - AnimT0 >= QWord(AnimMs) then begin Animating := False; ArmAdvance; end;
+    Invalidate;
+  end
+  else if (Deadline > 0) and (GetTickCount64 >= Deadline) then
+  begin
+    Deadline := 0;
+    if Pos < Length(Vis) then Next;
+  end;
+  if (Pres <> nil) and (not Animating) and (GetTickCount64 div 1000 <> LastSec) then       { the clock }
+  begin
+    LastSec := GetTickCount64 div 1000;
+    Pres.VS.DiscardBitmap;
+  end;
+end;
+
+procedure TShow.KeyDown(var Key: Word);
+var
+  n, i: Integer;
+begin
+  case Key of
+    VK_ESCAPE: Quit;
+    VK_SPACE, VK_RIGHT, VK_DOWN, VK_NEXT: begin NumBuf := ''; Next; end;
+    VK_LEFT, VK_UP, VK_PRIOR: begin NumBuf := ''; Prev; end;
+    VK_BACK:
+      if NumBuf <> '' then SetLength(NumBuf, Length(NumBuf) - 1) else Prev;
+    VK_HOME: begin NumBuf := ''; GoTo_(0, False); end;
+    VK_END: begin NumBuf := ''; GoTo_(Max(0, Length(Vis) - 1), False); end;
+    VK_RETURN:
+      if NumBuf = '' then Next
+      else
+      begin
+        n := StrToIntDef(NumBuf, 0) - 1;
+        NumBuf := '';
+        for i := 0 to High(Vis) do
+          if Vis[i] >= n then begin GoTo_(i, False); Break; end;
+      end;
+  else Exit;
+  end;
+  Key := 0;
+  Invalidate;
+end;
+
+procedure TShow.KeyChar(C: Char);
+begin
+  case UpCase(C) of
+    '0'..'9': if Length(NumBuf) < 4 then NumBuf := NumBuf + C;
+    'B': if Mode = 1 then Mode := 0 else Mode := 1;
+    'W': if Mode = 2 then Mode := 0 else Mode := 2;
+    'N': Next;
+    'P': Prev;
+    'Q': Quit;
+  else Exit;
+  end;
+  Invalidate;
+end;
+
+procedure TShow.Click(Right: Boolean);
+begin
+  if Right then Prev else Next;
+end;
+
+procedure TShow.DrawAudience(B: TBGRABitmap);
+var
+  w, h: Integer;
+  t: Double;
+begin
+  w := B.Width;
+  h := B.Height;
+  if Mode = 1 then begin B.FillRect(0, 0, w, h, BGRABlack, dmSet); Exit; end;
+  if Mode = 2 then begin B.FillRect(0, 0, w, h, BGRAWhite, dmSet); Exit; end;
+  if (CurBmp = nil) or (CurBmp.Width <> w) or (CurBmp.Height <> h) then
+  begin
+    FreeAndNil(CurBmp);
+    FreeAndNil(FromBmp);
+    Animating := False;
+    if Pos < Length(Vis) then CurBmp := RenderSlide(Vis[Pos], w, h) else CurBmp := TBGRABitmap.Create(w, h, BGRABlack);
+  end;
+  if Animating and (FromBmp <> nil) and (FromBmp.Width = w) and (FromBmp.Height = h) then
+  begin
+    t := (GetTickCount64 - AnimT0) / AnimMs;
+    ComposeTransition(B, FromBmp, CurBmp, AnimKind, AnimDir, t);
+  end
+  else B.PutImage(0, 0, CurBmp, dmSet);
+  if Pos >= Length(Vis) then
+  begin
+    B.FontHeight := Max(14, h div 30);
+    B.FontName := 'DejaVu Sans';
+    B.TextOut(w div 2, h div 2, 'End of the slide show. Click to exit.', BGRA(150, 150, 150), taCenter);
+  end;
+end;
+
+{ wrapped text in a box; returns when the box is full }
+procedure WrapText(B: TBGRABitmap; const S: string; X, Y, W, H: Integer; C: TBGRAPixel);
+var
+  words: TStringList;
+  line, trial: string;
+  i, ly, lh: Integer;
+  paras: TStringList;
+  p: Integer;
+begin
+  lh := B.FontHeight * 13 div 10;
+  ly := Y;
+  paras := TStringList.Create;
+  words := TStringList.Create;
+  try
+    paras.Text := S;
+    for p := 0 to paras.Count - 1 do
+    begin
+      words.Clear;
+      words.Delimiter := ' ';
+      words.StrictDelimiter := True;
+      words.DelimitedText := paras[p];
+      line := '';
+      for i := 0 to words.Count - 1 do
+      begin
+        if line = '' then trial := words[i] else trial := line + ' ' + words[i];
+        if (B.TextSize(trial).cx > W) and (line <> '') then
+        begin
+          if ly + lh > Y + H then Exit;
+          B.TextOut(X, ly, line, C, taLeftJustify);
+          Inc(ly, lh);
+          line := words[i];
+        end
+        else line := trial;
+      end;
+      if ly + lh > Y + H then Exit;
+      B.TextOut(X, ly, line, C, taLeftJustify);
+      Inc(ly, lh);
+    end;
+  finally
+    words.Free;
+    paras.Free;
+  end;
+end;
+
+procedure TShow.DrawPresenter(B: TBGRABitmap);
+var
+  w, h, cw, ch, nw, nh, fh, secs: Integer;
+  s: TSlide;
+  key, st: string;
+begin
+  w := B.Width;
+  h := B.Height;
+  B.FillRect(0, 0, w, h, BGRA(32, 32, 36), dmSet);
+  fh := Max(12, h div 36);
+  B.FontName := 'DejaVu Sans';
+  B.FontHeight := fh;
+  cw := w * 6 div 10 - 30;
+  ch := Round(cw * Deck.Height / Deck.Width);
+  if ch > h - 90 then begin ch := h - 90; cw := Round(ch * Deck.Width / Deck.Height); end;
+  nw := w - cw - 60;
+  nh := Round(nw * Deck.Height / Deck.Width);
+  key := IntToStr(Pos) + ':' + IntToStr(cw) + 'x' + IntToStr(ch);
+  if (CurSmall = nil) or (CacheKey <> key) then
+  begin
+    FreeAndNil(CurSmall);
+    FreeAndNil(NextBmp);
+    CacheKey := key;
+    if Pos < Length(Vis) then CurSmall := RenderSlide(Vis[Pos], cw, ch) else CurSmall := TBGRABitmap.Create(cw, ch, BGRABlack);
+    if Pos + 1 < Length(Vis) then NextBmp := RenderSlide(Vis[Pos + 1], nw, nh) else NextBmp := TBGRABitmap.Create(nw, nh, BGRA(20, 20, 20));
+  end;
+  B.PutImage(20, 60, CurSmall, dmSet);
+  B.PutImage(w - nw - 20, 60, NextBmp, dmSet);
+  secs := Integer((GetTickCount64 - Started) div 1000);
+  st := FormatDateTime('hh:nn', Now) + '     elapsed ' + Format('%d:%.2d:%.2d', [secs div 3600, secs div 60 mod 60, secs mod 60]);
+  if Pos < Length(Vis) then
+    B.TextOut(20, 14, 'Slide ' + IntToStr(Vis[Pos] + 1) + ' of ' + IntToStr(Deck.SlideCount), BGRAWhite, taLeftJustify)
+  else B.TextOut(20, 14, 'End of the show', BGRAWhite, taLeftJustify);
+  B.TextOut(w - 20 - B.TextSize(st).cx, 14, st, BGRA(180, 220, 180), taLeftJustify);
+  if NumBuf <> '' then B.TextOut(w div 2, 14, 'go to: ' + NumBuf, BGRA(240, 200, 80), taCenter);
+  B.TextOut(w - nw - 20, 60 + nh + 6, 'Next', BGRA(160, 160, 160), taLeftJustify);
+  s := SlideAt(Pos);
+  if (s <> nil) and (not s.Notes.IsEmpty) then
+    WrapText(B, UTF8Encode(s.Notes.PlainText), w - nw - 20, 60 + nh + 6 + fh * 2, nw, h - (60 + nh + fh * 2 + 20), BGRA(235, 235, 235))
+  else if s <> nil then
+    B.TextOut(w - nw - 20, 60 + nh + 6 + fh * 2, 'No notes', BGRA(130, 130, 130), taLeftJustify);
+end;
+
+{ ---------------------------------------------------------------------------------------------- forms }
+procedure TShowForm.Redraw(Sender: TObject; B: TBGRABitmap);
+begin
+  if IsPresenter then Ctl.DrawPresenter(B) else Ctl.DrawAudience(B);
+end;
+
+procedure TShowForm.KeyDownH(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  Ctl.KeyDown(Key);
+end;
+
+procedure TShowForm.KeyPressH(Sender: TObject; var Key: Char);
+begin
+  Ctl.KeyChar(Key);
+  Key := #0;
+end;
+
+procedure TShowForm.MouseDownH(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  Ctl.Click(Button = mbRight);
+end;
+
+procedure TShowForm.ShowH(Sender: TObject);
+begin
+  if CanFocus then SetFocus;
+end;
+
+procedure TShowForm.ResizeH(Sender: TObject);
+begin
+  if not IsPresenter then Ctl.ResetCaches else Ctl.CacheKey := '';
+end;
+
+function MakeForm(Owner: TComponent; Show: TShow; Presenter: Boolean): TShowForm;
+begin
+  Result := TShowForm.CreateNew(Owner);
+  Result.Ctl := Show;
+  Result.IsPresenter := Presenter;
+  Result.Scaled := False;
+  Result.KeyPreview := True;
+  Result.VS := TBGRAVirtualScreen.Create(Result);
+  Result.VS.Parent := Result;
+  Result.VS.Align := alClient;
+  Result.VS.OnRedraw := @Result.Redraw;
+  Result.VS.OnMouseDown := @Result.MouseDownH;
+  Result.OnKeyDown := @Result.KeyDownH;
+  Result.OnKeyPress := @Result.KeyPressH;
+  Result.OnMouseDown := @Result.MouseDownH;
+  Result.OnResize := @Result.ResizeH;
+  Result.OnShow := @Result.ShowH;
+end;
+
+procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
+var
+  sh: TShow;
+  i, j, am, pm: Integer;
+begin
+  sh := TShow.Create;
+  try
+    sh.Deck := Deck;
+    for i := 0 to Deck.SlideCount - 1 do
+      if not Deck.Slides[i].Hidden then
+      begin
+        SetLength(sh.Vis, Length(sh.Vis) + 1);
+        sh.Vis[High(sh.Vis)] := i;
+      end;
+    if Length(sh.Vis) = 0 then Exit;
+    sh.Pos := 0;
+    for i := 0 to High(sh.Vis) do if sh.Vis[i] >= Start then begin sh.Pos := i; Break; end;
+    sh.Started := GetTickCount64;
+    { which monitor shows what: with two, the audience gets the one that is not the main one }
+    am := 0;
+    pm := 0;
+    for j := 0 to Screen.MonitorCount - 1 do
+      if Screen.Monitors[j].Primary then pm := j;
+    if Screen.MonitorCount > 1 then
+      for j := 0 to Screen.MonitorCount - 1 do
+        if j <> pm then begin am := j; Break; end;
+    if Screen.MonitorCount = 1 then am := pm;
+    sh.Aud := MakeForm(Owner, sh, False);
+    sh.Aud.BorderStyle := bsNone;
+    sh.Aud.Color := clBlack;
+    sh.Aud.FormStyle := fsStayOnTop;
+    sh.Aud.Position := poDesigned;
+    sh.Aud.SetBounds(Screen.Monitors[am].Left, Screen.Monitors[am].Top, Screen.Monitors[am].Width, Screen.Monitors[am].Height);
+    sh.Aud.VS.Cursor := crNone;
+    sh.Aud.Cursor := crNone;
+    sh.Timer := TTimer.Create(sh.Aud);
+    sh.Timer.Interval := 16;
+    sh.Timer.OnTimer := @sh.Tick;
+    if Presenter then
+    begin
+      sh.Pres := MakeForm(Owner, sh, True);
+      sh.Pres.Caption := 'Presenter view';
+      sh.Pres.Position := poDesigned;
+      if Screen.MonitorCount > 1 then
+      begin
+        sh.Pres.BorderStyle := bsNone;
+        sh.Pres.SetBounds(Screen.Monitors[pm].Left, Screen.Monitors[pm].Top, Screen.Monitors[pm].Width, Screen.Monitors[pm].Height);
+      end
+      else
+      begin
+        sh.Pres.FormStyle := fsStayOnTop;
+        sh.Pres.SetBounds(Screen.Monitors[pm].Left + 40, Screen.Monitors[pm].Top + 40, Min(1000, Screen.Monitors[pm].Width - 80), Min(620, Screen.Monitors[pm].Height - 80));
+      end;
+    end;
+    sh.ArmAdvance;
+    sh.Aud.Show;
+    while sh.Aud.Visible and not Application.Terminated do Application.HandleMessage;
+    if sh.Pres <> nil then sh.Pres.Close;
+  finally
+    FieldSlide := nil;
+    if sh.Pres <> nil then FreeAndNil(sh.Pres);
+    sh.Aud.Free;
+    sh.Aud := nil;
+    sh.Pres := nil;
+    sh.Free;
+  end;
+end;
+
+end.

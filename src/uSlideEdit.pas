@@ -112,6 +112,8 @@ type
       in ChangeLayout }
     procedure ChangeMaster(const MasterName: string; AllSlides: Boolean);
     { the slide (or all) shows the number, the date and the footer text as asked (Insert > Header and Footer) }
+    { how the slide (or every slide) arrives in the slide show, and whether the show goes on by itself after AdvanceSecs }
+    procedure SetTransition(Kind: TTransKind; Dir: TTransDir; Speed: TTransSpeed; AdvanceSecs: Integer; AllSlides: Boolean);
     procedure HeaderFooter(Number, Date, Footer: Boolean; const FooterText: string; AllSlides: Boolean);
     procedure NewMaster(const Src, NewName: string);           { a copy of master Src }
     procedure RenameMaster(const OldName, NewName: string);
@@ -1013,6 +1015,25 @@ begin
   end;
   FSlide := save;
   SetSel(-1);
+  Changed;
+end;
+
+procedure TDeckEditor.SetTransition(Kind: TTransKind; Dir: TTransDir; Speed: TTransSpeed; AdvanceSecs: Integer; AllSlides: Boolean);
+var
+  i: Integer;
+  procedure One(S: TSlide);
+  begin
+    S.TransKind := Kind;
+    S.TransDir := Dir;
+    S.TransSpeed := Speed;
+    S.AdvanceSecs := Max(0, AdvanceSecs);
+  end;
+begin
+  if CurrentSlide = nil then Exit;
+  Push;
+  if AllSlides then
+    for i := 0 to FDeck.SlideCount - 1 do One(FDeck.Slides[i])
+  else One(CurrentSlide);
   Changed;
 end;
 

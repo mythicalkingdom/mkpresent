@@ -2,7 +2,7 @@ program pptx_test;
 {$mode objfpc}{$H+}
 { PowerPoint export: every part is well-formed XML, the parts refer to each other correctly, and what the deck has (theme
   colours, a dark master, placeholders, fields, shrinking text, pictures, notes, hidden slides) is in the file. }
-uses SysUtils, Classes, Zipper, DOM, XMLRead, uRich, uSlide, uSlideEdit, uPptxOut, uSlidePdf;
+uses SysUtils, Classes, Zipper, DOM, XMLRead, uRich, uSlide, uSlideEdit, uPptxOut, uSlidePdf, uOdp;
 
 var
   fails: Integer = 0;
@@ -138,7 +138,8 @@ begin
 end;
 
 var
-  d: TDeck;
+  d, d2: TDeck;
+  w: TStringList;
   s: TSlide;
   o: TSlideObject;
   ed: TDeckEditor;
@@ -175,6 +176,8 @@ begin
     d.AddPicture(s, png, Rect100(12000, 5000, 2000, 2000), 'The icon');
     d.AddPicture(s, png, Rect100(15000, 5000, 2000, 2000), 'The icon again');
     s.Hidden := True;
+    s.TransKind := tkPush; s.TransDir := tdLeft; s.TransSpeed := tsFast; s.AdvanceSecs := 5;
+    d.Slides[1].TransKind := tkFade;
     { a dark master and a slide on it }
     d.DuplicateMaster('Default', 'Night');
     d.FindMaster('Night').Background := d.Theme.Colors[0];
@@ -224,6 +227,9 @@ begin
     { slide 3 }
     x := Part('ppt/slides/slide3.xml');
     Check(Pos('show="0"', x) > 0, 'hidden');
+    Check(Pos('<p:transition spd="fast" advTm="5000"><p:push dir="r"/></p:transition>', x) > 0, 'a transition and the time to advance');
+    Check(Pos('<p:transition spd="med"><p:fade/></p:transition>', Part('ppt/slides/slide2.xml')) > 0, 'a fade');
+    Check(Pos('<p:transition', Part('ppt/slides/slide1.xml')) = 0, 'none by default');
     Check(CountOf('<p:pic>', x) = 2, 'pictures');
     Check(Pos('prst="ellipse"', x) > 0, 'an ellipse');
     Check(Pos('<a:schemeClr val="accent1"/>', x) > 0, 'a shape in a theme colour');
@@ -238,6 +244,23 @@ begin
     d.Masters[1].FindLayout('Scripture', k);
     Check(Pos('slideLayout' + IntToStr(Length(d.Masters[0].Layouts) + k + 1) + '.xml', Part('ppt/slides/_rels/slide4.xml.rels')) > 0, 'it uses a layout of the second master');
     Check(rep.Count = 0, 'nothing lost: ' + rep.Text);
+
+    { transitions survive the ODP file }
+    SaveOdp(d, 'build/test/trans.odp');
+    d2 := TDeck.Create;
+    w := TStringList.Create;
+    try
+      LoadOdp(d2, 'build/test/trans.odp', w);
+      Check((d2.Slides[2].TransKind = tkPush) and (d2.Slides[2].TransDir = tdLeft) and (d2.Slides[2].TransSpeed = tsFast) and (d2.Slides[2].AdvanceSecs = 5), 'transition in ODP');
+      Check((d2.Slides[1].TransKind = tkFade) and (d2.Slides[1].AdvanceSecs = 0) and (d2.Slides[0].TransKind = tkNone), 'and the others');
+      d.Slides[2].TransKind := tkWipe;
+      s := d.CloneSlide(d.Slides[2]);
+      Check((s.TransKind = tkWipe) and (s.AdvanceSecs = 5), 'a copy of a slide keeps its transition');
+      s.Free;
+    finally
+      w.Free;
+      d2.Free;
+    end;
 
     { an empty deck still makes a file }
     d.Free;

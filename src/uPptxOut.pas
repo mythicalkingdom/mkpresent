@@ -88,6 +88,7 @@ type
     function MasterXml(M: TMaster; MasterNo: Integer; FirstLayoutId: Int64): string;
     function LayoutXml(M: TMaster; Idx: Integer): string;
     function SlideXml(S: TSlide; SlideNo: Integer; HasNotes: Boolean): string;
+    function TransitionXml(S: TSlide): string;
     function NotesXml(S: TSlide; SlideNo: Integer): string;
     function NotesMasterXml: string;
     function PresentationXml(const MasterRIds, SlideRIds: array of string; NotesRId: string): string;
@@ -884,7 +885,31 @@ begin
   show := '';
   if S.Hidden then show := ' show="0"';
   Result := XmlHead + '<p:sld ' + NsA + ' ' + NsR + ' ' + NsP + show + '><p:cSld>' + bg + '<p:spTree>' + GrpHead + sps + '</p:spTree></p:cSld>' +
-    '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>';
+    '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>' + TransitionXml(S) + '</p:sld>';
+end;
+
+{ <p:transition>: PowerPoint knows speeds, not seconds; the direction of push, wipe and cover is the way the movement goes }
+function TPptx.TransitionXml(S: TSlide): string;
+const
+  Spd: array[TTransSpeed] of string = ('slow', 'med', 'fast');
+  Dirs: array[TTransDir] of string = ('r', 'l', 'd', 'u');      { from the left: it moves to the right }
+var
+  at, kid: string;
+begin
+  Result := '';
+  if (S.TransKind = tkNone) and (S.AdvanceSecs <= 0) then Exit;
+  at := '';
+  if S.TransKind <> tkNone then at := ' spd="' + Spd[S.TransSpeed] + '"';
+  if S.AdvanceSecs > 0 then at := at + ' advTm="' + IntToStr(S.AdvanceSecs * 1000) + '"';
+  case S.TransKind of
+    tkFade: kid := '<p:fade/>';
+    tkDissolve: kid := '<p:dissolve/>';
+    tkPush: kid := '<p:push dir="' + Dirs[S.TransDir] + '"/>';
+    tkWipe: kid := '<p:wipe dir="' + Dirs[S.TransDir] + '"/>';
+    tkCover: kid := '<p:cover dir="' + Dirs[S.TransDir] + '"/>';
+  else kid := '';
+  end;
+  Result := '<p:transition' + at + '>' + kid + '</p:transition>';
 end;
 
 function TPptx.NotesXml(S: TSlide; SlideNo: Integer): string;

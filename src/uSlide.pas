@@ -112,8 +112,17 @@ type
       const PStyle: string; PAnchor: TVAnchor = vaTop; POptional: Boolean = False);
   end;
 
+  { how a slide arrives in the slide show: Dir is the side it comes from (wipe, push, cover) }
+  TTransKind = (tkNone, tkFade, tkDissolve, tkPush, tkWipe, tkCover);
+  TTransDir = (tdLeft, tdRight, tdTop, tdBottom);
+  TTransSpeed = (tsSlow, tsMedium, tsFast);
+
   TSlide = class
   public
+    TransKind: TTransKind;
+    TransDir: TTransDir;
+    TransSpeed: TTransSpeed;
+    AdvanceSecs: Integer;               { > 0: the show goes on to the next slide by itself after this many seconds }
     Master, Layout: string;
     Objects: TObjectList;               { in drawing order, the last one on top }
     Notes: TRichDoc;                    { speaker notes }
@@ -200,6 +209,15 @@ type
     function FrameTextWidthTw(S: TSlide; O: TSlideObject): Integer;
   end;
 
+const
+  TransKindNames: array[TTransKind] of string = ('none', 'fade', 'dissolve', 'push', 'wipe', 'cover');
+  TransDirNames: array[TTransDir] of string = ('left', 'right', 'top', 'bottom');
+  TransSpeedNames: array[TTransSpeed] of string = ('slow', 'medium', 'fast');
+function TransitionMs(Speed: TTransSpeed): Integer;
+function TransKindFromName(const N: string): TTransKind;
+function TransDirFromName(const N: string): TTransDir;
+function TransSpeedFromName(const N: string): TTransSpeed;
+
 function Mm100ToTwips(v: Integer): Integer;
 function Mm100ToPx(v: Integer): Integer;       { at 96 dpi, the unit of uLayout }
 function Mm100ToPt(v: Integer): Double;
@@ -220,6 +238,39 @@ procedure DefineSlideStyles(Doc: TRichDoc);
 implementation
 
 uses Math;
+
+function TransitionMs(Speed: TTransSpeed): Integer;
+begin
+  case Speed of
+    tsSlow: Result := 1200;
+    tsFast: Result := 350;
+  else Result := 700;
+  end;
+end;
+
+function TransKindFromName(const N: string): TTransKind;
+var
+  k: TTransKind;
+begin
+  Result := tkNone;
+  for k := Low(TTransKind) to High(TTransKind) do if SameText(N, TransKindNames[k]) then Exit(k);
+end;
+
+function TransDirFromName(const N: string): TTransDir;
+var
+  k: TTransDir;
+begin
+  Result := tdLeft;
+  for k := Low(TTransDir) to High(TTransDir) do if SameText(N, TransDirNames[k]) then Exit(k);
+end;
+
+function TransSpeedFromName(const N: string): TTransSpeed;
+var
+  k: TTransSpeed;
+begin
+  Result := tsMedium;
+  for k := Low(TTransSpeed) to High(TTransSpeed) do if SameText(N, TransSpeedNames[k]) then Exit(k);
+end;
 
 function Mm100ToTwips(v: Integer): Integer;
 begin
@@ -458,6 +509,7 @@ begin
   Objects := TObjectList.Create(True);
   Notes := TRichDoc.Create;
   BgSlot := -1;
+  TransSpeed := tsMedium;
 end;
 
 destructor TSlide.Destroy;
@@ -864,6 +916,10 @@ begin
   Result.Master := S.Master;
   Result.Layout := S.Layout;
   Result.Hidden := S.Hidden;
+  Result.TransKind := S.TransKind;
+  Result.TransDir := S.TransDir;
+  Result.TransSpeed := S.TransSpeed;
+  Result.AdvanceSecs := S.AdvanceSecs;
   Result.HasBg := S.HasBg;
   Result.Bg := S.Bg;
   Result.BgSlot := S.BgSlot;
