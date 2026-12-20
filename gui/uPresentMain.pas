@@ -8,14 +8,14 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
   TCmd = (cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
-    cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
+    cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmPicture,
@@ -327,6 +327,7 @@ begin
   Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
   FMenu.AddSep;
   Item('Export PDF...', cmExportPdf);
+  Item('Export PowerPoint...', cmExportPptx);
   Item('Import Outline (Markdown)...', cmImportMd);
   Item('Export Outline (Markdown)...', cmExportMd);
   FMenu.AddSep;
@@ -777,6 +778,7 @@ var
   nt: TDeckTheme;
   cc, cc2: TColorChoice;
   fc: TFooterChoice;
+  rl: TStringList;
   d: TOpenDialog;
   sd: TSaveDialog;
   nd: TDeck;
@@ -789,7 +791,7 @@ begin
   t := Tab;
   if t = nil then Exit;
   FNotice := '';
-  if (t.Session <> nil) and (Cmd in [cmExportPdf, cmExportMd, cmSave, cmSaveAs, cmCloseTab]) then
+  if (t.Session <> nil) and (Cmd in [cmExportPdf, cmExportPptx, cmExportMd, cmSave, cmSaveAs, cmCloseTab]) then
   begin
     LeaveMaster(True);
     ed := t.Ed;
@@ -831,6 +833,28 @@ begin
               on E: Exception do MessageDlg('Export PDF', E.Message, mtError, [mbOK], 0);
             end;
         finally
+          sd.Free;
+        end;
+      end;
+    cmExportPptx:
+      begin
+        sd := TSaveDialog.Create(Self);
+        rl := TStringList.Create;
+        try
+          sd.Filter := 'PowerPoint (*.pptx)|*.pptx';
+          sd.DefaultExt := 'pptx';
+          if t.FileName <> '' then sd.FileName := ChangeFileExt(t.FileName, '.pptx');
+          if sd.Execute then
+            try
+              SavePptx(t.Deck, sd.FileName, rl);
+              if rl.Count > 0 then
+                MessageDlg('Export PowerPoint', 'The file was written. Not everything could be exported:'#10 + rl.Text, mtInformation, [mbOK], 0)
+              else FNotice := 'Exported ' + ExtractFileName(sd.FileName);
+            except
+              on E: Exception do MessageDlg('Export PowerPoint', E.Message, mtError, [mbOK], 0);
+            end;
+        finally
+          rl.Free;
           sd.Free;
         end;
       end;

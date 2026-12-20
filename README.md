@@ -3,7 +3,7 @@
 A presentation program in Free Pascal / Lazarus, sibling of [mkwrite](https://github.com/mythicalkingdom/mkwrite), for church
 and teaching slides first. Native format OpenDocument presentation (.odp). Masters and layouts with a colour theme, the same
 user-defined styles and helper programs as mkwrite (insert a Bible passage or a song as slides), Markdown outline import and
-export, PDF export. PPTX export is planned. See `docs/DESIGN.md`.
+export, PDF and PowerPoint (.pptx) export. See `docs/DESIGN.md`.
 
 Version 0.0.1: an early release.
 

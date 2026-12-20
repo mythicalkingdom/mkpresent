@@ -1,0 +1,1112 @@
+unit uPptxOut;
+{$mode objfpc}{$H+}
+{ PowerPoint export (.pptx, Office Open XML, ECMA-376): SavePptx(Deck, FileName).
+
+  What is written:
+  - the slide size, the theme (the eight colours and the two fonts become the theme part, objects that use a theme colour
+    refer to it), one slide master per master with its layouts, so "Layout" and "Reset" work in PowerPoint
+  - slides with placeholders that name their place on the layout (a placeholder that has no place of its own writes no
+    position and follows its layout), text boxes, rectangles, ellipses, pictures, backgrounds, speaker notes, hidden slides
+  - text with every paragraph and run written with its resolved formatting (size, font, colour, bold ... of the style
+    it has here), so PowerPoint and others that do not know our style names show what MKPresent shows; the slide
+    number and the date are fields; frames that shrink their text get normAutofit with the font scale the editor found
+  What is not written: styles by name (PowerPoint has no counterpart for most), links in text, paragraph borders and
+  shading. Such losses are listed in Report (when given). }
+
+interface
+
+uses Classes, SysUtils, uSlide;
+
+procedure SavePptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
+
+implementation
+
+uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure;
+
+type
+  TPart = record
+    Name: string;
+    Data: string;
+    CType: string;           { '' = a Default by extension (media) }
+  end;
+
+  TRels = class
+  public
+    Items: TStringList;      { id=type|target|external }
+    function Add(const Typ, Target: string; External: Boolean = False): string;
+    function Xml: string;
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
+  TPptx = class
+  private
+    FDeck: TDeck;
+    FReport: TStrings;
+    FParts: array of TPart;
+    FMediaNames: TStringList;     { file names of the pictures written, with their bytes in FMediaData (same index) }
+    FMediaData: array of RawByteString;
+    FMediaN: Integer;
+    FMeasFonts: TPdfFonts;
+    FMeas: TPdfMeasurer;
+    FNextId: Integer;             { shape ids of the part being written }
+    FSlideNo: Integer;            { for the number field }
+    FRels: TRels;                 { of the part being written }
+    FLayoutMasterNo: Integer;
+    FLineRatio: Double;           { PowerPoint's single line is 1.2 times the font size; ours is (ascent + descent) of the measuring font }
+    FRatios: TStringList;         { font -> ratio }
+    FGeom: array of record Has: Boolean; ML, Ind: Int64; end;     { per paragraph of the document being written: where our layout puts a list item }
+    FGeomPara: Integer;
+    FSpace: Double;               { the spacing between paragraphs of a frame whose text shrinks: PowerPoint does not scale it with the font }
+    procedure AddPart(const AName, AData, ACType: string);
+    function MediaFor(O: TSlideObject): string;
+    function NewId: Integer;
+    function Rep(const Msg: string): Boolean;
+    { text }
+    function ColorXml(RGB: Cardinal; Slot: Integer): string;
+    function FontRef(const Name: string): string;
+    function LineRatio(const a: TCharAttrs): Double;
+    function RunSlot(D: TRichDoc; Para: Integer; const R: TRun): Integer;
+    function RPrXml(const Tag: string; const a: TCharAttrs; Slot: Integer; Extra: string = ''): string;
+    procedure MeasureGeom(D: TRichDoc; WidthTw: Integer);
+    function PPrAttrs(const ps: TParaStyle; Level: Boolean): string;
+    function PPrKids(const ps: TParaStyle): string;
+    function ParasXml(D: TRichDoc; M: TMaster): string;
+    function LookDoc(M: TMaster; const StyleName: string): TRichDoc;
+    function LvlXml(const Tag: string; M: TMaster; const StyleName: string): string;
+    function BodyPr(O: TSlideObject; Scale: Double): string;
+    function FrameScale(S: TSlide; O: TSlideObject; const R: TRect100): Double;
+    { shapes }
+    function FillXml(O: TSlideObject): string;
+    function LineXml(O: TSlideObject): string;
+    function XfrmXml(const R: TRect100): string;
+    function ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObject; InMaster: Boolean): string;
+    function PhXml(M: TMaster; LayoutIdx: Integer; const Kind: string; Index: Integer): string;
+    function BgXml(RGB: Cardinal; Slot: Integer): string;
+    { parts }
+    function ThemeXml(const AName: string): string;
+    function MasterXml(M: TMaster; MasterNo: Integer; FirstLayoutId: Int64): string;
+    function LayoutXml(M: TMaster; Idx: Integer): string;
+    function SlideXml(S: TSlide; SlideNo: Integer; HasNotes: Boolean): string;
+    function NotesXml(S: TSlide; SlideNo: Integer): string;
+    function NotesMasterXml: string;
+    function PresentationXml(const MasterRIds, SlideRIds: array of string; NotesRId: string): string;
+  public
+    constructor Create(ADeck: TDeck; AReport: TStrings);
+    destructor Destroy; override;
+    procedure Save(const FileName: string);
+  end;
+
+const
+  NsA = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
+  NsR = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  NsP = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+  XmlHead = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'#10;
+  RelNs = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+  SchemeNames: array[0..7] of string = ('dk1', 'lt1', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6');
+
+function Emu(V100: Integer): Int64;
+begin
+  Result := Int64(V100) * 360;
+end;
+
+function Esc(const s: UnicodeString): string;
+var
+  i: Integer;
+  t: UnicodeString;
+begin
+  t := '';
+  for i := 1 to Length(s) do
+    case s[i] of
+      '&': t := t + '&amp;';
+      '<': t := t + '&lt;';
+      '>': t := t + '&gt;';
+      '"': t := t + '&quot;';
+      #0..#8, #11, #12, #14..#31: ;       { not allowed in XML }
+    else t := t + s[i];
+    end;
+  Result := UTF8Encode(t);
+end;
+
+function EscA(const s: string): string;
+begin
+  Result := Esc(UTF8Decode(s));
+end;
+
+function Hex6(C: Cardinal): string;
+begin
+  Result := IntToHex(C and $FFFFFF, 6);
+end;
+
+{ --------------------------------------------------------------------------------------------------- relationships }
+constructor TRels.Create;
+begin
+  inherited Create;
+  Items := TStringList.Create;
+end;
+
+destructor TRels.Destroy;
+begin
+  Items.Free;
+  inherited Destroy;
+end;
+
+function TRels.Add(const Typ, Target: string; External: Boolean): string;
+var
+  i: Integer;
+  key: string;
+begin
+  key := Typ + '|' + Target + '|' + BoolToStr(External, '1', '0');
+  for i := 0 to Items.Count - 1 do
+    if Items.ValueFromIndex[i] = key then Exit(Items.Names[i]);
+  Result := 'rId' + IntToStr(Items.Count + 1);
+  Items.Add(Result + '=' + key);
+end;
+
+function TRels.Xml: string;
+var
+  i: Integer;
+  parts: TStringArray;
+  v: string;
+begin
+  Result := XmlHead + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
+  for i := 0 to Items.Count - 1 do
+  begin
+    v := Items.ValueFromIndex[i];
+    parts := v.Split('|');
+    Result := Result + '<Relationship Id="' + Items.Names[i] + '" Type="' + RelNs + parts[0] + '" Target="' + EscA(parts[1]) + '"';
+    if parts[2] = '1' then Result := Result + ' TargetMode="External"';
+    Result := Result + '/>';
+  end;
+  Result := Result + '</Relationships>';
+end;
+
+{ --------------------------------------------------------------------------------------------------- the writer }
+constructor TPptx.Create(ADeck: TDeck; AReport: TStrings);
+begin
+  inherited Create;
+  FSpace := 1.0;
+  FLineRatio := 1.0;
+  FGeomPara := -1;
+  FRatios := TStringList.Create;
+  FDeck := ADeck;
+  FReport := AReport;
+  FMediaNames := TStringList.Create;
+  FMeasFonts := TPdfFonts.Create;
+  FMeas := TPdfMeasurer.Create(FMeasFonts);
+end;
+
+destructor TPptx.Destroy;
+begin
+  FMeas.Free;
+  FMeasFonts.Free;
+  FMediaNames.Free;
+  FRatios.Free;
+  inherited Destroy;
+end;
+
+procedure TPptx.AddPart(const AName, AData, ACType: string);
+var
+  n: Integer;
+begin
+  n := Length(FParts);
+  SetLength(FParts, n + 1);
+  FParts[n].Name := AName;
+  FParts[n].Data := AData;
+  FParts[n].CType := ACType;
+end;
+
+function TPptx.Rep(const Msg: string): Boolean;
+begin
+  Result := True;
+  if (FReport <> nil) and (FReport.IndexOf(Msg) < 0) then FReport.Add(Msg);
+end;
+
+function TPptx.NewId: Integer;
+begin
+  Inc(FNextId);
+  Result := FNextId;
+end;
+
+function TPptx.MediaFor(O: TSlideObject): string;
+var
+  i: Integer;
+  ext: string;
+begin
+  for i := 0 to FMediaNames.Count - 1 do
+    if FMediaData[i] = O.ImageData then Exit(FMediaNames[i]);
+  if O.ImageMime = 'image/jpeg' then ext := 'jpeg' else ext := 'png';
+  Inc(FMediaN);
+  Result := 'image' + IntToStr(FMediaN) + '.' + ext;
+  FMediaNames.Add(Result);
+  SetLength(FMediaData, FMediaNames.Count);
+  FMediaData[FMediaNames.Count - 1] := O.ImageData;
+  AddPart('ppt/media/' + Result, O.ImageData, '');
+end;
+
+{ --------------------------------------------------------------------------------------------------- text }
+function TPptx.ColorXml(RGB: Cardinal; Slot: Integer): string;
+begin
+  if (Slot >= 0) and (Slot <= 7) then Result := '<a:solidFill><a:schemeClr val="' + SchemeNames[Slot] + '"/></a:solidFill>'
+  else Result := '<a:solidFill><a:srgbClr val="' + Hex6(RGB) + '"/></a:solidFill>';
+end;
+
+{ the theme fonts stand for themselves, so a font change of the theme in PowerPoint reaches the text }
+function TPptx.FontRef(const Name: string): string;
+begin
+  if (Name = '') or SameText(Name, FDeck.Theme.BodyFont) then Result := '+mn-lt'
+  else if SameText(Name, FDeck.Theme.HeadFont) then Result := '+mj-lt'
+  else Result := EscA(Name);
+end;
+
+{ how much taller a line of this font is in PowerPoint than in our layout, as a factor for the line spacing: what we
+  write is chosen so that PowerPoint's lines are where ours are }
+function TPptx.LineRatio(const a: TCharAttrs): Double;
+var
+  key: string;
+  k, asc, desc: Integer;
+  b: TCharAttrs;
+begin
+  key := a.FontName + IfThen(ffBold in a.Flags, '|b', '') + IfThen(ffItalic in a.Flags, '|i', '');
+  k := FRatios.IndexOf(key);
+  if k >= 0 then Exit(StrToFloat(FRatios.ValueFromIndex[k]));
+  Result := 1.0;
+  try
+    b := a;
+    b.SizeHalfPt := 200;
+    FMeas.Metrics(b, asc, desc);
+    Result := (asc + desc) / (100 * 96 / 72) / 1.2;
+    if (Result < 0.6) or (Result > 1.3) then Result := 1.0;
+  except
+    Result := 1.0;
+  end;
+  FRatios.Add(key + '=' + FloatToStr(Result));
+end;
+
+{ the colour of a style (and the styles it is based on) is a theme colour? Found: Slot is -1 (its own colour) or 0..7 }
+function ChainColor(D: TRichDoc; const Name: string; out Slot: Integer): Boolean;
+var
+  idx, depth: Integer;
+  sd: TStyleDef;
+begin
+  Result := False;
+  Slot := -1;
+  idx := -1;
+  if (Name = '') or not D.FindStyle(Name, idx) then Exit;
+  depth := 0;
+  while depth < 20 do
+  begin
+    Inc(depth);
+    sd := D.StyleAt(idx);
+    if cfColor in sd.Char.Has then
+    begin
+      Slot := sd.Char.ColorSlot - 1;
+      Exit(True);
+    end;
+    if (sd.BasedOn = '') or not D.FindStyle(sd.BasedOn, idx) then Exit;
+  end;
+end;
+
+function TPptx.RunSlot(D: TRichDoc; Para: Integer; const R: TRun): Integer;
+begin
+  if cfColor in R.Fmt.Props.Has then Exit(R.Fmt.Props.ColorSlot - 1);
+  if (R.Fmt.Style <> '') and ChainColor(D, R.Fmt.Style, Result) then Exit;
+  if ChainColor(D, D.ParaStyleName(Para), Result) then Exit;
+  Result := -1;
+end;
+
+{ <a:rPr> (or defRPr, endParaRPr) of resolved attributes }
+function TPptx.RPrXml(const Tag: string; const a: TCharAttrs; Slot: Integer; Extra: string): string;
+var
+  at, kids: string;
+begin
+  at := ' lang="en-US" sz="' + IntToStr(Max(100, a.SizeHalfPt * 50)) + '"';
+  if ffBold in a.Flags then at := at + ' b="1"' else at := at + ' b="0"';
+  if ffItalic in a.Flags then at := at + ' i="1"' else at := at + ' i="0"';
+  if ffUnderline in a.Flags then at := at + ' u="sng"' else at := at + ' u="none"';
+  if ffStrike in a.Flags then at := at + ' strike="sngStrike"' else at := at + ' strike="noStrike"';
+  if ffSuper in a.Flags then at := at + ' baseline="30000"'
+  else if ffSub in a.Flags then at := at + ' baseline="-25000"';
+  at := at + ' dirty="0"';
+  kids := ColorXml(a.Color, Slot);
+  if a.Highlight <> 0 then kids := kids + '<a:highlight><a:srgbClr val="' + Hex6(a.Highlight) + '"/></a:highlight>';
+  kids := kids + '<a:latin typeface="' + FontRef(a.FontName) + '"/><a:cs typeface="' + StringReplace(FontRef(a.FontName), '-lt', '-cs', []) + '"/>';
+  Result := '<a:' + Tag + at + '>' + kids + Extra + '</a:' + Tag + '>';
+end;
+
+function TwToEmu(Tw: Integer): Int64;
+begin
+  Result := Int64(Tw) * 635;
+end;
+
+{ the attributes of <a:pPr>: indents, alignment, list level }
+{ the indent of a list item is the layout's own (the marker hangs in front of the text at a place that depends on the level) }
+procedure TPptx.MeasureGeom(D: TRichDoc; WidthTw: Integer);
+var
+  ps: TPageSetup;
+  lay: TLayout;
+  i: Integer;
+begin
+  SetLength(FGeom, 0);
+  SetLength(FGeom, D.ParaCount);
+  try
+    ps := D.PageSetup;
+    ps.Width := Max(WidthTw, 600);
+    D.SetPageQuiet(ps);
+    lay := TLayout.Create(D, FMeas);
+    try
+      lay.Flat := True;
+      lay.Run;
+      for i := 0 to High(lay.Lines) do
+        if (lay.Lines[i].Marker <> '') and (lay.Lines[i].Para <= High(FGeom)) then
+          with FGeom[lay.Lines[i].Para] do
+          begin
+            Has := True;
+            ML := Int64(lay.Lines[i].X0) * 9525;
+            Ind := Int64(lay.Lines[i].MarkerX - lay.Lines[i].X0) * 9525;
+          end;
+    finally
+      lay.Free;
+    end;
+  except
+    SetLength(FGeom, 0);
+  end;
+end;
+
+function TPptx.PPrAttrs(const ps: TParaStyle; Level: Boolean): string;
+begin
+  if (FGeomPara >= 0) and (FGeomPara <= High(FGeom)) and FGeom[FGeomPara].Has then
+    Result := ' marL="' + IntToStr(Max(0, FGeom[FGeomPara].ML)) + '" marR="' + IntToStr(Max(0, TwToEmu(ps.RightIndent))) +
+      '" indent="' + IntToStr(FGeom[FGeomPara].Ind) + '"'
+  else
+    Result := ' marL="' + IntToStr(Max(0, TwToEmu(ps.LeftIndent))) + '" marR="' + IntToStr(Max(0, TwToEmu(ps.RightIndent))) +
+      '" indent="' + IntToStr(TwToEmu(ps.FirstIndent)) + '"';
+  if Level and (ps.ListKind <> lkNone) then Result := Result + ' lvl="' + IntToStr(Min(8, ps.ListLevel)) + '"';
+  case ps.Align of
+    pgCenter: Result := Result + ' algn="ctr"';
+    pgRight: Result := Result + ' algn="r"';
+    pgJustify: Result := Result + ' algn="just"';
+  else Result := Result + ' algn="l"';
+  end;
+end;
+
+{ spacing, bullets and tabs, in the order the schema wants }
+function TPptx.PPrKids(const ps: TParaStyle): string;
+var
+  i: Integer;
+  typ, al: string;
+  f: TListFormat;
+  m: UnicodeString;
+begin
+  Result := '<a:lnSpc><a:spcPct val="' + IntToStr(Max(10000, Round(ps.LinePercent * 1000 * FLineRatio))) + '"/></a:lnSpc>' +
+    '<a:spcBef><a:spcPts val="' + IntToStr(Round(Max(0, ps.SpaceBefore) * 5 * FSpace)) + '"/></a:spcBef>' +
+    '<a:spcAft><a:spcPts val="' + IntToStr(Round(Max(0, ps.SpaceAfter) * 5 * FSpace)) + '"/></a:spcAft>';
+  case ps.ListKind of
+    lkBullet:
+      begin
+        m := ListMarker(lkBullet, ps.ListLevel, 0, lfAuto, ps.ListBullet);
+        Result := Result + '<a:buFont typeface="Arial"/><a:buChar char="' + Esc(Copy(m, 1, 1)) + '"/>';
+      end;
+    lkNumber:
+      begin
+        f := ps.ListFormat;
+        if f = lfAuto then
+          case ps.ListLevel mod 3 of
+            0: f := lfDecimal;
+            1: f := lfLowerAlpha;
+          else f := lfLowerRoman;
+          end;
+        case f of
+          lfDecimalParen: typ := 'arabicParenR';
+          lfLowerAlpha: typ := 'alphaLcPeriod';
+          lfLowerAlphaParen: typ := 'alphaLcParenR';
+          lfUpperAlpha: typ := 'alphaUcPeriod';
+          lfUpperRoman: typ := 'romanUcPeriod';
+          lfLowerRoman: typ := 'romanLcPeriod';
+        else typ := 'arabicPeriod';
+        end;
+        Result := Result + '<a:buFont typeface="+mj-lt"/><a:buAutoNum type="' + typ + '"';
+        if ps.ListStart > 1 then Result := Result + ' startAt="' + IntToStr(ps.ListStart) + '"';
+        Result := Result + '/>';
+      end;
+  else Result := Result + '<a:buNone/>';
+  end;
+  if Length(ps.Tabs) > 0 then
+  begin
+    Result := Result + '<a:tabLst>';
+    for i := 0 to High(ps.Tabs) do
+    begin
+      case ps.Tabs[i].Align of
+        taCenter: al := 'ctr';
+        taRight: al := 'r';
+        taDecimal: al := 'dec';
+      else al := 'l';
+      end;
+      Result := Result + '<a:tab pos="' + IntToStr(TwToEmu(ps.Tabs[i].Pos)) + '" algn="' + al + '"/>';
+    end;
+    Result := Result + '</a:tabLst>';
+  end;
+end;
+
+{ the paragraphs of a text document as <a:p> }
+function TPptx.ParasXml(D: TRichDoc; M: TMaster): string;
+var
+  i, j, st, k: Integer;
+  ps: TParaStyle;
+  r: TRun;
+  a: TCharAttrs;
+  slot: Integer;
+  u, seg: UnicodeString;
+  rp: string;
+  ef: TRunFormat;
+  last: TCharAttrs;
+  lastSlot: Integer;
+begin
+  Result := '';
+  if Length(FGeom) <> D.ParaCount then MeasureGeom(D, 9000);
+  FillChar(ef, SizeOf(ef), 0);
+  for i := 0 to D.ParaCount - 1 do
+  begin
+    ps := D.ParaStyle(i);
+    last := D.ResolveFormat(i, ef);
+    lastSlot := -1;
+    ChainColor(D, D.ParaStyleName(i), lastSlot);
+    FLineRatio := LineRatio(last);
+    FGeomPara := i;
+    Result := Result + '<a:p><a:pPr' + PPrAttrs(ps, True) + '>' + PPrKids(ps) + '</a:pPr>';
+    for j := 0 to D.RunCount(i) - 1 do
+    begin
+      r := D.Run(i, j);
+      if r.Fmt.Image > 0 then begin Rep('A picture inside text is not exported (pictures are objects of the slide).'); Continue; end;
+      a := D.ResolveRun(i, j);
+      slot := RunSlot(D, i, r);
+      last := a;
+      lastSlot := slot;
+      rp := RPrXml('rPr', a, slot);
+      case r.Fmt.Field of
+        fkPage:
+          Result := Result + '<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum">' + rp + '<a:t>' + IfThen(FSlideNo > 0, IntToStr(FSlideNo), '‹#›') + '</a:t></a:fld>';
+        fkDate:
+          Result := Result + '<a:fld id="{E0F6B4C2-7A1D-4F3B-9C58-1D2A6E8B3F70}" type="datetime3">' + rp + '<a:t>' +
+            FormatDateTime('d mmmm yyyy', Date) + '</a:t></a:fld>';
+        fkPages:
+          begin
+            Rep('The number of slides is written as plain text, not as a field.');
+            Result := Result + '<a:r>' + rp + '<a:t>' + IntToStr(FDeck.SlideCount) + '</a:t></a:r>';
+          end;
+        fkNote: ;
+      else
+        begin
+          u := r.Text;
+          st := 1;
+          for k := 1 to Length(u) + 1 do
+            if (k > Length(u)) or (u[k] = #10) or (u[k] = #11) then
+            begin
+              seg := Copy(u, st, k - st);
+              if seg <> '' then Result := Result + '<a:r>' + rp + '<a:t>' + Esc(seg) + '</a:t></a:r>';
+              if k <= Length(u) then Result := Result + '<a:br>' + rp + '</a:br>';
+              st := k + 1;
+            end;
+        end;
+      end;
+      if r.Fmt.Link <> '' then Rep('Links in text are not exported.');
+    end;
+    Result := Result + RPrXml('endParaRPr', last, lastSlot) + '</a:p>';
+  end;
+  if Result = '' then Result := '<a:p><a:endParaRPr lang="en-US"/></a:p>';
+end;
+
+{ a one-paragraph document with the look of a style (for the master's text styles and the layouts) }
+function TPptx.LookDoc(M: TMaster; const StyleName: string): TRichDoc;
+begin
+  Result := FDeck.NewFrameDoc;
+  FDeck.PrepareDoc(Result, M);
+  Result.SetPlainText('x');
+  Result.SetParaStyle(0, 0, StyleName);
+end;
+
+{ <a:lvl1pPr ...> of the look of a style: its paragraph settings and default run properties }
+function TPptx.LvlXml(const Tag: string; M: TMaster; const StyleName: string): string;
+var
+  d: TRichDoc;
+  ps: TParaStyle;
+  a: TCharAttrs;
+  slot: Integer;
+begin
+  d := LookDoc(M, StyleName);
+  try
+    ps := d.ParaStyle(0);
+    a := d.ResolveRun(0, 0);
+    slot := RunSlot(d, 0, d.Run(0, 0));
+    FLineRatio := LineRatio(a);
+    MeasureGeom(d, 9000);
+    FGeomPara := 0;
+    Result := '<a:' + Tag + PPrAttrs(ps, False) + '>' + PPrKids(ps) + RPrXml('defRPr', a, slot) + '</a:' + Tag + '>';
+    FGeomPara := -1;
+    SetLength(FGeom, 0);
+  finally
+    d.Free;
+  end;
+end;
+
+function TPptx.FrameScale(S: TSlide; O: TSlideObject; const R: TRect100): Double;
+var
+  ps: TPageSetup;
+  availH, inset: Integer;
+begin
+  Result := 1.0;
+  if (O.Text = nil) or O.Text.IsEmpty or not O.Autofit then Exit;
+  try
+    ps := O.Text.PageSetup;
+    ps.Width := Mm100ToTwips(Max(R.W - 2 * O.Inset, 100));
+    O.Text.SetPageQuiet(ps);
+    inset := Mm100ToPx(O.Inset);
+    availH := Mm100ToPx(R.H) - 2 * inset;
+    Result := FitScale(O.Text, FMeas, availH);
+  except
+    Result := 1.0;       { no font to measure with: leave it to PowerPoint }
+  end;
+end;
+
+function TPptx.BodyPr(O: TSlideObject; Scale: Double): string;
+var
+  anc, fit: string;
+begin
+  case O.Anchor of
+    vaMiddle: anc := 'ctr';
+    vaBottom: anc := 'b';
+  else anc := 't';
+  end;
+  if not O.Autofit then fit := '<a:noAutofit/>'
+  else if Scale < 0.9999 then fit := '<a:normAutofit fontScale="' + IntToStr(Round(Scale * 100000)) + '"/>'
+  else fit := '<a:normAutofit/>';
+  Result := '<a:bodyPr vert="horz" wrap="square" lIns="' + IntToStr(Emu(O.Inset)) + '" tIns="' + IntToStr(Emu(O.Inset)) +
+    '" rIns="' + IntToStr(Emu(O.Inset)) + '" bIns="' + IntToStr(Emu(O.Inset)) + '" rtlCol="0" anchor="' + anc + '">' + fit + '</a:bodyPr>';
+end;
+
+{ --------------------------------------------------------------------------------------------------- shapes }
+function TPptx.FillXml(O: TSlideObject): string;
+begin
+  if O.HasFill then Result := ColorXml(O.FillColor, O.FillSlot) else Result := '<a:noFill/>';
+end;
+
+function TPptx.LineXml(O: TSlideObject): string;
+begin
+  if O.HasLine then
+    Result := '<a:ln w="' + IntToStr(Max(1, Emu(O.LineWidth))) + '">' + ColorXml(O.LineColor, O.LineSlot) + '</a:ln>'
+  else Result := '<a:ln><a:noFill/></a:ln>';
+end;
+
+function TPptx.XfrmXml(const R: TRect100): string;
+begin
+  Result := '<a:xfrm><a:off x="' + IntToStr(Emu(R.X)) + '" y="' + IntToStr(Emu(R.Y)) + '"/><a:ext cx="' + IntToStr(Emu(Max(R.W, 1))) +
+    '" cy="' + IntToStr(Emu(Max(R.H, 1))) + '"/></a:xfrm>';
+end;
+
+function PhType(const Kind: string): string;
+begin
+  if Kind = 'title' then Result := 'title'
+  else if Kind = 'subtitle' then Result := 'subTitle'
+  else if Kind = 'body' then Result := 'body'
+  else if Kind = 'footer' then Result := 'ftr'
+  else if Kind = 'number' then Result := 'sldNum'
+  else if Kind = 'date' then Result := 'dt'
+  else Result := '';
+end;
+
+{ <p:ph> of a place: the type, and an idx that is the same on the layout and on the slide }
+function TPptx.PhXml(M: TMaster; LayoutIdx: Integer; const Kind: string; Index: Integer): string;
+var
+  t: string;
+  idx: Integer;
+begin
+  t := PhType(Kind);
+  if Kind = 'title' then idx := -1
+  else if Kind = 'date' then idx := 10 + 3 * Index
+  else if Kind = 'footer' then idx := 11 + 3 * Index
+  else if Kind = 'number' then idx := 12 + 3 * Index
+  else idx := 1 + Index + Ord(Kind = 'subtitle') * 0;
+  Result := '<p:ph';
+  if t <> '' then Result := Result + ' type="' + t + '"';
+  if Kind = 'subtitle' then Result := Result + ' idx="1"'
+  else if idx >= 0 then Result := Result + ' idx="' + IntToStr(idx) + '"';
+  Result := Result + '/>';
+end;
+
+function TPptx.ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObject; InMaster: Boolean): string;
+var
+  r: TRect100;
+  id, nm, rid, media: string;
+  sp, sc: Double;
+  isPh, hasPos: Boolean;
+begin
+  if InMaster or (S = nil) then r := O.Geom else r := FDeck.RectOf(S, O);
+  nm := O.Name;
+  id := IntToStr(NewId);
+  isPh := (not InMaster) and (O.Placeholder <> '');
+  hasPos := (not isPh) or O.HasGeom;
+  if nm = '' then nm := 'Object ' + id;
+  Result := '';
+  case O.Kind of
+    okPicture:
+      begin
+        if O.ImageData = '' then Exit;
+        media := MediaFor(O);
+        rid := FRels.Add('image', '../media/' + media);
+        Result := '<p:pic><p:nvPicPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '" descr="' + EscA(O.Alt) + '"/>' +
+          '<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>' +
+          '<p:blipFill><a:blip r:embed="' + rid + '"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
+          '<p:spPr>' + XfrmXml(r) + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+        if O.HasLine then Result := Result + LineXml(O);
+        Result := Result + '</p:spPr></p:pic>';
+      end;
+    okRect, okEllipse:
+      begin
+        if O.Kind = okRect then sp := 0 else sp := 1;
+        Result := '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>' + XfrmXml(r) +
+          '<a:prstGeom prst="' + IfThen(sp = 1, 'ellipse', 'rect') + '"><a:avLst/></a:prstGeom>' + FillXml(O) + LineXml(O) + '</p:spPr>' +
+          '<p:txBody><a:bodyPr rtlCol="0" anchor="ctr"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>';
+      end;
+    okText:
+      begin
+        if O.Text = nil then Exit;
+        sc := FrameScale(S, O, r);
+        Result := '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/>';
+        if isPh then Result := Result + '<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>' + PhXml(M, LayoutIdx, O.Placeholder, O.PhIndex) + '</p:nvPr>'
+        else Result := Result + '<p:cNvSpPr txBox="1"/><p:nvPr/>';
+        Result := Result + '</p:nvSpPr><p:spPr>';
+        if hasPos then Result := Result + XfrmXml(r);
+        if not isPh then Result := Result + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+        if O.HasFill or not isPh then Result := Result + FillXml(O);
+        if O.HasLine then Result := Result + LineXml(O);
+        MeasureGeom(O.Text, Mm100ToTwips(Max(r.W - 2 * O.Inset, 100)));
+        FSpace := sc;
+        Result := Result + '</p:spPr><p:txBody>' + BodyPr(O, sc) + '<a:lstStyle/>' + ParasXml(O.Text, M) + '</p:txBody></p:sp>';
+        FSpace := 1.0;
+        SetLength(FGeom, 0);
+        FGeomPara := -1;
+        Result := StringReplace(Result, '<p:spPr></p:spPr>', '<p:spPr/>', []);
+      end;
+  end;
+end;
+
+function TPptx.BgXml(RGB: Cardinal; Slot: Integer): string;
+begin
+  Result := '<p:bg><p:bgPr>' + ColorXml(RGB, Slot) + '<a:effectLst/></p:bgPr></p:bg>';
+end;
+
+{ --------------------------------------------------------------------------------------------------- parts }
+const
+  GrpHead = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/>' +
+    '<a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
+
+function TPptx.ThemeXml(const AName: string): string;
+var
+  c: array[0..7] of string;
+  i: Integer;
+  function Clr(const Tag, Hex: string): string;
+  begin
+    Result := '<a:' + Tag + '><a:srgbClr val="' + Hex + '"/></a:' + Tag + '>';
+  end;
+  function Fonts(const Tag, Face: string): string;
+  begin
+    Result := '<a:' + Tag + '><a:latin typeface="' + EscA(Face) + '"/><a:ea typeface=""/><a:cs typeface=""/></a:' + Tag + '>';
+  end;
+  function Ln(W: Integer): string;
+  begin
+    Result := '<a:ln w="' + IntToStr(W) + '" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>' +
+      '<a:prstDash val="solid"/><a:miter lim="800000"/></a:ln>';
+  end;
+const
+  Fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
+begin
+  for i := 0 to 7 do c[i] := Hex6(FDeck.Theme.Colors[i]);
+  Result := XmlHead + '<a:theme ' + NsA + ' name="' + EscA(AName) + '"><a:themeElements><a:clrScheme name="' + EscA(AName) + '">' +
+    Clr('dk1', c[0]) + Clr('lt1', c[1]) + Clr('dk2', c[0]) + Clr('lt2', c[1]) +
+    Clr('accent1', c[2]) + Clr('accent2', c[3]) + Clr('accent3', c[4]) + Clr('accent4', c[5]) + Clr('accent5', c[6]) + Clr('accent6', c[7]) +
+    Clr('hlink', c[3]) + Clr('folHlink', c[6]) + '</a:clrScheme>' +
+    '<a:fontScheme name="' + EscA(AName) + '">' + Fonts('majorFont', FDeck.Theme.HeadFont) + Fonts('minorFont', FDeck.Theme.BodyFont) + '</a:fontScheme>' +
+    '<a:fmtScheme name="Office"><a:fillStyleLst>' + Fill + Fill + Fill + '</a:fillStyleLst><a:lnStyleLst>' + Ln(6350) + Ln(12700) + Ln(19050) +
+    '</a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle>' +
+    '<a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst>' + Fill + Fill + Fill + '</a:bgFillStyleLst></a:fmtScheme>' +
+    '</a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>';
+end;
+
+function FindPlaceRect(Deck: TDeck; M: TMaster; const Kind: string; out R: TRect100): Boolean;
+var
+  l, p: Integer;
+begin
+  for l := 0 to High(M.Layouts) do
+    for p := 0 to High(M.Layouts[l].Places) do
+      if (M.Layouts[l].Places[p].Kind = Kind) and (M.Layouts[l].Places[p].Index = 0) then
+      begin
+        R := Deck.FracToRect(M.Layouts[l].Places[p].Geom);
+        Exit(True);
+      end;
+  Result := False;
+end;
+
+function IsDark(Deck: TDeck; M: TMaster): Boolean;
+begin
+  Result := (M.BackgroundSlot = 0) and M.HasTextColor and (M.TextColorSlot = 1);
+end;
+
+function PromptOf(const Kind: string): string;
+begin
+  if Kind = 'title' then Result := 'Click to edit Master title style'
+  else if Kind = 'subtitle' then Result := 'Click to edit Master subtitle style'
+  else Result := 'Click to edit Master text styles';
+end;
+
+function TPptx.MasterXml(M: TMaster; MasterNo: Integer; FirstLayoutId: Int64): string;
+const
+  Kinds: array[0..4] of string = ('title', 'body', 'date', 'footer', 'number');
+  Idx: array[0..4] of string = ('', ' idx="1"', ' idx="2"', ' idx="3"', ' idx="4"');
+  Styles: array[0..4] of string = ('Title', 'Body 1', 'Footer', 'Footer', 'Footer');
+var
+  i, k: Integer;
+  r: TRect100;
+  sps, ls, cm, ts: string;
+  fr: TFracRect;
+  def: array[0..4] of TFracRect;
+  o: TSlideObject;
+  d: TRichDoc;
+  ps: TParaStyle;
+  a: TCharAttrs;
+  fld: string;
+begin
+  FNextId := 1;
+  FSlideNo := 0;
+  def[0] := Frac(500, 500, 9000, 1700); def[1] := Frac(500, 2400, 9000, 6700); def[2] := Frac(500, 9300, 2500, 550);
+  def[3] := Frac(3300, 9300, 3400, 550); def[4] := Frac(8000, 9300, 1500, 550);
+  sps := '';
+  { decor first, the master's own places on top of it do not matter: they have no text of a slide }
+  for i := 0 to M.Decor.Count - 1 do sps := sps + ObjectXml(nil, M, -1, TSlideObject(M.Decor[i]), True);
+  for k := 0 to 4 do
+  begin
+    if FindPlaceRect(FDeck, M, Kinds[k], r) then else r := FDeck.FracToRect(def[k]);
+    d := LookDoc(M, Styles[k]);
+    try
+      ps := d.ParaStyle(0);
+      a := d.ResolveRun(0, 0);
+      fld := '';
+      if Kinds[k] = 'number' then fld := '<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum">' + RPrXml('rPr', a, RunSlot(d, 0, d.Run(0, 0))) + '<a:t>‹#›</a:t></a:fld>'
+      else if Kinds[k] = 'date' then fld := '<a:fld id="{E0F6B4C2-7A1D-4F3B-9C58-1D2A6E8B3F70}" type="datetime3">' + RPrXml('rPr', a, RunSlot(d, 0, d.Run(0, 0))) + '<a:t>' + FormatDateTime('d mmmm yyyy', Date) + '</a:t></a:fld>'
+      else fld := '<a:r>' + RPrXml('rPr', a, RunSlot(d, 0, d.Run(0, 0))) + '<a:t>' + PromptOf(Kinds[k]) + '</a:t></a:r>';
+      sps := sps + '<p:sp><p:nvSpPr><p:cNvPr id="' + IntToStr(NewId) + '" name="' + EscA(Kinds[k]) + '"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="' +
+        PhType(Kinds[k]) + '"' + Idx[k] + '/></p:nvPr></p:nvSpPr><p:spPr>' + XfrmXml(r) + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>' +
+        '<p:txBody><a:bodyPr vert="horz" lIns="' + IntToStr(Emu(DefaultInset)) + '" tIns="' + IntToStr(Emu(DefaultInset)) + '" rIns="' + IntToStr(Emu(DefaultInset)) +
+        '" bIns="' + IntToStr(Emu(DefaultInset)) + '" rtlCol="0" anchor="' + IfThen(Kinds[k] = 'title', 'ctr', IfThen(Kinds[k] = 'body', 't', 'ctr')) +
+        '"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr' + PPrAttrs(ps, False) + '/>' + fld + '</a:p></p:txBody></p:sp>';
+    finally
+      d.Free;
+    end;
+  end;
+  if IsDark(FDeck, M) then
+    cm := '<p:clrMap bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'
+  else
+    cm := '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>';
+  ls := '<p:sldLayoutIdLst>';
+  for i := 0 to High(M.Layouts) do
+    ls := ls + '<p:sldLayoutId id="' + IntToStr(FirstLayoutId + i) + '" r:id="' + FRels.Add('slideLayout', '../slideLayouts/slideLayout' + IntToStr(FLayoutMasterNo + i + 1) + '.xml') + '"/>';
+  ls := ls + '</p:sldLayoutIdLst>';
+  ts := '<p:txStyles><p:titleStyle>' + LvlXml('lvl1pPr', M, 'Title') + '</p:titleStyle><p:bodyStyle>';
+  for i := 1 to 5 do ts := ts + LvlXml('lvl' + IntToStr(i) + 'pPr', M, 'Body ' + IntToStr(i));
+  ts := ts + '</p:bodyStyle><p:otherStyle>' + LvlXml('lvl1pPr', M, 'Normal') + '</p:otherStyle></p:txStyles>';
+  Result := XmlHead + '<p:sldMaster ' + NsA + ' ' + NsR + ' ' + NsP + '><p:cSld name="' + EscA(M.Name) + '">' + BgXml(M.Background, M.BackgroundSlot) +
+    '<p:spTree>' + GrpHead + sps + '</p:spTree></p:cSld>' + cm + ls + ts + '</p:sldMaster>';
+end;
+
+function TPptx.LayoutXml(M: TMaster; Idx: Integer): string;
+var
+  p: Integer;
+  pd: TPlaceholderDef;
+  r: TRect100;
+  sps, anc, body, ls: string;
+  d: TRichDoc;
+  a: TCharAttrs;
+  slot: Integer;
+begin
+  FNextId := 1;
+  FSlideNo := 0;
+  sps := '';
+  for p := 0 to High(M.Layouts[Idx].Places) do
+  begin
+    pd := M.Layouts[Idx].Places[p];
+    r := FDeck.FracToRect(pd.Geom);
+    case pd.Anchor of
+      vaMiddle: anc := 'ctr';
+      vaBottom: anc := 'b';
+    else anc := 't';
+    end;
+    d := LookDoc(M, pd.Style);
+    try
+      a := d.ResolveRun(0, 0);
+      slot := RunSlot(d, 0, d.Run(0, 0));
+      ls := '<a:lstStyle>' + LvlXml('lvl1pPr', M, pd.Style) + '</a:lstStyle>';
+      if pd.Kind = 'number' then
+        body := '<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum">' + RPrXml('rPr', a, slot) + '<a:t>‹#›</a:t></a:fld>'
+      else if pd.Kind = 'date' then
+        body := '<a:fld id="{E0F6B4C2-7A1D-4F3B-9C58-1D2A6E8B3F70}" type="datetime3">' + RPrXml('rPr', a, slot) + '<a:t>' + FormatDateTime('d mmmm yyyy', Date) + '</a:t></a:fld>'
+      else
+        body := '<a:r>' + RPrXml('rPr', a, slot) + '<a:t>' + PromptOf(pd.Kind) + '</a:t></a:r>';
+      sps := sps + '<p:sp><p:nvSpPr><p:cNvPr id="' + IntToStr(NewId) + '" name="' + EscA(pd.Kind + ' ' + IntToStr(p + 1)) + '"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>' +
+        PhXml(M, Idx, pd.Kind, pd.Index) + '</p:nvPr></p:nvSpPr><p:spPr>' + XfrmXml(r) + '</p:spPr><p:txBody><a:bodyPr vert="horz" lIns="' + IntToStr(Emu(DefaultInset)) +
+        '" tIns="' + IntToStr(Emu(DefaultInset)) + '" rIns="' + IntToStr(Emu(DefaultInset)) + '" bIns="' + IntToStr(Emu(DefaultInset)) + '" rtlCol="0" anchor="' + anc +
+        '"><a:normAutofit/></a:bodyPr>' + ls + '<a:p><a:r>' + '' + '</a:r>' + '</a:p></p:txBody></p:sp>';
+      { the paragraph: replace the empty run placeholder by the prompt }
+      sps := StringReplace(sps, '<a:p><a:r></a:r></a:p></p:txBody></p:sp>', '<a:p>' + body + '</a:p></p:txBody></p:sp>', []);
+    finally
+      d.Free;
+    end;
+  end;
+  Result := XmlHead + '<p:sldLayout ' + NsA + ' ' + NsR + ' ' + NsP + ' preserve="1" userDrawn="1"><p:cSld name="' + EscA(M.Layouts[Idx].Name) + '"><p:spTree>' +
+    GrpHead + sps + '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>';
+end;
+
+function TPptx.SlideXml(S: TSlide; SlideNo: Integer; HasNotes: Boolean): string;
+var
+  i: Integer;
+  m: TMaster;
+  sps, bg, show: string;
+  li: Integer;
+begin
+  FNextId := 1;
+  FSlideNo := SlideNo;
+  FieldSlide := S;
+  m := FDeck.FindMaster(S.Master);
+  if m = nil then m := FDeck.Masters[0];
+  if not m.FindLayout(S.Layout, li) then li := 0;
+  sps := '';
+  for i := 0 to S.Objects.Count - 1 do sps := sps + ObjectXml(S, m, li, TSlideObject(S.Objects[i]), False);
+  bg := '';
+  if S.HasBg then bg := BgXml(S.Bg, S.BgSlot);
+  show := '';
+  if S.Hidden then show := ' show="0"';
+  Result := XmlHead + '<p:sld ' + NsA + ' ' + NsR + ' ' + NsP + show + '><p:cSld>' + bg + '<p:spTree>' + GrpHead + sps + '</p:spTree></p:cSld>' +
+    '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>';
+end;
+
+function TPptx.NotesXml(S: TSlide; SlideNo: Integer): string;
+begin
+  FNextId := 1;
+  FSlideNo := SlideNo;
+  Result := XmlHead + '<p:notes ' + NsA + ' ' + NsR + ' ' + NsP + '><p:cSld><p:spTree>' + GrpHead +
+    '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr>' +
+    '<p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>' +
+    '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>' +
+    '<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>' + ParasXml(S.Notes, nil) + '</p:txBody></p:sp></p:spTree></p:cSld>' +
+    '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>';
+end;
+
+function TPptx.NotesMasterXml: string;
+begin
+  Result := XmlHead + '<p:notesMaster ' + NsA + ' ' + NsR + ' ' + NsP + '><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>' + GrpHead +
+    '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr>' +
+    '<p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm>' +
+    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></p:spPr></p:sp>' +
+    '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr>' +
+    '<p:spPr><a:xfrm><a:off x="685800" y="4400550"/><a:ext cx="5486400" cy="3600450"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>' +
+    '<p:txBody><a:bodyPr vert="horz" lIns="91440" tIns="45720" rIns="91440" bIns="45720" rtlCol="0"/><a:lstStyle/><a:p><a:pPr lvl="0"/>' +
+    '<a:r><a:rPr lang="en-US"/><a:t>Click to edit Master text styles</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>' +
+    '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>' +
+    '<p:notesStyle><a:lvl1pPr marL="0" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:defRPr sz="1200" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill>' +
+    '<a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></p:notesStyle></p:notesMaster>';
+end;
+
+function TPptx.PresentationXml(const MasterRIds, SlideRIds: array of string; NotesRId: string): string;
+var
+  i: Integer;
+begin
+  Result := XmlHead + '<p:presentation ' + NsA + ' ' + NsR + ' ' + NsP + ' saveSubsetFonts="1"><p:sldMasterIdLst>';
+  for i := 0 to High(MasterRIds) do Result := Result + '<p:sldMasterId id="' + IntToStr(Int64(2147483648) + i * 1000) + '" r:id="' + MasterRIds[i] + '"/>';
+  Result := Result + '</p:sldMasterIdLst>';
+  if NotesRId <> '' then Result := Result + '<p:notesMasterIdLst><p:notesMasterId r:id="' + NotesRId + '"/></p:notesMasterIdLst>';
+  Result := Result + '<p:sldIdLst>';
+  for i := 0 to High(SlideRIds) do Result := Result + '<p:sldId id="' + IntToStr(256 + i) + '" r:id="' + SlideRIds[i] + '"/>';
+  Result := Result + '</p:sldIdLst><p:sldSz cx="' + IntToStr(Emu(FDeck.Width)) + '" cy="' + IntToStr(Emu(FDeck.Height)) + '"/>' +
+    '<p:notesSz cx="6858000" cy="9144000"/></p:presentation>';
+end;
+
+{ --------------------------------------------------------------------------------------------------- the file }
+procedure PutZip(z: TZipper; const Name, Content: string; Keep: TList);
+var
+  ms: TMemoryStream;
+begin
+  ms := TMemoryStream.Create;
+  Keep.Add(ms);
+  if Content <> '' then ms.WriteBuffer(Content[1], Length(Content));
+  ms.Position := 0;
+  z.Entries.AddFileEntry(ms, Name);
+end;
+
+procedure TPptx.Save(const FileName: string);
+var
+  mi, li, si, nl, themeNo: Integer;
+  pres: TRels;
+  mr: array of string;
+  sr: array of string;
+  notesR, ct, nm, sx: string;
+  layoutBase: array of Integer;
+  lrels, srels, nrels: TRels;
+  m: TMaster;
+  s: TSlide;
+  anyNotes: Boolean;
+  z: TZipper;
+  keep: TList;
+  i, noteN: Integer;
+  hasN: Boolean;
+begin
+  if FDeck.MasterCount = 0 then raise Exception.Create('The deck has no master');
+  FDeck.SyncStyles;
+  pres := TRels.Create;
+  SetLength(mr, FDeck.MasterCount);
+  SetLength(layoutBase, FDeck.MasterCount);
+  nl := 0;
+  for mi := 0 to FDeck.MasterCount - 1 do begin layoutBase[mi] := nl; Inc(nl, Length(FDeck.Masters[mi].Layouts)); end;
+  try
+    { masters, their layouts and themes }
+    for mi := 0 to FDeck.MasterCount - 1 do
+    begin
+      m := FDeck.Masters[mi];
+      themeNo := mi + 1;
+      mr[mi] := pres.Add('slideMaster', 'slideMasters/slideMaster' + IntToStr(mi + 1) + '.xml');
+      FLayoutMasterNo := layoutBase[mi];
+      FRels := TRels.Create;
+      try
+        FRels.Add('theme', '../theme/theme' + IntToStr(themeNo) + '.xml');
+        AddPart('ppt/slideMasters/slideMaster' + IntToStr(mi + 1) + '.xml', MasterXml(m, mi + 1, Int64(2147483648) + mi * 1000 + 1),
+          'application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml');
+        AddPart('ppt/slideMasters/_rels/slideMaster' + IntToStr(mi + 1) + '.xml.rels', FRels.Xml, '');
+      finally
+        FreeAndNil(FRels);
+      end;
+      AddPart('ppt/theme/theme' + IntToStr(themeNo) + '.xml', ThemeXml(m.Name), 'application/vnd.openxmlformats-officedocument.theme+xml');
+      for li := 0 to High(m.Layouts) do
+      begin
+        lrels := TRels.Create;
+        FRels := lrels;
+        try
+          lrels.Add('slideMaster', '../slideMasters/slideMaster' + IntToStr(mi + 1) + '.xml');
+          AddPart('ppt/slideLayouts/slideLayout' + IntToStr(layoutBase[mi] + li + 1) + '.xml', LayoutXml(m, li),
+            'application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml');
+          AddPart('ppt/slideLayouts/_rels/slideLayout' + IntToStr(layoutBase[mi] + li + 1) + '.xml.rels', lrels.Xml, '');
+        finally
+          FRels := nil;
+          lrels.Free;
+        end;
+      end;
+    end;
+    { notes master and its theme, when any slide has notes }
+    anyNotes := False;
+    for si := 0 to FDeck.SlideCount - 1 do
+      if not FDeck.Slides[si].Notes.IsEmpty then anyNotes := True;
+    notesR := '';
+    if anyNotes then
+    begin
+      notesR := pres.Add('notesMaster', 'notesMasters/notesMaster1.xml');
+      nrels := TRels.Create;
+      try
+        nrels.Add('theme', '../theme/theme' + IntToStr(FDeck.MasterCount + 1) + '.xml');
+        AddPart('ppt/notesMasters/notesMaster1.xml', NotesMasterXml, 'application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml');
+        AddPart('ppt/notesMasters/_rels/notesMaster1.xml.rels', nrels.Xml, '');
+      finally
+        nrels.Free;
+      end;
+      AddPart('ppt/theme/theme' + IntToStr(FDeck.MasterCount + 1) + '.xml', ThemeXml('Notes'), 'application/vnd.openxmlformats-officedocument.theme+xml');
+    end;
+    { slides }
+    SetLength(sr, FDeck.SlideCount);
+    noteN := 0;
+    for si := 0 to FDeck.SlideCount - 1 do
+    begin
+      s := FDeck.Slides[si];
+      mi := FDeck.MasterIndex(s.Master);
+      if mi < 0 then mi := 0;
+      m := FDeck.Masters[mi];
+      if not m.FindLayout(s.Layout, li) then li := 0;
+      sr[si] := pres.Add('slide', 'slides/slide' + IntToStr(si + 1) + '.xml');
+      hasN := not s.Notes.IsEmpty;
+      srels := TRels.Create;
+      FRels := srels;
+      try
+        srels.Add('slideLayout', '../slideLayouts/slideLayout' + IntToStr(layoutBase[mi] + li + 1) + '.xml');
+        sx := SlideXml(s, si + 1, hasN);
+        if hasN then
+        begin
+          Inc(noteN);
+          srels.Add('notesSlide', '../notesSlides/notesSlide' + IntToStr(noteN) + '.xml');
+        end;
+        AddPart('ppt/slides/slide' + IntToStr(si + 1) + '.xml', sx, 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml');
+        AddPart('ppt/slides/_rels/slide' + IntToStr(si + 1) + '.xml.rels', srels.Xml, '');
+      finally
+        FRels := nil;
+        srels.Free;
+      end;
+      if hasN then
+      begin
+        nrels := TRels.Create;
+        try
+          nrels.Add('notesMaster', '../notesMasters/notesMaster1.xml');
+          nrels.Add('slide', '../slides/slide' + IntToStr(si + 1) + '.xml');
+          AddPart('ppt/notesSlides/notesSlide' + IntToStr(noteN) + '.xml', NotesXml(s, si + 1), 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml');
+          AddPart('ppt/notesSlides/_rels/notesSlide' + IntToStr(noteN) + '.xml.rels', nrels.Xml, '');
+        finally
+          nrels.Free;
+        end;
+      end;
+    end;
+    FieldSlide := nil;
+    pres.Add('theme', 'theme/theme1.xml');
+    AddPart('ppt/presentation.xml', PresentationXml(mr, sr, notesR), 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml');
+    AddPart('ppt/_rels/presentation.xml.rels', pres.Xml, '');
+    AddPart('docProps/core.xml', XmlHead + '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" ' +
+      'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+      '<dc:title>' + EscA(FDeck.Title) + '</dc:title><dc:creator>mkpresent</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">' +
+      FormatDateTime('yyyy-mm-dd"T"hh:nn:ss"Z"', LocalTimeToUniversal(Now)) + '</dcterms:created></cp:coreProperties>',
+      'application/vnd.openxmlformats-package.core-properties+xml');
+    AddPart('docProps/app.xml', XmlHead + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>mkpresent</Application>' +
+      '<Slides>' + IntToStr(FDeck.SlideCount) + '</Slides></Properties>', 'application/vnd.openxmlformats-officedocument.extended-properties+xml');
+  finally
+    pres.Free;
+  end;
+  AddPart('_rels/.rels', XmlHead + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="' + RelNs + 'officeDocument" Target="ppt/presentation.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+    '<Relationship Id="rId3" Type="' + RelNs + 'extended-properties" Target="docProps/app.xml"/></Relationships>', '');
+  ct := XmlHead + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>';
+  for i := 0 to High(FParts) do
+    if FParts[i].CType <> '' then ct := ct + '<Override PartName="/' + FParts[i].Name + '" ContentType="' + FParts[i].CType + '"/>';
+  ct := ct + '</Types>';
+  z := TZipper.Create;
+  keep := TList.Create;
+  try
+    PutZip(z, '[Content_Types].xml', ct, keep);
+    for i := 0 to High(FParts) do
+    begin
+      nm := FParts[i].Name;
+      PutZip(z, nm, FParts[i].Data, keep);
+    end;
+    if FileExists(FileName) then DeleteFile(FileName);
+    z.SaveToFile(FileName);
+  finally
+    for i := 0 to keep.Count - 1 do TObject(keep[i]).Free;
+    keep.Free;
+    z.Free;
+  end;
+end;
+
+procedure SavePptx(Deck: TDeck; const FileName: string; Report: TStrings);
+var
+  w: TPptx;
+begin
+  w := TPptx.Create(Deck, Report);
+  try
+    w.Save(FileName);
+  finally
+    w.Free;
+  end;
+end;
+
+end.

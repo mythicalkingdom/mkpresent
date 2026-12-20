@@ -32,6 +32,8 @@ test:
 	build/test/slidepdf_test
 	$(FPC) -obuild/test/outline_test tests/outline_test.pas
 	build/test/outline_test
+	$(FPC) -obuild/test/pptx_test tests/pptx_test.pas
+	build/test/pptx_test
 
 gui:
 	mkdir -p build

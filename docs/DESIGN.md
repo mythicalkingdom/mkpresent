@@ -328,4 +328,34 @@ them, for those the layout has a place for (`TDeck.SetFooterItems`; a footer tex
 layout keeps the number and the date. Stored as `mkp:optional` on the master page frame. Fields in the Markdown outline:
 the number is left out, the date written as today's.
 
-**Phase 4 is complete.** Next: phase 5, PPTX export.
+**Phase 4 is complete.**
+
+## Phase 5: PPTX export (built, `src/uPptxOut.pas`, File > Export PowerPoint...)
+`SavePptx(Deck, FileName, Report)`. One slide master per master (own theme part, the deck theme: eight colours and two fonts),
+its layouts as slide layouts, slides whose placeholders carry `<p:ph type idx>` and, when they follow their layout, no
+position (so Reset works). Header/footer places are `dt`/`ftr`/`sldNum`; the number and the date are `a:fld` fields. A dark
+master (Background = theme Text, text = theme Background) writes the swapped `clrMap`. Notes become notes slides with a notes
+master. Hidden slides `show="0"`. Pictures are stored once. Shapes and text in theme colours use `schemeClr` (dk1/lt1/accent1-6
+direct, so they do not flip with a dark master's colour map); fonts equal to the theme fonts are `+mj-lt`/`+mn-lt`.
+
+Text is written with **resolved formatting**: every paragraph has explicit indents, alignment, spacing and bullet, every run
+explicit size, font, colour, bold, italic, underline, strike, highlight, so PowerPoint (and Impress, which ignores our style
+names) shows what MKPresent shows. Three adjustments make PowerPoint land where our layout does (found by comparing real
+PowerPoint renders with our PDF, `tools/pptx-render.sh`):
+- a list item's `marL`/`indent` are those of our layout (the marker position depends on the level), not the style's numbers;
+- the line spacing percentage is multiplied by (our ascent+descent)/(1.2 x size), because PowerPoint's single line is 1.2 x the
+  font size and our measurer's is smaller;
+- a frame that shrinks its text gets `normAutofit fontScale` from the same search as the editor and the PDF, and its space
+  before/after is scaled with it (PowerPoint does not scale spacing with `fontScale`).
+
+Not exported (listed in the report shown after saving): links in text, a picture inside text, the slide count field (written as
+text). Paragraph borders and shading are dropped silently. Checks: `tests/pptx_test.pas` (every part well-formed, every
+relationship target present, content types, ids, what is in each part), python-pptx and LibreOffice open the result, and real
+PowerPoint renders it (`tools/md2pptx` makes a file from a Markdown outline or ODP for such checks).
+
+Lesson: PowerPoint says only "corrupted" for a bad file. Layout ids written as signed 32 bit numbers (>= 2^31) came out negative;
+bisect by swapping parts into a file python-pptx wrote.
+
+Open: the line height of our measurer (Liberation Sans 1.03 x size) is below the font's real line height (about 1.15 x), which
+makes the editor and PDF a little tighter than other programs; a shared-layout change for mkdoc, not done here.
+Next: phase 6, presenter mode and transitions (PPTX transitions with them).
