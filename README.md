@@ -1,11 +1,22 @@
 # mkpresent
 
-A presentation program in Free Pascal, sibling of [mkwrite](../mkwrite), for church and teaching slides first.
-Native format ODP; PPTX export is the priority interchange format. See `docs/DESIGN.md`.
+A presentation program in Free Pascal / Lazarus, sibling of [mkwrite](https://github.com/mythicalkingdom/mkwrite), for church
+and teaching slides first. Native format OpenDocument presentation (.odp). Masters and layouts with a colour theme, the same
+user-defined styles and helper programs as mkwrite (insert a Bible passage or a song as slides), Markdown outline import and
+export, PDF export. PPTX export is planned. See `docs/DESIGN.md`.
 
-Status: phases 1 and 2 (headless): deck model, ODP load/save, PDF export, Markdown outline import/export (`src/uSlideMd.pas`,
-syntax in its header). No editor yet.
+Version 0.0.1: an early release.
 
-    make test     # model, ODP round trip (+ LibreOffice check), PDF export (+ poppler check), outline round trip
+## Build
 
-Builds against [mkdoc](https://github.com/mythicalkingdom/mkdoc), a git submodule (`git submodule update --init`; `MKDOC=../mkdoc` for a sibling checkout), which holds the rich text model, layout and file formats shared with mkwrite.
+    git submodule update --init     # mkdoc (document layer) and mkgui (flat GUI units)
+    make gui                        # build/mkpresent; needs Lazarus, BGRABitmap and BGRAControls (GTK 2 on Linux)
+    make test                       # headless tests: model, ODP round trip, PDF export, outline
+    make deb                        # Debian package
+    make installer                  # Windows installer (cross-compiled, Inno Setup under wine), see installer/README.md
+
+`MKDOC=../mkdoc MKGUI=../mkgui` use sibling checkouts instead of the submodules.
+
+## Licence
+
+GNU General Public License version 3, see `LICENSE`.
