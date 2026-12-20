@@ -267,5 +267,13 @@ text frame being edited the paragraphs go into the frame at the caret. Edit Help
 their helper source (kept in the ODP) and makes them again. mkdoc `uHelper` has the additive `program`/`slide` request
 fields and the `slides` reply (docs/HELPERS.md in mkwrite).
 
-**Still to do:** masters and layouts editor (a layout is edited as a slide of placeholders; dragging writes the fractions),
-theme (palette of named colours and two fonts, styles that refer to theme colours), text on master pages.
+**Masters and layouts (built).** Master > Edit Master and Layouts opens the master view: the tab's deck and editor are
+swapped for a scratch deck (`uMasterEdit`, `TMasterSession`) in which slide 1 is the master itself (background and the
+shapes that every slide has, edited as ordinary objects) and each other slide is one layout, with a frame for each
+placeholder at its place. So moving, resizing, styling, shapes, align and undo all work as on a slide. Layout commands:
+new layout (copy of this one), rename, delete, background colour, add title/subtitle/body/footer/number placeholder.
+Apply writes the frames back as fractions of the slide, renames or replaces layouts of the real slides (a slide whose layout
+was deleted takes the first), and is one undo step in the real deck (undo snapshots now include the masters). Save, export
+and close apply the master view first. A layout's `TSlide.Tag` links it to the original layout.
+
+**Still to do:** theme (palette of named colours and two fonts, styles that refer to theme colours), text on master pages.

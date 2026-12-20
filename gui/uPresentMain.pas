@@ -8,13 +8,14 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
+  TCmd = (cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+    cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmPicture,
@@ -28,6 +29,9 @@ type
     Ed: TDeckEditor;
     FileName: string;
     Modified: Boolean;
+    RealDeck: TDeck;               { while the master is being edited, Deck and Ed are the scratch ones }
+    RealEd: TDeckEditor;
+    Session: TMasterSession;
     constructor Create;
     destructor Destroy; override;
     function Caption: string;
@@ -65,6 +69,10 @@ type
     function HelperKeyCheck(const Combo, Who: string): string;
     procedure HelperWait;
     procedure BuildMenus;
+    procedure EnterMaster;
+    procedure LeaveMaster(Apply: Boolean);
+    procedure MasterCommand(Cmd: TCmd);
+    procedure SyncMasterView;
     procedure BuildToolbar;
     procedure Run(Cmd: TCmd);
     procedure MenuCommand(Cmd: Integer);
@@ -120,6 +128,14 @@ end;
 
 destructor TDeckTab.Destroy;
 begin
+  if Session <> nil then
+  begin
+    Session.Free;
+    Session := nil;
+    Ed.Free;
+    Deck := RealDeck;
+    Ed := RealEd;
+  end;
   Ed.Free;
   Deck.Free;
   inherited Destroy;
@@ -332,6 +348,21 @@ begin
   FMenu.AddSep;
   Item('Move Slide Up', cmSlideUp, VK_PRIOR, [ssCtrl, ssShift]);
   Item('Move Slide Down', cmSlideDown, VK_NEXT, [ssCtrl, ssShift]);
+  FMenu.AddMenu('Master', 'M');
+  Item('Edit Master and Layouts', cmMasterEnter);
+  Item('Apply and Close Master View', cmMasterApply);
+  Item('Discard Master Changes', cmMasterCancel);
+  FMenu.AddSep;
+  Item('New Layout (Copy of This One)', cmLayoutNew);
+  Item('Rename Layout...', cmLayoutRename);
+  Item('Delete Layout', cmLayoutDelete);
+  Item('Background Colour...', cmMasterBg);
+  FMenu.AddSep;
+  Item('Add Title Placeholder', cmPhTitle);
+  Item('Add Subtitle Placeholder', cmPhSubtitle);
+  Item('Add Body Placeholder', cmPhBody);
+  Item('Add Footer Placeholder', cmPhFooter);
+  Item('Add Slide Number Placeholder', cmPhNumber);
   FMenu.AddMenu('Format', 'o');
   Item('Styles...', cmStyles, VK_F11);
   FMenu.AddCheck('Shrink Text on Overflow', Ord(cmAutofit));
@@ -416,6 +447,7 @@ end;
 procedure TMainForm.EdChanged(Sender: TObject);
 begin
   if Tab <> nil then Tab.Modified := True;
+  SyncMasterView;
 end;
 
 procedure TMainForm.NewTab(ADeck: TDeck; const AFile: string; Reuse: Boolean);
@@ -492,6 +524,7 @@ var
   t: TDeckTab;
 begin
   t := TDeckTab(FTabs[Index]);
+  if Index = FCur then LeaveMaster(True);
   if not ConfirmDiscard(t) then Exit;
   FCanvas.EndEdit;
   if FTabs.Count = 1 then
@@ -532,6 +565,7 @@ var
   w: TStringList;
 begin
   Result := False;
+  if T.Session <> nil then LeaveMaster(True);
   fn := T.FileName;
   if AsNew or (fn = '') then
   begin
@@ -661,6 +695,11 @@ begin
   t := Tab;
   if t = nil then Exit;
   FNotice := '';
+  if (t.Session <> nil) and (Cmd in [cmExportPdf, cmExportMd, cmSave, cmSaveAs, cmCloseTab]) then
+  begin
+    LeaveMaster(True);
+    ed := t.Ed;
+  end;
   ed := t.Ed;
   { text editing has its own undo: the frame under the caret first }
   if Ord(Cmd) >= Ord(cmLayoutBase) then
@@ -811,6 +850,7 @@ begin
     cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;
     cmBackward: begin ed.Backward; t.Modified := True; UpdateAll; end;
     cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;
+    cmMasterEnter..cmPhNumber: MasterCommand(Cmd);
     cmHelperEdit: EditHelperText;
     cmHelperManage: ManageHelpers;
     cmAutofit: begin ed.SetAutofit(not ed.AutofitOn); t.Modified := True; UpdateAll; end;
@@ -867,6 +907,7 @@ begin
         FCanvas.Refresh;
       end;
   end;
+  SyncMasterView;
   UpdateStatus;
 end;
 
@@ -906,6 +947,8 @@ begin
   t := Tab;
   if t = nil then Exit;
   s := 'Slide ' + IntToStr(t.Ed.SlideIndex + 1) + ' of ' + IntToStr(t.Deck.SlideCount);
+  if t.Session <> nil then
+    if t.Ed.SlideIndex = 0 then s := 'MASTER VIEW: master of every slide' else s := 'MASTER VIEW: layout ' + t.Ed.CurrentSlide.Layout;
   if t.Ed.CurrentSlide <> nil then s := s + '   ' + t.Ed.CurrentSlide.Layout;
   if FNotice <> '' then s := s + '   -   ' + FNotice;
   FStatus.LeftText := s;
@@ -916,6 +959,7 @@ procedure TMainForm.CanvasChanged(Sender: TObject);
 begin
   if Tab = nil then Exit;
   Tab.Modified := True;
+  SyncMasterView;
   FSorter.RefreshOne(Tab.Ed.SlideIndex);
   FTabBar.SetTab(FCur, Tab.Caption, True);
   UpdateTitle;
@@ -957,6 +1001,165 @@ begin
   Tab.Modified := True;
   UpdateAll;
   FCanvas.SetFocus;
+end;
+
+{ ===================================================================== master view }
+
+{ the tab's deck and editor are exchanged for those of a scratch deck (see uMasterEdit): every command of the editor
+  then works on the layouts as it does on slides }
+procedure TMainForm.EnterMaster;
+var
+  t: TDeckTab;
+begin
+  t := Tab;
+  if (t = nil) or (t.Session <> nil) or (t.Deck.MasterCount = 0) then Exit;
+  FCanvas.EndEdit;
+  t.Session := TMasterSession.Create(t.Deck, 0);
+  t.RealDeck := t.Deck;
+  t.RealEd := t.Ed;
+  t.Deck := t.Session.Scratch;
+  t.Ed := TDeckEditor.Create(t.Deck);
+  t.Ed.ClearUndo;
+  t.Ed.SlideIndex := 0;
+  FCanvas.SetEditor(t.Ed);
+  FSorter.SetEditor(t.Ed);
+  FLayoutBox.Enabled := False;
+  FNotice := 'Master view: slide 1 is the master (background, shapes on every slide), the others are the layouts';
+  UpdateAll;
+end;
+
+procedure TMainForm.LeaveMaster(Apply: Boolean);
+var
+  t: TDeckTab;
+  i: Integer;
+begin
+  t := Tab;
+  if (t = nil) or (t.Session = nil) then Exit;
+  FCanvas.EndEdit;
+  if Apply then
+  begin
+    t.Session.SyncDecor;
+    t.RealEd.Push;
+    t.Session.Commit;
+    t.RealDeck.SyncStyles;
+    t.Modified := True;
+  end;
+  t.Session.Free;
+  t.Session := nil;
+  t.Ed.Free;
+  t.Deck := t.RealDeck;
+  t.Ed := t.RealEd;
+  t.RealDeck := nil;
+  t.RealEd := nil;
+  FCanvas.SetEditor(t.Ed);
+  FSorter.SetEditor(t.Ed);
+  FLayoutBox.Enabled := True;
+  FillLayoutBox;
+  if Apply then FNotice := 'Master and layouts changed' else FNotice := '';
+  UpdateAll;
+end;
+
+{ the decor edited on slide 1 has to reach the layout slides, which show it }
+procedure TMainForm.SyncMasterView;
+begin
+  if (Tab = nil) or (Tab.Session = nil) then Exit;
+  if Tab.Ed.SlideIndex = 0 then
+  begin
+    Tab.Session.SyncDecor;
+    FSorter.Refresh;
+  end;
+end;
+
+procedure TMainForm.MasterCommand(Cmd: TCmd);
+var
+  t: TDeckTab;
+  nm: string;
+  li: Integer;
+  cd: TColorDialog;
+  kind: string;
+begin
+  t := Tab;
+  if t = nil then Exit;
+  CloseFlatPopups;
+  if Cmd = cmMasterEnter then begin EnterMaster; Exit; end;
+  if t.Session = nil then
+  begin
+    FNotice := 'Choose Master > Edit Master and Layouts first';
+    Exit;
+  end;
+  li := t.Session.LayoutOfSlide(t.Ed.SlideIndex);
+  case Cmd of
+    cmMasterApply: LeaveMaster(True);
+    cmMasterCancel: LeaveMaster(False);
+    cmLayoutNew:
+      if li >= 0 then
+      begin
+        nm := t.Session.LayoutName(li);
+        if InputQuery('New Layout', 'Name of the new layout', nm) then
+        begin
+          t.Ed.Push;
+          li := t.Session.AddLayout(nm, li);
+          t.Ed.SlideIndex := t.Session.SlideOfLayout(li);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end
+      else FNotice := 'Go to a layout first (slide 1 is the master itself)';
+    cmLayoutRename:
+      if li >= 0 then
+      begin
+        nm := t.Session.LayoutName(li);
+        if InputQuery('Rename Layout', 'Name of the layout', nm) then
+        begin
+          t.Ed.Push;
+          t.Session.RenameLayout(li, nm);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
+    cmLayoutDelete:
+      if (li >= 0) and (t.Session.LayoutCount > 1) then
+      begin
+        t.Ed.Push;
+        t.Session.DeleteLayout(li);
+        t.Ed.SlideIndex := Min(t.Ed.SlideIndex, t.Deck.SlideCount - 1);
+        t.Modified := True;
+        UpdateAll;
+      end;
+    cmMasterBg:
+      begin
+        cd := TColorDialog.Create(Self);
+        try
+          cd.Color := TColor(RGBToColor((t.Session.Background shr 16) and $FF, (t.Session.Background shr 8) and $FF, t.Session.Background and $FF));
+          if cd.Execute then
+          begin
+            t.Ed.Push;
+            t.Session.SetBackground((Cardinal(Red(cd.Color)) shl 16) or (Cardinal(Green(cd.Color)) shl 8) or Blue(cd.Color));
+            t.Modified := True;
+            UpdateAll;
+          end;
+        finally
+          cd.Free;
+        end;
+      end;
+    cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber:
+      if li >= 0 then
+      begin
+        case Cmd of
+          cmPhTitle: kind := 'title';
+          cmPhSubtitle: kind := 'subtitle';
+          cmPhBody: kind := 'body';
+          cmPhFooter: kind := 'footer';
+        else kind := 'number';
+        end;
+        t.Ed.Push;
+        t.Session.AddPlaceholder(li, kind);
+        t.Modified := True;
+        UpdateAll;
+      end
+      else FNotice := 'Placeholders belong to a layout: go to one first';
+  end;
+  UpdateStatus;
 end;
 
 { ===================================================================== helpers }

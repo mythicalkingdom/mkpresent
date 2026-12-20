@@ -97,6 +97,7 @@ type
     Hidden: Boolean;
     HasBg: Boolean;
     Bg: Cardinal;
+    Tag: Integer;                       { for the program's own use (not saved); copied with the slide }
     constructor Create;
     destructor Destroy; override;
     function FindPlaceholder(const Kind: string; Index: Integer): TSlideObject;
@@ -136,6 +137,8 @@ type
     { copies, for duplicating a slide and for undo; the text is copied, pictures share their bytes }
     function CloneObject(O: TSlideObject): TSlideObject;
     function CloneSlide(S: TSlide): TSlide;
+    function CloneMaster(M: TMaster): TMaster;          { a master with its layouts and decor, not in the deck }
+    procedure AdoptMaster(M: TMaster);                   { the deck owns M from now on }
     function SnapshotSlides: TObjectList;               { a copy of all slides; the caller owns the list }
     procedure RestoreSlides(L: TObjectList);            { the deck takes the slides of L (and L's ownership of them) }
     procedure InsertSlideAt(Index: Integer; S: TSlide);
@@ -621,6 +624,7 @@ begin
   Result.Hidden := S.Hidden;
   Result.HasBg := S.HasBg;
   Result.Bg := S.Bg;
+  Result.Tag := S.Tag;
   for i := 0 to S.Objects.Count - 1 do Result.Objects.Add(CloneObject(TSlideObject(S.Objects[i])));
   Result.Notes.Free;
   Result.Notes := NewFrameDoc;
@@ -630,6 +634,27 @@ begin
   Result.Notes.ClearUndo;
 end;
 
+function TDeck.CloneMaster(M: TMaster): TMaster;
+var
+  i, j: Integer;
+begin
+  Result := TMaster.Create(M.Name);
+  Result.Background := M.Background;
+  for i := 0 to M.Decor.Count - 1 do Result.Decor.Add(CloneObject(TSlideObject(M.Decor[i])));
+  SetLength(Result.Layouts, Length(M.Layouts));
+  for i := 0 to High(M.Layouts) do
+  begin
+    Result.Layouts[i].Name := M.Layouts[i].Name;
+    SetLength(Result.Layouts[i].Places, Length(M.Layouts[i].Places));
+    for j := 0 to High(M.Layouts[i].Places) do Result.Layouts[i].Places[j] := M.Layouts[i].Places[j];
+  end;
+end;
+
+procedure TDeck.AdoptMaster(M: TMaster);
+begin
+  FMasters.Add(M);
+end;
+
 function TDeck.SnapshotSlides: TObjectList;
 var
   i: Integer;
@@ -637,6 +662,7 @@ var
 begin
   Result := TObjectList.Create(True);
   for i := 0 to SlideCount - 1 do Result.Add(CloneSlide(Slides[i]));
+  for i := 0 to MasterCount - 1 do Result.Add(CloneMaster(Masters[i]));
   { the last item holds the style sheet of that moment, in a document of its own }
   h := TRichDoc.Create;
   h.ApplyStyleSheet(Styles.StyleSheet, nil);
@@ -662,7 +688,11 @@ begin
     h.Free;
     L.Delete(L.Count - 1);
   end;
-  for i := 0 to L.Count - 1 do FSlides.Add(L[i]);
+  { masters come after the slides (and before the style sheet, which is gone by now) }
+  for i := 0 to L.Count - 1 do
+    if L[i] is TMaster then begin FMasters.Clear; Break; end;
+  for i := 0 to L.Count - 1 do
+    if L[i] is TMaster then FMasters.Add(L[i]) else FSlides.Add(L[i]);
   L.Clear;
 end;
 

@@ -20,6 +20,8 @@ test:
 	build/test/autofit_test
 	$(FPC) -obuild/test/helper_slides_test tests/helper_slides_test.pas
 	build/test/helper_slides_test
+	$(FPC) -obuild/test/master_test tests/master_test.pas
+	build/test/master_test
 	$(FPC) -obuild/test/slidepdf_test tests/slidepdf_test.pas
 	build/test/slidepdf_test
 	$(FPC) -obuild/test/outline_test tests/outline_test.pas
