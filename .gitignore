@@ -1,3 +1,4 @@
 build/
 vmshare/out/
 vmshare/in/*.pptx
+installer/Output/

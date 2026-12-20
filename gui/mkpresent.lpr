@@ -5,6 +5,8 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, uPresentMain;
 
+{$R *.res}
+
 var
   MainForm: TMainForm;
 
