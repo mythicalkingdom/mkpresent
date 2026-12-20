@@ -1,0 +1,676 @@
+unit uSlide;
+{$mode objfpc}{$H+}
+{ The model of a presentation: a deck of slides, each a set of objects at fixed places. No GUI dependencies.
+
+  Units: every length is 1/100 mm (what OpenDocument uses), never pixels. The slide size is a property of the deck
+  (16:9 by default, nothing else in the program assumes it). A placeholder takes its place from its layout, which
+  keeps it as a fraction of the slide (1/10000), so changing the size of the deck moves the placeholders that were
+  not placed by hand.
+
+  Text is MKWrite's: the text of a frame is a TRichDoc, so paragraph and character styles, parts, runs and helper
+  sources are the same as in MKWrite. The deck keeps one style sheet (Styles); every frame gets a copy of it
+  (SyncStyles) because a frame has a width of its own, which a header or footer story of TRichDoc cannot have. }
+
+interface
+
+uses SysUtils, Classes, Contnrs, uRich;
+
+const
+  Slide16x9W = 28000;           { 280 x 157.5 mm, the wide format of Impress }
+  Slide16x9H = 15750;
+  Slide4x3W = 28000;
+  Slide4x3H = 21000;
+  FracOne = 10000;              { a layout position is a fraction of the slide: 10000 = all of it }
+  DefaultInset = 250;           { room between a text frame's edge and its text, 1/100 mm }
+  DefaultFontName = 'Liberation Sans';
+
+type
+  TObjKind = (okText, okPicture, okRect, okEllipse);
+  TVAnchor = (vaTop, vaMiddle, vaBottom);
+
+  TRect100 = record
+    X, Y, W, H: Integer;
+  end;
+
+  TFracRect = record
+    L, T, W, H: Integer;
+  end;
+
+  { a place on a layout that slides fill in: a title, a body, a footer ... }
+  TPlaceholderDef = record
+    Kind: string;               { 'title', 'subtitle', 'body', 'footer', 'number', open }
+    Index: Integer;             { which one of that kind, from 0 }
+    Geom: TFracRect;
+    Style: string;              { the paragraph style new text in it gets }
+    Anchor: TVAnchor;
+  end;
+  TPlaceholderArray = array of TPlaceholderDef;
+
+  TLayoutDef = record
+    Name: string;
+    Places: TPlaceholderArray;
+  end;
+  TLayoutArray = array of TLayoutDef;
+
+  TSlideObject = class
+  public
+    Kind: TObjKind;
+    Name: string;
+    Placeholder: string;        { '' = not a placeholder }
+    PhIndex: Integer;
+    HasGeom: Boolean;           { true: Geom is used; a placeholder that has none follows its layout }
+    Geom: TRect100;
+    Anchor: TVAnchor;
+    Inset: Integer;
+    HasFill, HasLine: Boolean;
+    FillColor, LineColor: Cardinal;     { $RRGGBB }
+    LineWidth: Integer;                 { 1/100 mm }
+    Text: TRichDoc;                     { okText }
+    ImageData: RawByteString;           { okPicture: the bytes of a PNG or JPEG file }
+    ImageMime: string;
+    ImagePxW, ImagePxH: Integer;
+    Alt: string;
+    constructor Create(AKind: TObjKind);
+    destructor Destroy; override;
+  end;
+
+  TMaster = class
+  public
+    Name: string;
+    Background: Cardinal;               { $RRGGBB }
+    Decor: TObjectList;                 { objects drawn on every slide of this master, below the slide's own }
+    Layouts: TLayoutArray;
+    constructor Create(const AName: string);
+    destructor Destroy; override;
+    function FindLayout(const LName: string; out Idx: Integer): Boolean;
+    function AddLayout(const LName: string): Integer;
+    procedure AddPlace(LayoutIdx: Integer; const PKind: string; PIndex: Integer; L, T, W, H: Integer;
+      const PStyle: string; PAnchor: TVAnchor = vaTop);
+  end;
+
+  TSlide = class
+  public
+    Master, Layout: string;
+    Objects: TObjectList;               { in drawing order, the last one on top }
+    Notes: TRichDoc;                    { speaker notes }
+    Hidden: Boolean;
+    HasBg: Boolean;
+    Bg: Cardinal;
+    constructor Create;
+    destructor Destroy; override;
+    function FindPlaceholder(const Kind: string; Index: Integer): TSlideObject;
+  end;
+
+  TDeck = class
+  private
+    FMasters: TObjectList;
+    FSlides: TObjectList;
+    function GetMaster(i: Integer): TMaster;
+    function GetSlide(i: Integer): TSlide;
+  public
+    Title: string;
+    Width, Height: Integer;             { 1/100 mm }
+    Styles: TRichDoc;                   { the style sheet and default font of the deck }
+    constructor Create;
+    destructor Destroy; override;
+
+    function MasterCount: Integer;
+    property Masters[i: Integer]: TMaster read GetMaster;
+    function FindMaster(const Name: string): TMaster;
+    function AddMaster(const Name: string): TMaster;
+    function SlideCount: Integer;
+    property Slides[i: Integer]: TSlide read GetSlide;
+
+    { a new slide at the end (or at Index) with the placeholders of the layout, empty }
+    function AddSlide(const MasterName, LayoutName: string; Index: Integer = -1): TSlide;
+    procedure AdoptSlide(S: TSlide);           { the deck owns S from now on (for loading a file) }
+    procedure ClearContent;                    { no masters, no slides (the sheet and the size stay), for loading a file }
+    procedure DeleteSlide(Index: Integer);
+    procedure MoveSlide(From, To_: Integer);
+    function AddText(S: TSlide; const R: TRect100; const Style: string = 'Normal'): TSlideObject;
+    function AddShape(S: TSlide; Kind: TObjKind; const R: TRect100): TSlideObject;
+    function AddPicture(S: TSlide; const Data: RawByteString; const R: TRect100; const Alt: string = ''): TSlideObject;
+    { new text frame for a master's decor, or a frame in any container; styled like the deck }
+    function NewFrameDoc: TRichDoc;
+    { replace the text of a frame by lines (separated by #10), each in Style }
+    procedure SetText(O: TSlideObject; const Lines, Style: string);
+
+    { where an object is: its own Geom, else its placeholder's place on the slide's layout }
+    function RectOf(S: TSlide; O: TSlideObject): TRect100;
+    function PlaceOf(O: TSlideObject; S: TSlide; out P: TPlaceholderDef): Boolean;
+    function FracToRect(const F: TFracRect): TRect100;
+    { change the slide size. ScaleContent: objects with a place of their own are stretched with the slide }
+    procedure SetSize(NewW, NewH: Integer; ScaleContent: Boolean);
+
+    { copy the deck's style sheet and default font to every text frame (after the sheet was edited) }
+    procedure SyncStyles;
+    procedure PrepareFrame(O: TSlideObject);    { give a frame the deck's sheet and default font }
+    procedure PrepareDoc(D: TRichDoc);          { the same for any text document of the deck (notes) }
+    { width of the text in a frame, in twips }
+    function FrameTextWidthTw(S: TSlide; O: TSlideObject): Integer;
+  end;
+
+function Mm100ToTwips(v: Integer): Integer;
+function Mm100ToPx(v: Integer): Integer;       { at 96 dpi, the unit of uLayout }
+function Mm100ToPt(v: Integer): Double;
+function Frac(L, T, W, H: Integer): TFracRect;
+function Rect100(X, Y, W, H: Integer): TRect100;
+
+{ the styles of a slide deck: Normal, Title, Subtitle, Body 1-5, Scripture (with its Reference part), Lyric, Caption,
+  Footer, Note; and, for helpers, the sample styles of MKWrite (Bible Quote, Bible Reference ...) }
+procedure DefineSlideStyles(Doc: TRichDoc);
+
+implementation
+
+uses Math;
+
+function Mm100ToTwips(v: Integer): Integer;
+begin
+  Result := Round(v * 1440 / 2540);
+end;
+
+function Mm100ToPx(v: Integer): Integer;
+begin
+  Result := Round(v * 96 / 2540);
+end;
+
+function Mm100ToPt(v: Integer): Double;
+begin
+  Result := v * 72 / 2540;
+end;
+
+function Frac(L, T, W, H: Integer): TFracRect;
+begin
+  Result.L := L; Result.T := T; Result.W := W; Result.H := H;
+end;
+
+function Rect100(X, Y, W, H: Integer): TRect100;
+begin
+  Result.X := X; Result.Y := Y; Result.W := W; Result.H := H;
+end;
+
+{ ===================================================================== styles }
+
+procedure DefineSlideStyles(Doc: TRichDoc);
+var
+  a: TCharAttrs;
+
+  procedure Para(const Name, Base, Role: string; Pt2: Integer; Align: TParaAlign; HasAlign: Boolean;
+    Bold: Boolean; SpBefore, SpAfter: Integer);
+  var
+    s: TStyleDef;
+  begin
+    s := Default(TStyleDef);
+    s.Name := Name;
+    s.BasedOn := Base;
+    s.NextStyle := Name;
+    s.Role := Role;
+    if Pt2 > 0 then
+    begin
+      Include(s.Char.Has, cfSize);
+      s.Char.SizeHalfPt := Pt2;
+    end;
+    if Bold then
+    begin
+      Include(s.Char.Has, cfBold);
+      s.Char.Flags := [ffBold];
+    end;
+    s.Para.Has := [pfBefore, pfAfter];
+    s.Para.V.SpaceBefore := SpBefore;
+    s.Para.V.SpaceAfter := SpAfter;
+    if HasAlign then
+    begin
+      Include(s.Para.Has, pfAlign);
+      s.Para.V.Align := Align;
+    end;
+    Doc.DefineStyle(s);
+  end;
+
+  procedure Body(Level: Integer; Pt2: Integer);
+  var
+    s: TStyleDef;
+  begin
+    s := Default(TStyleDef);
+    s.Name := 'Body ' + IntToStr(Level + 1);
+    s.BasedOn := 'Normal';
+    s.NextStyle := s.Name;
+    s.Role := 'body';
+    s.OutlineLevel := 0;
+    s.Char.Has := [cfSize];
+    s.Char.SizeHalfPt := Pt2;
+    s.Para.Has := [pfList, pfLeft, pfFirst, pfBefore, pfAfter];
+    s.Para.V.ListKind := lkBullet;
+    s.Para.V.ListLevel := Level;
+    s.Para.V.LeftIndent := 600 + Level * 600;
+    s.Para.V.FirstIndent := -450;
+    s.Para.V.SpaceBefore := 240;
+    s.Para.V.SpaceAfter := 0;
+    Doc.DefineStyle(s);
+  end;
+
+var
+  s: TStyleDef;
+  i: Integer;
+begin
+  Doc.ResetStyles;
+  a := Doc.DefaultAttrs;
+  a.FontName := DefaultFontName;
+  a.SizeHalfPt := 64;                   { 32 pt }
+  a.Color := $202020;
+  Doc.DefaultAttrs := a;
+
+  Doc.DefineSampleStyles;               { the styles a helper program of MKWrite uses }
+
+  Para('Title', 'Normal', 'title', 88, pgCenter, True, True, 0, 0);
+  Para('Subtitle', 'Normal', 'subtitle', 56, pgCenter, True, False, 0, 0);
+  for i := 0 to 4 do Body(i, 64 - i * 6);
+  Para('Lyric', 'Normal', 'lyric', 80, pgCenter, True, False, 0, 120);
+  Para('Caption', 'Normal', 'caption', 36, pgCenter, True, False, 0, 0);
+  Para('Footer', 'Normal', 'footer', 28, pgLeft, True, False, 0, 0);
+  Para('Note', 'Normal', 'note', 28, pgLeft, True, False, 0, 120);
+
+  { a Scripture quotation: the verse, then its Reference, as the Bible Quote of MKWrite }
+  s := Default(TStyleDef);
+  s.Name := 'Scripture';
+  s.BasedOn := 'Normal';
+  s.NextStyle := 'Scripture';
+  s.Role := 'scripture';
+  s.Char.Has := [cfSize];
+  s.Char.SizeHalfPt := 72;
+  s.Para.Has := [pfAlign, pfAfter, pfLine];
+  s.Para.V.Align := pgCenter;
+  s.Para.V.SpaceAfter := 240;
+  s.Para.V.LinePercent := 110;
+  SetLength(s.Parts, 1);
+  s.Parts[0].Name := 'Reference';
+  s.Parts[0].CharStyle := 'Bible Reference';
+  s.Parts[0].Required := True;
+  Doc.DefineStyle(s);
+
+  Doc.ClearUndo;
+end;
+
+{ ===================================================================== objects }
+
+constructor TSlideObject.Create(AKind: TObjKind);
+begin
+  inherited Create;
+  Kind := AKind;
+  Inset := DefaultInset;
+  LineWidth := 25;
+  if AKind = okText then Text := TRichDoc.Create;
+end;
+
+destructor TSlideObject.Destroy;
+begin
+  Text.Free;
+  inherited Destroy;
+end;
+
+constructor TMaster.Create(const AName: string);
+begin
+  inherited Create;
+  Name := AName;
+  Background := $FFFFFF;
+  Decor := TObjectList.Create(True);
+end;
+
+destructor TMaster.Destroy;
+begin
+  Decor.Free;
+  inherited Destroy;
+end;
+
+function TMaster.FindLayout(const LName: string; out Idx: Integer): Boolean;
+var
+  i: Integer;
+begin
+  for i := 0 to High(Layouts) do
+    if SameText(Layouts[i].Name, LName) then
+    begin
+      Idx := i;
+      Exit(True);
+    end;
+  Idx := -1;
+  Result := False;
+end;
+
+function TMaster.AddLayout(const LName: string): Integer;
+begin
+  SetLength(Layouts, Length(Layouts) + 1);
+  Result := High(Layouts);
+  Layouts[Result].Name := LName;
+end;
+
+procedure TMaster.AddPlace(LayoutIdx: Integer; const PKind: string; PIndex: Integer; L, T, W, H: Integer;
+  const PStyle: string; PAnchor: TVAnchor);
+var
+  n: Integer;
+begin
+  n := Length(Layouts[LayoutIdx].Places);
+  SetLength(Layouts[LayoutIdx].Places, n + 1);
+  with Layouts[LayoutIdx].Places[n] do
+  begin
+    Kind := PKind;
+    Index := PIndex;
+    Geom := Frac(L, T, W, H);
+    Style := PStyle;
+    Anchor := PAnchor;
+  end;
+end;
+
+constructor TSlide.Create;
+begin
+  inherited Create;
+  Objects := TObjectList.Create(True);
+  Notes := TRichDoc.Create;
+end;
+
+destructor TSlide.Destroy;
+begin
+  Notes.Free;
+  Objects.Free;
+  inherited Destroy;
+end;
+
+function TSlide.FindPlaceholder(const Kind: string; Index: Integer): TSlideObject;
+var
+  i: Integer;
+  o: TSlideObject;
+begin
+  for i := 0 to Objects.Count - 1 do
+  begin
+    o := TSlideObject(Objects[i]);
+    if (o.Placeholder = Kind) and (o.PhIndex = Index) then Exit(o);
+  end;
+  Result := nil;
+end;
+
+{ ===================================================================== the deck }
+
+constructor TDeck.Create;
+var
+  m: TMaster;
+  l: Integer;
+begin
+  inherited Create;
+  FMasters := TObjectList.Create(True);
+  FSlides := TObjectList.Create(True);
+  Width := Slide16x9W;
+  Height := Slide16x9H;
+  Styles := TRichDoc.Create;
+  DefineSlideStyles(Styles);
+
+  m := AddMaster('Default');
+  { every position is a fraction of the slide, so it fits any size }
+  l := m.AddLayout('Title Slide');
+  m.AddPlace(l, 'title', 0, 800, 3000, 8400, 2400, 'Title', vaBottom);
+  m.AddPlace(l, 'subtitle', 0, 1500, 5700, 7000, 1800, 'Subtitle', vaTop);
+  l := m.AddLayout('Title and Body');
+  m.AddPlace(l, 'title', 0, 500, 500, 9000, 1700, 'Title', vaMiddle);
+  m.AddPlace(l, 'body', 0, 500, 2400, 9000, 7000, 'Body 1', vaTop);
+  l := m.AddLayout('Scripture');
+  m.AddPlace(l, 'body', 0, 800, 1200, 8400, 7000, 'Scripture', vaMiddle);
+  m.AddPlace(l, 'footer', 0, 800, 8500, 8400, 900, 'Caption', vaMiddle);
+  l := m.AddLayout('Lyrics');
+  m.AddPlace(l, 'body', 0, 500, 700, 9000, 8600, 'Lyric', vaMiddle);
+  m.AddLayout('Blank');
+end;
+
+destructor TDeck.Destroy;
+begin
+  FSlides.Free;
+  FMasters.Free;
+  Styles.Free;
+  inherited Destroy;
+end;
+
+function TDeck.GetMaster(i: Integer): TMaster;
+begin
+  Result := TMaster(FMasters[i]);
+end;
+
+function TDeck.GetSlide(i: Integer): TSlide;
+begin
+  Result := TSlide(FSlides[i]);
+end;
+
+function TDeck.MasterCount: Integer;
+begin
+  Result := FMasters.Count;
+end;
+
+function TDeck.SlideCount: Integer;
+begin
+  Result := FSlides.Count;
+end;
+
+function TDeck.FindMaster(const Name: string): TMaster;
+var
+  i: Integer;
+begin
+  for i := 0 to FMasters.Count - 1 do
+    if SameText(Masters[i].Name, Name) then Exit(Masters[i]);
+  Result := nil;
+end;
+
+function TDeck.AddMaster(const Name: string): TMaster;
+begin
+  Result := TMaster.Create(Name);
+  FMasters.Add(Result);
+end;
+
+function TDeck.NewFrameDoc: TRichDoc;
+var
+  ps: TPageSetup;
+begin
+  Result := TRichDoc.Create;
+  Result.ApplyStyleSheet(Styles.StyleSheet, nil);
+  Result.DefaultAttrs := Styles.DefaultAttrs;
+  Result.DefaultStyle := Styles.DefaultStyle;
+  ps := Result.PageSetup;
+  ps.MarginLeft := 0; ps.MarginRight := 0; ps.MarginTop := 0; ps.MarginBottom := 0;
+  ps.HeaderDistance := 0; ps.FooterDistance := 0;
+  Result.SetPageQuiet(ps);
+  Result.ClearUndo;
+end;
+
+procedure TDeck.PrepareDoc(D: TRichDoc);
+var
+  ps: TPageSetup;
+begin
+  if D = nil then Exit;
+  D.ApplyStyleSheet(Styles.StyleSheet, nil);
+  D.DefaultAttrs := Styles.DefaultAttrs;
+  D.DefaultStyle := Styles.DefaultStyle;
+  ps := D.PageSetup;
+  ps.MarginLeft := 0; ps.MarginRight := 0; ps.MarginTop := 0; ps.MarginBottom := 0;
+  ps.HeaderDistance := 0; ps.FooterDistance := 0;
+  D.SetPageQuiet(ps);
+  D.ClearUndo;
+end;
+
+procedure TDeck.PrepareFrame(O: TSlideObject);
+begin
+  PrepareDoc(O.Text);
+end;
+
+procedure TDeck.SyncStyles;
+var
+  i, j: Integer;
+  s: TSlide;
+begin
+  for i := 0 to SlideCount - 1 do
+  begin
+    s := Slides[i];
+    for j := 0 to s.Objects.Count - 1 do PrepareFrame(TSlideObject(s.Objects[j]));
+    PrepareDoc(s.Notes);
+  end;
+  for i := 0 to MasterCount - 1 do
+    for j := 0 to Masters[i].Decor.Count - 1 do PrepareFrame(TSlideObject(Masters[i].Decor[j]));
+end;
+
+procedure TDeck.SetText(O: TSlideObject; const Lines, Style: string);
+begin
+  if O.Text = nil then Exit;
+  O.Text.SetPlainText(UTF8Decode(Lines));
+  O.Text.SetParaStyle(0, O.Text.ParaCount - 1, Style);
+  O.Text.ClearUndo;
+end;
+
+function TDeck.AddSlide(const MasterName, LayoutName: string; Index: Integer): TSlide;
+var
+  m: TMaster;
+  li, i: Integer;
+  o: TSlideObject;
+  pd: TPlaceholderDef;
+begin
+  m := FindMaster(MasterName);
+  if m = nil then raise Exception.Create('No master ' + MasterName);
+  if not m.FindLayout(LayoutName, li) then raise Exception.Create('No layout ' + LayoutName);
+  Result := TSlide.Create;
+  Result.Master := m.Name;
+  Result.Layout := m.Layouts[li].Name;
+  for i := 0 to High(m.Layouts[li].Places) do
+  begin
+    pd := m.Layouts[li].Places[i];
+    o := TSlideObject.Create(okText);
+    o.Placeholder := pd.Kind;
+    o.PhIndex := pd.Index;
+    o.Anchor := pd.Anchor;
+    o.Name := pd.Kind;
+    PrepareFrame(o);
+    o.Text.SetParaStyle(0, 0, pd.Style);
+    o.Text.ClearUndo;
+    Result.Objects.Add(o);
+  end;
+  Result.Notes.Free;
+  Result.Notes := NewFrameDoc;
+  if (Index < 0) or (Index >= FSlides.Count) then FSlides.Add(Result) else FSlides.Insert(Index, Result);
+end;
+
+procedure TDeck.AdoptSlide(S: TSlide);
+begin
+  FSlides.Add(S);
+end;
+
+procedure TDeck.ClearContent;
+begin
+  FSlides.Clear;
+  FMasters.Clear;
+end;
+
+procedure TDeck.DeleteSlide(Index: Integer);
+begin
+  FSlides.Delete(Index);
+end;
+
+procedure TDeck.MoveSlide(From, To_: Integer);
+begin
+  FSlides.Move(From, To_);
+end;
+
+function TDeck.AddText(S: TSlide; const R: TRect100; const Style: string): TSlideObject;
+begin
+  Result := TSlideObject.Create(okText);
+  Result.HasGeom := True;
+  Result.Geom := R;
+  PrepareFrame(Result);
+  Result.Text.SetParaStyle(0, 0, Style);
+  Result.Text.ClearUndo;
+  S.Objects.Add(Result);
+end;
+
+function TDeck.AddShape(S: TSlide; Kind: TObjKind; const R: TRect100): TSlideObject;
+begin
+  Result := TSlideObject.Create(Kind);
+  Result.HasGeom := True;
+  Result.Geom := R;
+  Result.HasFill := True;
+  Result.FillColor := $9B3D3D;
+  S.Objects.Add(Result);
+end;
+
+function TDeck.AddPicture(S: TSlide; const Data: RawByteString; const R: TRect100; const Alt: string): TSlideObject;
+begin
+  Result := TSlideObject.Create(okPicture);
+  Result.HasGeom := True;
+  Result.Geom := R;
+  Result.ImageData := Data;
+  Result.Alt := Alt;
+  if (Length(Data) > 8) and (Copy(Data, 2, 3) = 'PNG') then Result.ImageMime := 'image/png'
+  else Result.ImageMime := 'image/jpeg';
+  S.Objects.Add(Result);
+end;
+
+function TDeck.FracToRect(const F: TFracRect): TRect100;
+begin
+  Result.X := Round(F.L * Width / FracOne);
+  Result.Y := Round(F.T * Height / FracOne);
+  Result.W := Round(F.W * Width / FracOne);
+  Result.H := Round(F.H * Height / FracOne);
+end;
+
+function TDeck.PlaceOf(O: TSlideObject; S: TSlide; out P: TPlaceholderDef): Boolean;
+var
+  m: TMaster;
+  li, i: Integer;
+begin
+  Result := False;
+  if O.Placeholder = '' then Exit;
+  m := FindMaster(S.Master);
+  if (m = nil) or not m.FindLayout(S.Layout, li) then Exit;
+  for i := 0 to High(m.Layouts[li].Places) do
+    if (m.Layouts[li].Places[i].Kind = O.Placeholder) and (m.Layouts[li].Places[i].Index = O.PhIndex) then
+    begin
+      P := m.Layouts[li].Places[i];
+      Exit(True);
+    end;
+end;
+
+function TDeck.RectOf(S: TSlide; O: TSlideObject): TRect100;
+var
+  p: TPlaceholderDef;
+begin
+  if O.HasGeom or not PlaceOf(O, S, p) then Exit(O.Geom);
+  Result := FracToRect(p.Geom);
+end;
+
+function TDeck.FrameTextWidthTw(S: TSlide; O: TSlideObject): Integer;
+begin
+  Result := Mm100ToTwips(Max(RectOf(S, O).W - 2 * O.Inset, 100));
+end;
+
+procedure TDeck.SetSize(NewW, NewH: Integer; ScaleContent: Boolean);
+var
+  i, j, k: Integer;
+  sx, sy: Double;
+  o: TSlideObject;
+  procedure Scale(var R: TRect100);
+  begin
+    R.X := Round(R.X * sx); R.W := Round(R.W * sx);
+    R.Y := Round(R.Y * sy); R.H := Round(R.H * sy);
+  end;
+begin
+  sx := NewW / Width;
+  sy := NewH / Height;
+  if ScaleContent then
+  begin
+    for i := 0 to SlideCount - 1 do
+      for j := 0 to Slides[i].Objects.Count - 1 do
+      begin
+        o := TSlideObject(Slides[i].Objects[j]);
+        if o.HasGeom then Scale(o.Geom);
+      end;
+    for i := 0 to MasterCount - 1 do
+      for k := 0 to Masters[i].Decor.Count - 1 do
+      begin
+        o := TSlideObject(Masters[i].Decor[k]);
+        Scale(o.Geom);
+      end;
+  end;
+  Width := NewW;
+  Height := NewH;
+end;
+
+end.

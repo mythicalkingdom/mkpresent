@@ -1,0 +1,1313 @@
+unit uOdp;
+{$mode objfpc}{$H+}
+{ OpenDocument Presentation (.odp) load and save for a TDeck. No GUI dependencies.
+
+  The text of the frames is not written by this unit. All the text frames of a deck (and the speaker notes) are put,
+  one after the other and each behind a marker paragraph, into one TRichDoc that carries the deck's styles; mkwrite's
+  SaveOdt writes that as a text document, and the paragraphs, spans and styles it wrote are cut apart at the markers
+  and put into the frames of the slides. LoadOdp does it the other way round: the text of the frames is handed to
+  mkwrite's LoadOdt as one text document and the paragraphs are dealt out to the frames. So a frame's text means in a
+  slide exactly what it means in a document, and this unit needs no knowledge of paragraph styles.
+
+  What mkpresent has that ODP has no place for goes in the foreign namespace mkp (urn:mkpresent:1), which other
+  programs ignore: the kind of a placeholder, and the layout of a master page (an ODP master page is a master and a
+  layout in one, so each layout of a master is written as a master page of its own, and mkp:master and mkp:layout say
+  which two it is). Positions of layouts are kept exactly (as fractions of the slide) so a size change reflows them.
+
+  Load also reads what Impress writes, as far as the model can hold it; the rest is dropped and listed in Warnings. }
+
+interface
+
+uses Classes, SysUtils, uSlide;
+
+procedure SaveOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil);
+procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil);
+
+implementation
+
+uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt;
+
+const
+  MIME = 'application/vnd.oasis.opendocument.presentation';
+  MIME_TEXT = 'application/vnd.oasis.opendocument.text';
+  NS_MKP = 'urn:mkpresent:1';
+  MarkerPre = '@@MKP';
+  MarkerPost = '@@';
+
+var
+  FS: TFormatSettings;
+
+{ ===================================================================== small things }
+
+function Utf(const s: UnicodeString): string;
+begin
+  Result := UTF8Encode(s);
+end;
+
+function XmlEsc(const t: string; IsAttr: Boolean): string;
+var
+  i: Integer;
+begin
+  Result := '';
+  for i := 1 to Length(t) do
+    case t[i] of
+      '&': Result := Result + '&amp;';
+      '<': Result := Result + '&lt;';
+      '>': Result := Result + '&gt;';
+      '"': if IsAttr then Result := Result + '&quot;' else Result := Result + '"';
+      #9, #10, #13: if IsAttr then Result := Result + '&#' + IntToStr(Ord(t[i])) + ';' else Result := Result + t[i];
+    else
+      Result := Result + t[i];
+    end;
+end;
+
+function Attr(el: TDOMNode; const name: string): string;
+begin
+  Result := '';
+  if (el is TDOMElement) then Result := Utf(TDOMElement(el).GetAttribute(UnicodeString(name)));
+end;
+
+function HasAttr(el: TDOMNode; const name: string): Boolean;
+begin
+  Result := (el is TDOMElement) and TDOMElement(el).HasAttribute(UnicodeString(name));
+end;
+
+function TagOf(n: TDOMNode): string;
+begin
+  if (n <> nil) and (n.NodeType = ELEMENT_NODE) then Result := Utf(TDOMElement(n).TagName) else Result := '';
+end;
+
+function ChildEl(parent: TDOMNode; const tag: string): TDOMElement;
+var
+  c: TDOMNode;
+begin
+  Result := nil;
+  if parent = nil then Exit;
+  c := parent.FirstChild;
+  while c <> nil do
+  begin
+    if TagOf(c) = tag then Exit(TDOMElement(c));
+    c := c.NextSibling;
+  end;
+end;
+
+{ our own serializer: FPC's XMLWrite indents elements, which inside a paragraph would turn into spaces }
+procedure WriteNode(n: TDOMNode; var outp: string);
+var
+  i: Integer;
+  c, a: TDOMNode;
+begin
+  case n.NodeType of
+    ELEMENT_NODE:
+      begin
+        outp := outp + '<' + Utf(TDOMElement(n).TagName);
+        for i := 0 to n.Attributes.Length - 1 do
+        begin
+          a := n.Attributes.Item[i];
+          outp := outp + ' ' + Utf(a.NodeName) + '="' + XmlEsc(Utf(a.NodeValue), True) + '"';
+        end;
+        c := n.FirstChild;
+        if c = nil then outp := outp + '/>'
+        else
+        begin
+          outp := outp + '>';
+          while c <> nil do begin WriteNode(c, outp); c := c.NextSibling; end;
+          outp := outp + '</' + Utf(TDOMElement(n).TagName) + '>';
+        end;
+      end;
+    TEXT_NODE: outp := outp + XmlEsc(Utf(n.NodeValue), False);
+  end;
+end;
+
+function NodeStr(n: TDOMNode): string;
+begin
+  Result := '';
+  if n <> nil then WriteNode(n, Result);
+end;
+
+function InnerStr(n: TDOMNode): string;
+var
+  c: TDOMNode;
+begin
+  Result := '';
+  if n = nil then Exit;
+  c := n.FirstChild;
+  while c <> nil do begin WriteNode(c, Result); c := c.NextSibling; end;
+end;
+
+function ParseXml(ms: TMemoryStream): TXMLDocument;
+var
+  parser: TDOMParser;
+  src: TXMLInputSource;
+begin
+  ms.Position := 0;
+  parser := TDOMParser.Create;
+  try
+    parser.Options.PreserveWhitespace := True;
+    src := TXMLInputSource.Create(ms);
+    try
+      parser.Parse(src, Result);
+    finally
+      src.Free;
+    end;
+  finally
+    parser.Free;
+  end;
+end;
+
+procedure PutString(ms: TMemoryStream; const str: string);
+begin
+  if str <> '' then ms.WriteBuffer(str[1], Length(str));
+  ms.Position := 0;
+end;
+
+{ style names as ODF wants them: letters, digits and _ - only, the rest as _hex_ }
+function EncName(const n: string): string;
+var
+  u: UnicodeString;
+  i: Integer;
+  c: WideChar;
+begin
+  u := UTF8Decode(n);
+  Result := '';
+  for i := 1 to Length(u) do
+  begin
+    c := u[i];
+    if ((c >= 'A') and (c <= 'Z')) or ((c >= 'a') and (c <= 'z')) or (c = '_') or
+       ((i > 1) and (((c >= '0') and (c <= '9')) or (c = '-'))) then
+      Result := Result + string(c)
+    else
+      Result := Result + '_' + LowerCase(IntToHex(Ord(c), 2)) + '_';
+  end;
+  if Result = '' then Result := '_';
+end;
+
+{ a length of the file in 1/100 mm: 12cm, 120mm, 1in, 72pt, 16px, 3pc }
+function ParseMm100(const str: string; out v: Integer): Boolean;
+var
+  s, num, un: string;
+  i: Integer;
+  f: Double;
+begin
+  Result := False;
+  s := LowerCase(Trim(str));
+  i := 1;
+  while (i <= Length(s)) and (s[i] in ['0'..'9', '.', '-', '+']) do Inc(i);
+  num := Copy(s, 1, i - 1);
+  un := Trim(Copy(s, i, MaxInt));
+  if not TryStrToFloat(num, f, FS) then Exit;
+  if un = 'cm' then f := f * 1000
+  else if un = 'mm' then f := f * 100
+  else if un = 'in' then f := f * 2540
+  else if un = 'pt' then f := f * 2540 / 72
+  else if un = 'pc' then f := f * 2540 / 6
+  else if un = 'px' then f := f * 2540 / 96
+  else Exit;
+  v := Round(f);
+  Result := True;
+end;
+
+function Mm(v: Integer): string;
+begin
+  Result := FormatFloat('0.##', v / 100, FS) + 'mm';
+end;
+
+function ColorStr(c: Cardinal): string;
+begin
+  Result := '#' + LowerCase(IntToHex(c and $FFFFFF, 6));
+end;
+
+function ParseColor(const s: string; out c: Cardinal): Boolean;
+var
+  v: Integer;
+begin
+  Result := (Length(s) = 7) and (s[1] = '#') and TryStrToInt('$' + Copy(s, 2, 6), v);
+  if Result then c := v;
+end;
+
+function AnchorStr(a: TVAnchor): string;
+begin
+  case a of
+    vaMiddle: Result := 'middle';
+    vaBottom: Result := 'bottom';
+  else
+    Result := 'top';
+  end;
+end;
+
+function ParseAnchor(const s: string): TVAnchor;
+begin
+  if s = 'middle' then Result := vaMiddle
+  else if s = 'bottom' then Result := vaBottom
+  else Result := vaTop;
+end;
+
+function ClassOf(const Kind: string): string;
+begin
+  if Kind = 'title' then Result := 'title'
+  else if Kind = 'subtitle' then Result := 'subtitle'
+  else if Kind = 'body' then Result := 'outline'
+  else if Kind = 'footer' then Result := 'footer'
+  else if Kind = 'number' then Result := 'page-number'
+  else if Kind = 'date' then Result := 'date-time'
+  else Result := '';
+end;
+
+function KindOfClass(const c: string): string;
+begin
+  if c = 'title' then Result := 'title'
+  else if c = 'subtitle' then Result := 'subtitle'
+  else if c = 'outline' then Result := 'body'
+  else if c = 'footer' then Result := 'footer'
+  else if c = 'page-number' then Result := 'number'
+  else if c = 'date-time' then Result := 'date'
+  else Result := '';
+end;
+
+function ImageExt(const Mime: string): string;
+begin
+  if Mime = 'image/png' then Result := 'png' else Result := 'jpg';
+end;
+
+{ ===================================================================== zip in memory }
+
+type
+  TZipSink = class
+    Names: TStringList;
+    constructor Create;
+    destructor Destroy; override;
+    procedure OnCreate(Sender: TObject; var AStream: TStream; AItem: TFullZipFileEntry);
+    procedure OnDone(Sender: TObject; var AStream: TStream; AItem: TFullZipFileEntry);
+    function Get(const Name: string): TMemoryStream;
+  end;
+
+constructor TZipSink.Create;
+begin
+  Names := TStringList.Create;
+  Names.CaseSensitive := True;
+end;
+
+destructor TZipSink.Destroy;
+var
+  i: Integer;
+begin
+  for i := 0 to Names.Count - 1 do Names.Objects[i].Free;
+  Names.Free;
+  inherited Destroy;
+end;
+
+procedure TZipSink.OnCreate(Sender: TObject; var AStream: TStream; AItem: TFullZipFileEntry);
+begin
+  AStream := TMemoryStream.Create;
+end;
+
+procedure TZipSink.OnDone(Sender: TObject; var AStream: TStream; AItem: TFullZipFileEntry);
+begin
+  AStream.Position := 0;
+  Names.AddObject(AItem.ArchiveFileName, AStream);
+end;
+
+function TZipSink.Get(const Name: string): TMemoryStream;
+var
+  i: Integer;
+begin
+  i := Names.IndexOf(Name);
+  if i < 0 then Result := nil else
+  begin
+    Result := TMemoryStream(Names.Objects[i]);
+    Result.Position := 0;
+  end;
+end;
+
+procedure ReadZip(const FileName: string; Sink: TZipSink);
+var
+  uz: TUnZipper;
+begin
+  uz := TUnZipper.Create;
+  try
+    uz.FileName := FileName;
+    uz.OnCreateStream := @Sink.OnCreate;
+    uz.OnDoneStream := @Sink.OnDone;
+    uz.UnZipAllFiles;
+  finally
+    uz.Free;
+  end;
+end;
+
+function TempName(const Tag: string): string;
+begin
+  Result := IncludeTrailingPathDelimiter(GetTempDir) + 'mkpresent-' + Tag + '-' + IntToStr(GetProcessID) + '.odt';
+end;
+
+{ the xmlns: attributes of a root element, as text, and the ones the document needs added if missing }
+function NamespaceDecls(root: TDOMNode): string;
+const
+  Std: array[0..13] of array[0..1] of string = (
+    ('office', 'urn:oasis:names:tc:opendocument:xmlns:office:1.0'),
+    ('style', 'urn:oasis:names:tc:opendocument:xmlns:style:1.0'),
+    ('text', 'urn:oasis:names:tc:opendocument:xmlns:text:1.0'),
+    ('table', 'urn:oasis:names:tc:opendocument:xmlns:table:1.0'),
+    ('draw', 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0'),
+    ('fo', 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0'),
+    ('xlink', 'http://www.w3.org/1999/xlink'),
+    ('dc', 'http://purl.org/dc/elements/1.1/'),
+    ('meta', 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0'),
+    ('number', 'urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0'),
+    ('svg', 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0'),
+    ('presentation', 'urn:oasis:names:tc:opendocument:xmlns:presentation:1.0'),
+    ('mkp', NS_MKP),
+    ('mkw', 'urn:mkwrite:1'));
+var
+  i: Integer;
+  have: TStringList;
+  n: string;
+begin
+  have := TStringList.Create;
+  try
+    Result := '';
+    if root <> nil then
+      for i := 0 to root.Attributes.Length - 1 do
+      begin
+        n := Utf(root.Attributes.Item[i].NodeName);
+        if Copy(n, 1, 6) = 'xmlns:' then
+        begin
+          have.Add(Copy(n, 7, MaxInt));
+          Result := Result + ' ' + n + '="' + XmlEsc(Utf(root.Attributes.Item[i].NodeValue), True) + '"';
+        end;
+      end;
+    for i := 0 to High(Std) do
+      if have.IndexOf(Std[i][0]) < 0 then Result := Result + ' xmlns:' + Std[i][0] + '="' + Std[i][1] + '"';
+  finally
+    have.Free;
+  end;
+end;
+
+function MarkerText(n: Integer): string;
+begin
+  Result := MarkerPre + IntToStr(n) + MarkerPost;
+end;
+
+function IsMarker(const t: string; out n: Integer): Boolean;
+begin
+  Result := (Copy(t, 1, Length(MarkerPre)) = MarkerPre) and (Copy(t, Length(t) - 1, 2) = MarkerPost) and
+    TryStrToInt(Copy(t, Length(MarkerPre) + 1, Length(t) - Length(MarkerPre) - 2), n);
+end;
+
+{ ===================================================================== save }
+
+type
+  TSaver = class
+  public
+    Deck: TDeck;
+    Warnings: TStrings;
+    Slots: TList;                { the text documents: frames of the slides, then the notes; the marker number is the index }
+    SlotOf: TStringList;         { object address -> slot number }
+    SlotText: array of string;   { the paragraphs of each slot as XML, cut out of the carrier }
+    Images: TList;               { the picture objects, written to Pictures/ }
+    GrNames, GrXml: TStringList; { graphic styles in use: key -> name, and their XML }
+    DpXml: string;               { drawing page styles of slides that differ from their master }
+    procedure Warn(const msg: string);
+    function Slot(Doc: TRichDoc): Integer;
+    function GraphicStyle(O: TSlideObject): string;
+    function PicName(O: TSlideObject): string;
+    function Geometry(const R: TRect100): string;
+    function ObjectXml(S: TSlide; O: TSlideObject; InMaster: Boolean): string;
+    function MasterPages(Fonts: string): string;
+    function PagesXml: string;
+  end;
+
+procedure TSaver.Warn(const msg: string);
+begin
+  if (Warnings <> nil) and (Warnings.IndexOf(msg) < 0) then Warnings.Add(msg);
+end;
+
+function TSaver.Slot(Doc: TRichDoc): Integer;
+begin
+  Result := Slots.Count;
+  Slots.Add(Doc);
+end;
+
+function TSaver.GraphicStyle(O: TSlideObject): string;
+var
+  key, x: string;
+  k: Integer;
+begin
+  key := Format('%d|%d|%d|%d|%d|%d|%d|%d', [Ord(O.Kind = okText), Ord(O.Anchor), O.Inset, Ord(O.HasFill), Integer(O.FillColor),
+    Ord(O.HasLine), Integer(O.LineColor), O.LineWidth]);
+  k := GrNames.IndexOf(key);
+  if k >= 0 then Exit(GrNames.ValueFromIndex[k]);
+  Result := 'mkpgr' + IntToStr(GrNames.Count + 1);
+  GrNames.Add(key + '=' + Result);
+  x := '<style:style style:name="' + Result + '" style:family="graphic"><style:graphic-properties';
+  if O.HasFill then x := x + ' draw:fill="solid" draw:fill-color="' + ColorStr(O.FillColor) + '"' else x := x + ' draw:fill="none"';
+  if O.HasLine then
+    x := x + ' draw:stroke="solid" svg:stroke-width="' + Mm(O.LineWidth) + '" svg:stroke-color="' + ColorStr(O.LineColor) + '"'
+  else x := x + ' draw:stroke="none"';
+  if O.Kind = okText then
+    x := x + ' draw:textarea-vertical-align="' + AnchorStr(O.Anchor) + '" draw:auto-grow-height="false" draw:auto-grow-width="false"' +
+      ' fo:padding-top="' + Mm(O.Inset) + '" fo:padding-bottom="' + Mm(O.Inset) + '" fo:padding-left="' + Mm(O.Inset) +
+      '" fo:padding-right="' + Mm(O.Inset) + '"';
+  x := x + '/></style:style>';
+  GrXml.Add(x);
+end;
+
+function TSaver.PicName(O: TSlideObject): string;
+var
+  k: Integer;
+begin
+  k := Images.IndexOf(O);
+  if k < 0 then k := Images.Add(O);
+  Result := 'Pictures/img' + IntToStr(k + 1) + '.' + ImageExt(O.ImageMime);
+end;
+
+function TSaver.Geometry(const R: TRect100): string;
+begin
+  Result := ' svg:x="' + Mm(R.X) + '" svg:y="' + Mm(R.Y) + '" svg:width="' + Mm(R.W) + '" svg:height="' + Mm(R.H) + '"';
+end;
+
+function TSaver.ObjectXml(S: TSlide; O: TSlideObject; InMaster: Boolean): string;
+var
+  r: TRect100;
+  layer, cls, x: string;
+  n: Integer;
+begin
+  if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
+  if InMaster then layer := 'backgroundobjects' else layer := 'layout';
+  x := ' draw:style-name="' + GraphicStyle(O) + '" draw:layer="' + layer + '"';
+  case O.Kind of
+    okText:
+      begin
+        if InMaster then
+        begin
+          Warn('Text on a master page is not saved yet');
+          Exit('');
+        end;
+        Result := '<draw:frame' + x + Geometry(r);
+        cls := ClassOf(O.Placeholder);
+        if cls <> '' then Result := Result + ' presentation:class="' + cls + '"';
+        if O.Placeholder <> '' then
+        begin
+          Result := Result + ' mkp:ph="' + XmlEsc(O.Placeholder, True) + '" mkp:phindex="' + IntToStr(O.PhIndex) + '"';
+          if O.HasGeom then Result := Result + ' mkp:geom="own"' else Result := Result + ' presentation:user-transformed="false"';
+        end;
+        n := Slot(O.Text);
+        Result := Result + '><draw:text-box>@@SLOT' + IntToStr(n) + '@@</draw:text-box></draw:frame>';
+      end;
+    okPicture:
+      Result := '<draw:frame' + x + Geometry(r) + '><draw:image xlink:href="' + PicName(O) +
+        '" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>' +
+        '<svg:desc>' + XmlEsc(O.Alt, False) + '</svg:desc></draw:frame>';
+    okRect:
+      Result := '<draw:rect' + x + Geometry(r) + '/>';
+    okEllipse:
+      Result := '<draw:ellipse' + x + Geometry(r) + '/>';
+  end;
+end;
+
+function TSaver.MasterPages(Fonts: string): string;
+var
+  mi, li, pi, oi: Integer;
+  m: TMaster;
+  pd: TPlaceholderDef;
+  r: TRect100;
+  cls, dp: string;
+begin
+  Result := '';
+  for mi := 0 to Deck.MasterCount - 1 do
+  begin
+    m := Deck.Masters[mi];
+    dp := 'mkpdpM' + IntToStr(mi + 1);
+    DpXml := DpXml + '<style:style style:name="' + dp + '" style:family="drawing-page"><style:drawing-page-properties' +
+      ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(m.Background) + '"/></style:style>';
+    for li := 0 to High(m.Layouts) do
+    begin
+      Result := Result + '<style:master-page style:name="' + EncName(m.Name + '-' + m.Layouts[li].Name) + '"' +
+        ' style:display-name="' + XmlEsc(m.Name + ' - ' + m.Layouts[li].Name, True) + '" style:page-layout-name="mkpPM1"' +
+        ' draw:style-name="' + dp + '" mkp:master="' + XmlEsc(m.Name, True) + '" mkp:layout="' + XmlEsc(m.Layouts[li].Name, True) + '">';
+      for oi := 0 to m.Decor.Count - 1 do Result := Result + ObjectXml(nil, TSlideObject(m.Decor[oi]), True);
+      for pi := 0 to High(m.Layouts[li].Places) do
+      begin
+        pd := m.Layouts[li].Places[pi];
+        r := Deck.FracToRect(pd.Geom);
+        cls := ClassOf(pd.Kind);
+        Result := Result + '<draw:frame draw:layer="backgroundobjects"' + Geometry(r);
+        if cls <> '' then Result := Result + ' presentation:class="' + cls + '"';
+        Result := Result + ' presentation:placeholder="true" mkp:ph="' + XmlEsc(pd.Kind, True) + '" mkp:phindex="' + IntToStr(pd.Index) + '"' +
+          ' mkp:fl="' + IntToStr(pd.Geom.L) + '" mkp:ft="' + IntToStr(pd.Geom.T) + '" mkp:fw="' + IntToStr(pd.Geom.W) +
+          '" mkp:fh="' + IntToStr(pd.Geom.H) + '" mkp:style="' + XmlEsc(pd.Style, True) + '" mkp:anchor="' + AnchorStr(pd.Anchor) +
+          '"><draw:text-box/></draw:frame>';
+      end;
+      Result := Result + '</style:master-page>';
+    end;
+  end;
+end;
+
+function TSaver.PagesXml: string;
+var
+  si, oi: Integer;
+  s: TSlide;
+  m: TMaster;
+  li, n: Integer;
+  dp, pg: string;
+  o: TSlideObject;
+begin
+  Result := '';
+  for si := 0 to Deck.SlideCount - 1 do
+  begin
+    s := Deck.Slides[si];
+    m := Deck.FindMaster(s.Master);
+    if (m = nil) or not m.FindLayout(s.Layout, li) then
+    begin
+      Warn('Slide ' + IntToStr(si + 1) + ' has a layout that does not exist');
+      Continue;
+    end;
+    dp := '';
+    if s.HasBg or s.Hidden then
+    begin
+      dp := 'mkpdp' + IntToStr(si + 1);
+      DpXml := DpXml + '<style:style style:name="' + dp + '" style:family="drawing-page"><style:drawing-page-properties';
+      if s.Hidden then DpXml := DpXml + ' presentation:visibility="hidden"';
+      if s.HasBg then DpXml := DpXml + ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(s.Bg) + '"';
+      DpXml := DpXml + '/></style:style>';
+    end;
+    pg := '<draw:page draw:name="page' + IntToStr(si + 1) + '"';
+    if dp <> '' then pg := pg + ' draw:style-name="' + dp + '"';
+    pg := pg + ' draw:master-page-name="' + EncName(m.Name + '-' + m.Layouts[li].Name) + '"' +
+      ' mkp:master="' + XmlEsc(m.Name, True) + '" mkp:layout="' + XmlEsc(m.Layouts[li].Name, True) + '">';
+    Result := Result + pg;
+    for oi := 0 to s.Objects.Count - 1 do
+    begin
+      o := TSlideObject(s.Objects[oi]);
+      Result := Result + ObjectXml(s, o, False);
+    end;
+    n := Slot(s.Notes);
+    Result := Result + '<presentation:notes><draw:frame presentation:class="notes" svg:x="' + Mm(1000) + '" svg:y="' + Mm(11000) +
+      '" svg:width="' + Mm(Deck.Width - 2000) + '" svg:height="' + Mm(8000) + '"><draw:text-box>@@SLOT' + IntToStr(n) +
+      '@@</draw:text-box></draw:frame></presentation:notes></draw:page>';
+  end;
+end;
+
+procedure SaveOdp(Deck: TDeck; const FileName: string; Warnings: TStrings);
+var
+  sv: TSaver;
+  carrier: TRichDoc;
+  tmp: string;
+  sink: TZipSink;
+  cdoc, sdoc: TXMLDocument;
+  txt, el, c, p, rt: TDOMNode;
+  ms: TMemoryStream;
+  paras: TParaArray;
+  mk: TPara;
+  i, k, n, cur: Integer;
+  x, content, styles, fonts, ns, pagesX, masterX, manifest, metaX, pics, autoC, stylesX, nsText: string;
+  z: TZipper;
+  streams: TList;
+  mimeS, mf, mc, ms2, mmeta, im: TMemoryStream;
+  fontNames: TStringList;
+  slotNo: Integer;
+  fd: TDOMNode;
+
+  procedure AddFonts(root: TDOMNode);
+  var
+    d, f: TDOMNode;
+    nm: string;
+  begin
+    d := ChildEl(root, 'office:font-face-decls');
+    if d = nil then Exit;
+    f := d.FirstChild;
+    while f <> nil do
+    begin
+      nm := Attr(f, 'style:name');
+      if (TagOf(f) = 'style:font-face') and (fontNames.IndexOf(nm) < 0) then
+      begin
+        fontNames.Add(nm);
+        fonts := fonts + NodeStr(f);
+      end;
+      f := f.NextSibling;
+    end;
+  end;
+
+begin
+  sv := TSaver.Create;
+  carrier := TRichDoc.Create;
+  sink := TZipSink.Create;
+  fontNames := TStringList.Create;
+  streams := TList.Create;
+  z := TZipper.Create;
+  mimeS := TMemoryStream.Create; mf := TMemoryStream.Create; mc := TMemoryStream.Create; ms2 := TMemoryStream.Create;
+  mmeta := TMemoryStream.Create;
+  cdoc := nil; sdoc := nil;
+  tmp := TempName('save');
+  try
+    sv.Deck := Deck;
+    sv.Warnings := Warnings;
+    sv.Slots := TList.Create;
+    sv.SlotOf := TStringList.Create;
+    sv.Images := TList.Create;
+    sv.GrNames := TStringList.Create;
+    sv.GrXml := TStringList.Create;
+
+    { 1. the pages and master pages as XML, with a place (@@SLOTn@@) for the text of each frame }
+    pagesX := sv.PagesXml;
+    masterX := sv.MasterPages('');
+
+    { 2. the text of all the slots in one text document, behind markers }
+    carrier.ApplyStyleSheet(Deck.Styles.StyleSheet, nil);
+    carrier.DefaultAttrs := Deck.Styles.DefaultAttrs;
+    carrier.DefaultStyle := Deck.Styles.DefaultStyle;
+    paras := nil;
+    for i := 0 to sv.Slots.Count - 1 do
+    begin
+      mk := Default(TPara);
+      mk.StyleName := 'Normal';
+      SetLength(mk.Runs, 1);
+      mk.Runs[0].Text := UTF8Decode(MarkerText(i));
+      mk.Runs[0].Fmt := EmptyFormat;
+      SetLength(paras, Length(paras) + 1);
+      paras[High(paras)] := mk;
+      for k := 0 to TRichDoc(sv.Slots[i]).ParaCount - 1 do
+      begin
+        SetLength(paras, Length(paras) + 1);
+        paras[High(paras)] := TRichDoc(sv.Slots[i]).ParaAt(k);
+      end;
+    end;
+    if Length(paras) > 0 then carrier.ReplaceAll(paras);
+    SaveOdt(carrier, tmp);
+
+    { 3. cut the text document apart }
+    ReadZip(tmp, sink);
+    if (sink.Get('content.xml') = nil) or (sink.Get('styles.xml') = nil) then raise Exception.Create('The text of the deck could not be written');
+    cdoc := ParseXml(sink.Get('content.xml'));
+    sdoc := ParseXml(sink.Get('styles.xml'));
+    SetLength(sv.SlotText, sv.Slots.Count);
+    txt := ChildEl(ChildEl(cdoc.DocumentElement, 'office:body'), 'office:text');
+    cur := -1;
+    if txt <> nil then
+    begin
+      c := txt.FirstChild;
+      while c <> nil do
+      begin
+        if (TagOf(c) = 'text:p') and IsMarker(Utf(c.TextContent), n) then cur := n
+        else if (cur >= 0) and (cur < Length(sv.SlotText)) then sv.SlotText[cur] := sv.SlotText[cur] + NodeStr(c);
+        c := c.NextSibling;
+      end;
+    end;
+    for i := 0 to High(sv.SlotText) do
+    begin
+      { an empty frame is still a frame with a paragraph in it }
+      pagesX := StringReplace(pagesX, '@@SLOT' + IntToStr(i) + '@@', sv.SlotText[i], []);
+    end;
+
+    ns := NamespaceDecls(cdoc.DocumentElement);
+    fonts := '';
+    AddFonts(cdoc.DocumentElement);
+    AddFonts(sdoc.DocumentElement);
+
+    { 4. content.xml }
+    autoC := InnerStr(ChildEl(cdoc.DocumentElement, 'office:automatic-styles'));
+    content := '<?xml version="1.0" encoding="UTF-8"?>'#10 +
+      '<office:document-content' + ns + ' office:version="1.2">' +
+      '<office:scripts/><office:font-face-decls>' + fonts + '</office:font-face-decls>' +
+      '<office:automatic-styles>' + autoC + sv.GrXml.Text + sv.DpXml + '</office:automatic-styles>' +
+      '<office:body><office:presentation>' + pagesX + '</office:presentation></office:body></office:document-content>';
+    PutString(mc, content);
+
+    { 5. styles.xml: the named styles of the text, the page, the master pages }
+    stylesX := '<?xml version="1.0" encoding="UTF-8"?>'#10 +
+      '<office:document-styles' + ns + ' office:version="1.2">' +
+      '<office:font-face-decls>' + fonts + '</office:font-face-decls>' +
+      '<office:styles>' + InnerStr(ChildEl(sdoc.DocumentElement, 'office:styles')) + '</office:styles>' +
+      '<office:automatic-styles><style:page-layout style:name="mkpPM1"><style:page-layout-properties' +
+      ' fo:page-width="' + Mm(Deck.Width) + '" fo:page-height="' + Mm(Deck.Height) + '" fo:margin-top="0mm" fo:margin-bottom="0mm"' +
+      ' fo:margin-left="0mm" fo:margin-right="0mm" style:print-orientation="' + IfThen(Deck.Width >= Deck.Height, 'landscape', 'portrait') +
+      '"/></style:page-layout>' + sv.DpXml + '</office:automatic-styles>' +
+      '<office:master-styles>' + masterX + '</office:master-styles></office:document-styles>';
+    PutString(ms2, stylesX);
+
+    { 6. the rest of the package }
+    PutString(mmeta, '<?xml version="1.0" encoding="UTF-8"?>'#10 +
+      '<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"' +
+      ' xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.2"><office:meta>' +
+      '<meta:generator>mkpresent</meta:generator><dc:title>' + XmlEsc(Deck.Title, False) + '</dc:title></office:meta></office:document-meta>');
+    PutString(mimeS, MIME);
+    pics := '';
+    for i := 0 to sv.Images.Count - 1 do
+      pics := pics + ' <manifest:file-entry manifest:full-path="Pictures/img' + IntToStr(i + 1) + '.' +
+        ImageExt(TSlideObject(sv.Images[i]).ImageMime) + '" manifest:media-type="' + TSlideObject(sv.Images[i]).ImageMime + '"/>'#10;
+    PutString(mf, '<?xml version="1.0" encoding="UTF-8"?>'#10 +
+      '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">'#10 +
+      ' <manifest:file-entry manifest:full-path="/" manifest:media-type="' + MIME + '"/>'#10 +
+      ' <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'#10 +
+      ' <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'#10 +
+      ' <manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>'#10 +
+      pics + '</manifest:manifest>'#10);
+    z.Entries.AddFileEntry(mimeS, 'mimetype').CompressionLevel := clnone;
+    z.Entries.AddFileEntry(mf, 'META-INF/manifest.xml');
+    z.Entries.AddFileEntry(mc, 'content.xml');
+    z.Entries.AddFileEntry(ms2, 'styles.xml');
+    z.Entries.AddFileEntry(mmeta, 'meta.xml');
+    for i := 0 to sv.Images.Count - 1 do
+    begin
+      im := TMemoryStream.Create;
+      streams.Add(im);
+      with TSlideObject(sv.Images[i]) do
+        if ImageData <> '' then im.WriteBuffer(ImageData[1], Length(ImageData));
+      im.Position := 0;
+      z.Entries.AddFileEntry(im, 'Pictures/img' + IntToStr(i + 1) + '.' + ImageExt(TSlideObject(sv.Images[i]).ImageMime));
+    end;
+    if FileExists(FileName) then DeleteFile(FileName);
+    z.SaveToFile(FileName);
+  finally
+    for i := 0 to streams.Count - 1 do TObject(streams[i]).Free;
+    streams.Free;
+    z.Free;
+    mimeS.Free; mf.Free; mc.Free; ms2.Free; mmeta.Free;
+    cdoc.Free; sdoc.Free;
+    fontNames.Free;
+    sink.Free;
+    carrier.Free;
+    if FileExists(tmp) then DeleteFile(tmp);
+    if sv.Slots <> nil then sv.Slots.Free;
+    sv.SlotOf.Free;
+    sv.Images.Free;
+    sv.GrNames.Free;
+    sv.GrXml.Free;
+    sv.Free;
+  end;
+end;
+
+{ ===================================================================== load }
+
+type
+  TFrameRef = record
+    O: TSlideObject;
+    Notes: TRichDoc;       { or: the notes of a slide }
+    Text: string;          { the XML of its paragraphs }
+  end;
+
+  TLoader = class
+  public
+    Deck: TDeck;
+    Warnings: TStrings;
+    Zip: TZipSink;
+    Styles: TStringList;               { name -> the style's graphic or drawing-page properties element (not owned) }
+    Refs: array of TFrameRef;
+    procedure Warn(const msg: string);
+    procedure IndexStyles(root: TDOMNode);
+    function Props(const StyleName, Tag: string): TDOMElement;
+    procedure ReadObject(el: TDOMNode; Slide: TSlide; Decor: TList; Master: TMaster);
+    function AddRef(O: TSlideObject; Notes: TRichDoc; Frame: TDOMNode): Integer;
+  end;
+
+procedure TLoader.Warn(const msg: string);
+begin
+  if (Warnings <> nil) and (Warnings.IndexOf(msg) < 0) then Warnings.Add(msg);
+end;
+
+procedure TLoader.IndexStyles(root: TDOMNode);
+var
+  grp, c: TDOMNode;
+  g: Integer;
+const
+  Groups: array[0..1] of string = ('office:styles', 'office:automatic-styles');
+begin
+  for g := 0 to 1 do
+  begin
+    grp := ChildEl(root, Groups[g]);
+    if grp = nil then Continue;
+    c := grp.FirstChild;
+    while c <> nil do
+    begin
+      if TagOf(c) = 'style:style' then Styles.AddObject(Attr(c, 'style:family') + '/' + Attr(c, 'style:name'), c);
+      c := c.NextSibling;
+    end;
+  end;
+end;
+
+{ the graphic-properties (or drawing-page-properties) of a style, following parent styles }
+function TLoader.Props(const StyleName, Tag: string): TDOMElement;
+var
+  k, depth, fi: Integer;
+  fam: string;
+  st: TDOMNode;
+  nm: string;
+begin
+  Result := nil;
+  nm := StyleName;
+  for depth := 0 to 5 do
+  begin
+    if nm = '' then Exit;
+    k := -1;
+    fi := 0;
+    while (k < 0) and (fi <= 2) do
+    begin
+      case fi of
+        0: fam := 'graphic';
+        1: fam := 'drawing-page';
+      else
+        fam := 'presentation';
+      end;
+      k := Styles.IndexOf(fam + '/' + nm);
+      Inc(fi);
+    end;
+    if k < 0 then Exit;
+    st := TDOMNode(Styles.Objects[k]);
+    Result := ChildEl(st, Tag);
+    if Result <> nil then Exit;
+    nm := Attr(st, 'style:parent-style-name');
+  end;
+end;
+
+function TLoader.AddRef(O: TSlideObject; Notes: TRichDoc; Frame: TDOMNode): Integer;
+var
+  tb: TDOMNode;
+  n: Integer;
+begin
+  n := Length(Refs);
+  SetLength(Refs, n + 1);
+  Refs[n].O := O;
+  Refs[n].Notes := Notes;
+  tb := ChildEl(Frame, 'draw:text-box');
+  Refs[n].Text := InnerStr(tb);
+  Result := n;
+end;
+
+procedure TLoader.ReadObject(el: TDOMNode; Slide: TSlide; Decor: TList; Master: TMaster);
+var
+  tag, cls, st: string;
+  o: TSlideObject;
+  gp: TDOMElement;
+  r: TRect100;
+  v: Integer;
+  c: Cardinal;
+  img, href: string;
+  ims: TMemoryStream;
+  desc: TDOMNode;
+
+  procedure Geom;
+  var
+    t: Integer;
+  begin
+    r := Rect100(0, 0, 0, 0);
+    if ParseMm100(Attr(el, 'svg:x'), t) then r.X := t;
+    if ParseMm100(Attr(el, 'svg:y'), t) then r.Y := t;
+    if ParseMm100(Attr(el, 'svg:width'), t) then r.W := t;
+    if ParseMm100(Attr(el, 'svg:height'), t) then r.H := t;
+  end;
+
+  procedure Look(O: TSlideObject);
+  begin
+    gp := Props(Attr(el, 'draw:style-name'), 'style:graphic-properties');
+    if gp = nil then Exit;
+    O.HasFill := Attr(gp, 'draw:fill') = 'solid';
+    if ParseColor(Attr(gp, 'draw:fill-color'), c) then O.FillColor := c;
+    O.HasLine := Attr(gp, 'draw:stroke') = 'solid';
+    if ParseColor(Attr(gp, 'svg:stroke-color'), c) then O.LineColor := c;
+    if ParseMm100(Attr(gp, 'svg:stroke-width'), v) then O.LineWidth := v;
+    if HasAttr(gp, 'draw:textarea-vertical-align') then O.Anchor := ParseAnchor(Attr(gp, 'draw:textarea-vertical-align'));
+    if ParseMm100(Attr(gp, 'fo:padding-left'), v) then O.Inset := v;
+  end;
+
+begin
+  tag := TagOf(el);
+  st := Attr(el, 'draw:style-name');
+  if tag = 'draw:frame' then
+  begin
+    Geom;
+    if ChildEl(el, 'draw:text-box') <> nil then
+    begin
+      o := TSlideObject.Create(okText);
+      Look(o);
+      o.HasFill := o.HasFill and (Attr(Props(st, 'style:graphic-properties'), 'draw:fill') = 'solid');
+      if Slide = nil then begin o.Free; Warn('Text on a master page is not read yet'); Exit; end;
+      cls := Attr(el, 'presentation:class');
+      if HasAttr(el, 'mkp:ph') then
+      begin
+        o.Placeholder := Attr(el, 'mkp:ph');
+        o.PhIndex := StrToIntDef(Attr(el, 'mkp:phindex'), 0);
+        o.HasGeom := Attr(el, 'mkp:geom') = 'own';
+      end
+      else if KindOfClass(cls) <> '' then
+      begin
+        o.Placeholder := KindOfClass(cls);
+        o.HasGeom := True;
+      end
+      else o.HasGeom := True;
+      o.Geom := r;
+      Slide.Objects.Add(o);
+      AddRef(o, nil, el);
+    end
+    else if ChildEl(el, 'draw:image') <> nil then
+    begin
+      o := TSlideObject.Create(okPicture);
+      Look(o);
+      o.HasGeom := True;
+      o.Geom := r;
+      href := Attr(ChildEl(el, 'draw:image'), 'xlink:href');
+      ims := Zip.Get(href);
+      if ims <> nil then
+      begin
+        SetLength(o.ImageData, ims.Size);
+        if ims.Size > 0 then ims.ReadBuffer(o.ImageData[1], ims.Size);
+        if LowerCase(ExtractFileExt(href)) = '.png' then o.ImageMime := 'image/png' else o.ImageMime := 'image/jpeg';
+      end
+      else Warn('A picture is missing from the file: ' + href);
+      desc := ChildEl(el, 'svg:desc');
+      if desc <> nil then o.Alt := Utf(desc.TextContent);
+      if Slide <> nil then Slide.Objects.Add(o) else Decor.Add(o);
+    end
+    else
+      Warn('An object of a kind mkpresent does not have yet was left out');
+  end
+  else if (tag = 'draw:rect') or (tag = 'draw:ellipse') then
+  begin
+    Geom;
+    if tag = 'draw:rect' then o := TSlideObject.Create(okRect) else o := TSlideObject.Create(okEllipse);
+    Look(o);
+    o.HasGeom := True;
+    o.Geom := r;
+    if Slide <> nil then Slide.Objects.Add(o) else Decor.Add(o);
+  end
+  else if (tag <> '') and (Copy(tag, 1, 5) = 'draw:') and (tag <> 'draw:page-thumbnail') then
+    Warn('An object of a kind mkpresent does not have yet was left out (' + tag + ')');
+end;
+
+procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings);
+var
+  ld: TLoader;
+  cdoc, sdoc, mdoc, carrierDoc: TXMLDocument;
+  sroot, croot, ms, pg, c, body, pres, nb, mp: TDOMNode;
+  i, j, k, n, mi, li, t: Integer;
+  nm, mname, lname, ns, x, tmp, auto, fonts, bodyX, pagelay: string;
+  m: TMaster;
+  sl: TSlide;
+  decorSeen: TStringList;
+  pd: TPlaceholderDef;
+  gp: TDOMElement;
+  col: Cardinal;
+  carrier: TRichDoc;
+  mem, mc, mf, ms2, mmime: TMemoryStream;
+  z: TZipper;
+  paras: TParaArray;
+  slotParas: array of TParaArray;
+  cur: Integer;
+  fr: TDOMNode;
+  hidden: Boolean;
+  w, h: Integer;
+  masterByPage: TStringList;     { master-page name -> master name + #1 + layout name }
+  warn: TStrings;
+  decor: TList;
+  o: TSlideObject;
+  foreign: Boolean;
+  pl: TDOMNode;
+  title: TDOMNode;
+  meta: TMemoryStream;
+  mt: TDOMDocument;
+
+  procedure ReadMasterPage(mpEl: TDOMNode);
+  var
+    pname, mn, ln, cls, kind, dpn: string;
+    mm: TMaster;
+    L: Integer;
+    f: TDOMNode;
+    pdef: TPlaceholderDef;
+    r: TRect100;
+    tt, tw: Integer;
+    first: Boolean;
+    dl: TList;
+    q: Integer;
+    gp2: TDOMElement;
+  begin
+    pname := Attr(mpEl, 'style:name');
+    if HasAttr(mpEl, 'mkp:master') then
+    begin
+      mn := Attr(mpEl, 'mkp:master');
+      ln := Attr(mpEl, 'mkp:layout');
+    end
+    else
+    begin
+      mn := Attr(mpEl, 'style:display-name');
+      if mn = '' then mn := pname;
+      ln := 'Default';
+    end;
+    mm := Deck.FindMaster(mn);
+    first := mm = nil;
+    if first then mm := Deck.AddMaster(mn);
+    masterByPage.Values[pname] := mn + #1 + ln;
+    dpn := Attr(mpEl, 'draw:style-name');
+    gp2 := ld.Props(dpn, 'style:drawing-page-properties');
+    if (gp2 <> nil) and (Attr(gp2, 'draw:fill') = 'solid') and ParseColor(Attr(gp2, 'draw:fill-color'), col) then mm.Background := col;
+    L := mm.AddLayout(ln);
+    if first then dl := TList.Create else dl := nil;
+    try
+      f := mpEl.FirstChild;
+      while f <> nil do
+      begin
+        if TagOf(f) = 'draw:frame' then
+        begin
+          cls := Attr(f, 'presentation:class');
+          if HasAttr(f, 'mkp:ph') or ((cls <> '') and (KindOfClass(cls) <> '') and (ChildEl(f, 'draw:text-box') <> nil)) then
+          begin
+            pdef := Default(TPlaceholderDef);
+            if HasAttr(f, 'mkp:ph') then
+            begin
+              pdef.Kind := Attr(f, 'mkp:ph');
+              pdef.Index := StrToIntDef(Attr(f, 'mkp:phindex'), 0);
+            end
+            else
+            begin
+              pdef.Kind := KindOfClass(cls);
+              pdef.Index := 0;
+            end;
+            if HasAttr(f, 'mkp:fl') then
+            begin
+              pdef.Geom := Frac(StrToIntDef(Attr(f, 'mkp:fl'), 0), StrToIntDef(Attr(f, 'mkp:ft'), 0),
+                StrToIntDef(Attr(f, 'mkp:fw'), 0), StrToIntDef(Attr(f, 'mkp:fh'), 0));
+              pdef.Style := Attr(f, 'mkp:style');
+              pdef.Anchor := ParseAnchor(Attr(f, 'mkp:anchor'));
+            end
+            else
+            begin
+              r := Rect100(0, 0, 0, 0);
+              if ParseMm100(Attr(f, 'svg:x'), tt) then r.X := tt;
+              if ParseMm100(Attr(f, 'svg:y'), tt) then r.Y := tt;
+              if ParseMm100(Attr(f, 'svg:width'), tt) then r.W := tt;
+              if ParseMm100(Attr(f, 'svg:height'), tt) then r.H := tt;
+              pdef.Geom := Frac(Round(r.X * FracOne / Max(Deck.Width, 1)), Round(r.Y * FracOne / Max(Deck.Height, 1)),
+                Round(r.W * FracOne / Max(Deck.Width, 1)), Round(r.H * FracOne / Max(Deck.Height, 1)));
+              if pdef.Kind = 'title' then pdef.Style := 'Title'
+              else if pdef.Kind = 'subtitle' then pdef.Style := 'Subtitle'
+              else if pdef.Kind = 'body' then pdef.Style := 'Body 1'
+              else pdef.Style := 'Normal';
+            end;
+            SetLength(mm.Layouts[L].Places, Length(mm.Layouts[L].Places) + 1);
+            mm.Layouts[L].Places[High(mm.Layouts[L].Places)] := pdef;
+          end
+          else if first then ld.ReadObject(f, nil, dl, mm);
+        end
+        else if first and ((TagOf(f) = 'draw:rect') or (TagOf(f) = 'draw:ellipse')) then ld.ReadObject(f, nil, dl, mm);
+        f := f.NextSibling;
+      end;
+      if dl <> nil then
+        for q := 0 to dl.Count - 1 do mm.Decor.Add(TSlideObject(dl[q]));
+    finally
+      dl.Free;
+    end;
+  end;
+
+begin
+  ld := TLoader.Create;
+  ld.Deck := Deck;
+  ld.Warnings := Warnings;
+  ld.Zip := TZipSink.Create;
+  ld.Styles := TStringList.Create;
+  masterByPage := TStringList.Create;
+  cdoc := nil; sdoc := nil; carrierDoc := nil;
+  carrier := TRichDoc.Create;
+  tmp := TempName('load');
+  z := TZipper.Create;
+  mc := TMemoryStream.Create; mf := TMemoryStream.Create; ms2 := TMemoryStream.Create; mmime := TMemoryStream.Create;
+  try
+    ReadZip(FileName, ld.Zip);
+    if (ld.Zip.Get('content.xml') = nil) or (ld.Zip.Get('styles.xml') = nil) then
+      raise Exception.Create('Not an OpenDocument presentation');
+    cdoc := ParseXml(ld.Zip.Get('content.xml'));
+    sdoc := ParseXml(ld.Zip.Get('styles.xml'));
+    croot := cdoc.DocumentElement;
+    sroot := sdoc.DocumentElement;
+    ld.IndexStyles(sroot);
+    ld.IndexStyles(croot);
+
+    Deck.ClearContent;
+
+    { the title }
+    if ld.Zip.Get('meta.xml') <> nil then
+    begin
+      mt := ParseXml(ld.Zip.Get('meta.xml'));
+      try
+        title := nil;
+        pl := mt.DocumentElement;
+        if pl <> nil then
+        begin
+          pl := ChildEl(pl, 'office:meta');
+          title := ChildEl(pl, 'dc:title');
+        end;
+        if title <> nil then Deck.Title := Utf(title.TextContent);
+      finally
+        mt.Free;
+      end;
+    end;
+
+    { the size, from the page layout of the first master page }
+    ms := ChildEl(sroot, 'office:master-styles');
+    if ms <> nil then
+    begin
+      mp := ms.FirstChild;
+      while (mp <> nil) and (TagOf(mp) <> 'style:master-page') do mp := mp.NextSibling;
+      if mp <> nil then
+      begin
+        pagelay := Attr(mp, 'style:page-layout-name');
+        pl := ChildEl(sroot, 'office:automatic-styles');
+        if pl <> nil then
+        begin
+          c := pl.FirstChild;
+          while c <> nil do
+          begin
+            if (TagOf(c) = 'style:page-layout') and (Attr(c, 'style:name') = pagelay) then
+            begin
+              gp := ChildEl(c, 'style:page-layout-properties');
+              if (gp <> nil) and ParseMm100(Attr(gp, 'fo:page-width'), w) and ParseMm100(Attr(gp, 'fo:page-height'), h) then
+              begin
+                Deck.Width := w;
+                Deck.Height := h;
+              end;
+            end;
+            c := c.NextSibling;
+          end;
+        end;
+      end;
+      { the master pages }
+      mp := ms.FirstChild;
+      while mp <> nil do
+      begin
+        if TagOf(mp) = 'style:master-page' then ReadMasterPage(mp);
+        mp := mp.NextSibling;
+      end;
+    end;
+    if Deck.MasterCount = 0 then
+    begin
+      m := Deck.AddMaster('Default');
+      m.AddLayout('Blank');
+      masterByPage.Values['Standard'] := 'Default'#1'Blank';
+    end;
+
+    { the slides }
+    body := ChildEl(croot, 'office:body');
+    pres := ChildEl(body, 'office:presentation');
+    if pres = nil then raise Exception.Create('Not an OpenDocument presentation');
+    pg := pres.FirstChild;
+    while pg <> nil do
+    begin
+      if TagOf(pg) = 'draw:page' then
+      begin
+        nm := masterByPage.Values[Attr(pg, 'draw:master-page-name')];
+        if HasAttr(pg, 'mkp:master') then
+        begin
+          mname := Attr(pg, 'mkp:master');
+          lname := Attr(pg, 'mkp:layout');
+        end
+        else if nm <> '' then
+        begin
+          mname := Copy(nm, 1, Pos(#1, nm) - 1);
+          lname := Copy(nm, Pos(#1, nm) + 1, MaxInt);
+        end
+        else
+        begin
+          mname := Deck.Masters[0].Name;
+          lname := Deck.Masters[0].Layouts[0].Name;
+        end;
+        sl := TSlide.Create;
+        sl.Master := mname;
+        sl.Layout := lname;
+        gp := ld.Props(Attr(pg, 'draw:style-name'), 'style:drawing-page-properties');
+        if gp <> nil then
+        begin
+          sl.Hidden := Attr(gp, 'presentation:visibility') = 'hidden';
+          if (Attr(gp, 'draw:fill') = 'solid') and ParseColor(Attr(gp, 'draw:fill-color'), col) then
+          begin
+            sl.HasBg := True;
+            sl.Bg := col;
+          end;
+        end;
+        { Deck owns slides through its list: add before reading so the objects can refer to it }
+        c := pg.FirstChild;
+        while c <> nil do
+        begin
+          if TagOf(c) = 'presentation:notes' then
+          begin
+            fr := c.FirstChild;
+            while fr <> nil do
+            begin
+              if (TagOf(fr) = 'draw:frame') and (Attr(fr, 'presentation:class') = 'notes') then ld.AddRef(nil, sl.Notes, fr);
+              fr := fr.NextSibling;
+            end;
+          end
+          else ld.ReadObject(c, sl, nil, nil);
+          c := c.NextSibling;
+        end;
+        Deck.AdoptSlide(sl);
+      end;
+      pg := pg.NextSibling;
+    end;
+
+    { the text of every frame: one text document, handed to LoadOdt }
+    bodyX := '';
+    for i := 0 to High(ld.Refs) do
+      bodyX := bodyX + '<text:p>' + MarkerText(i) + '</text:p>' + ld.Refs[i].Text;
+    ns := NamespaceDecls(croot);
+    PutString(mc, '<?xml version="1.0" encoding="UTF-8"?>'#10 +
+      '<office:document-content' + ns + ' office:version="1.2"><office:font-face-decls>' +
+      InnerStr(ChildEl(croot, 'office:font-face-decls')) + '</office:font-face-decls><office:automatic-styles>' +
+      InnerStr(ChildEl(croot, 'office:automatic-styles')) + '</office:automatic-styles><office:body><office:text>' + bodyX +
+      '</office:text></office:body></office:document-content>');
+    { styles: the file's own, so the named styles of the text are found; the master pages stay (they are ignored there) }
+    ld.Zip.Get('styles.xml').Position := 0;
+    ms2.CopyFrom(ld.Zip.Get('styles.xml'), ld.Zip.Get('styles.xml').Size);
+    ms2.Position := 0;
+    PutString(mmime, MIME_TEXT);
+    PutString(mf, '<?xml version="1.0" encoding="UTF-8"?>'#10 +
+      '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">'#10 +
+      ' <manifest:file-entry manifest:full-path="/" manifest:media-type="' + MIME_TEXT + '"/>'#10 +
+      ' <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'#10 +
+      ' <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'#10 +
+      '</manifest:manifest>'#10);
+    z.Entries.AddFileEntry(mmime, 'mimetype').CompressionLevel := clnone;
+    z.Entries.AddFileEntry(mf, 'META-INF/manifest.xml');
+    z.Entries.AddFileEntry(mc, 'content.xml');
+    z.Entries.AddFileEntry(ms2, 'styles.xml');
+    if FileExists(tmp) then DeleteFile(tmp);
+    z.SaveToFile(tmp);
+    LoadOdt(carrier, tmp, Warnings);
+
+    { the deck's style sheet is the one of the text }
+    Deck.Styles.ApplyStyleSheet(carrier.StyleSheet, nil);
+    Deck.Styles.DefaultAttrs := carrier.DefaultAttrs;
+    Deck.Styles.DefaultStyle := carrier.DefaultStyle;
+    Deck.Styles.ClearUndo;
+    Deck.SyncStyles;
+
+    { deal the paragraphs out to the frames }
+    SetLength(slotParas, Length(ld.Refs));
+    cur := -1;
+    for i := 0 to carrier.ParaCount - 1 do
+    begin
+      if IsMarker(Utf(carrier.ParaText(i)), n) then begin cur := n; Continue; end;
+      if (cur >= 0) and (cur <= High(slotParas)) then
+      begin
+        SetLength(slotParas[cur], Length(slotParas[cur]) + 1);
+        slotParas[cur][High(slotParas[cur])] := carrier.ParaAt(i);
+      end;
+    end;
+    for i := 0 to High(ld.Refs) do
+    begin
+      if Length(slotParas[i]) = 0 then Continue;
+      if ld.Refs[i].O <> nil then ld.Refs[i].O.Text.ReplaceAll(slotParas[i])
+      else ld.Refs[i].Notes.ReplaceAll(slotParas[i]);
+    end;
+  finally
+    mc.Free; mf.Free; ms2.Free; mmime.Free;
+    z.Free;
+    if FileExists(tmp) then DeleteFile(tmp);
+    carrier.Free;
+    cdoc.Free; sdoc.Free;
+    masterByPage.Free;
+    ld.Styles.Free;
+    ld.Zip.Free;
+    ld.Free;
+  end;
+end;
+
+initialization
+  FS := DefaultFormatSettings;
+  FS.DecimalSeparator := '.';
+end.

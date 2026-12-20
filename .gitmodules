@@ -1,0 +1,3 @@
+[submodule "mkdoc"]
+	path = mkdoc
+	url = https://github.com/mythicalkingdom/mkdoc

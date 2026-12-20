@@ -1,0 +1,39 @@
+# Run inside the Windows guest (RDPWindows-pptx). Opens every .pptx in the "in" folder of the share with the real
+# PowerPoint and writes, for each file, one PNG per slide and a PDF into the "out" folder, so that the Linux side can look at
+# what PowerPoint makes of a file mkpresent exported.
+#   powershell -ExecutionPolicy Bypass -File Z:\render-pptx.ps1 [-Root Z:\]
+# Output is FLAT (<name>-Slide1.PNG, <name>.pdf, render.log): files made by the guest belong to root on the host, and
+# a root-owned subfolder could not be cleaned out by the normal user.
+param([string]$Root = "Z:\")
+$in  = Join-Path $Root "in"
+$out = Join-Path $Root "out"
+$tmp = Join-Path $env:TEMP "pptx-render"
+$log = Join-Path $out "render.log"
+Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $tmp | Out-Null
+"start $(Get-Date -Format s) as $(whoami)" | Out-File $log -Encoding utf8
+try {
+  $app = New-Object -ComObject PowerPoint.Application
+  "PowerPoint $($app.Version) build $($app.Build)" | Out-File $log -Append -Encoding utf8
+  foreach ($f in Get-ChildItem $in -Filter *.pptx) {
+    $work = Join-Path $tmp $f.BaseName
+    New-Item -ItemType Directory -Force $work | Out-Null
+    try {
+      # Open(FileName, ReadOnly, Untitled, WithWindow): read only, no window
+      $p = $app.Presentations.Open($f.FullName, -1, 0, 0)
+      $n = $p.Slides.Count
+      $p.Export($work, "PNG", 1280, 720)                       # Slide1.PNG, Slide2.PNG ...
+      $p.SaveAs((Join-Path $work "powerpoint.pdf"), 32)        # 32 = ppSaveAsPDF
+      $p.Close()
+      Get-ChildItem $work | ForEach-Object { Copy-Item $_.FullName (Join-Path $out ($f.BaseName + "-" + $_.Name)) -Force }
+      "ok $($f.Name): $n slides" | Out-File $log -Append -Encoding utf8
+    } catch {
+      "FAILED $($f.Name): $($_.Exception.Message)" | Out-File $log -Append -Encoding utf8
+    }
+  }
+} catch {
+  "FAILED to start PowerPoint: $($_.Exception.Message)" | Out-File $log -Append -Encoding utf8
+} finally {
+  if ($app) { try { $app.Quit() } catch {} }
+}
+"done $(Get-Date -Format s)" | Out-File $log -Append -Encoding utf8

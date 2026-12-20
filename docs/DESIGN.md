@@ -1,0 +1,226 @@
+# MKPresent: design
+
+A presentation program in Free Pascal / Lazarus, for **church and teaching slides first**. It is the sibling of
+MKWrite: the same ideas, the same helpers, the same look, so that learning one helps with the other.
+
+## Decisions (settled)
+
+| Topic | Decision |
+|---|---|
+| Emphasis | Church and teaching: Scripture, songs, outlines, announcements. Business features (charts, SmartArt, rich animation) only if needed later. |
+| Native format | **ODP** (OpenDocument Presentation), loaded and saved with full fidelity. |
+| Export | **PPTX is the important one** (make it here, hand it to people who use PowerPoint). Also PDF (slides, handouts, notes), PNG per slide, HTML. |
+| Import | Markdown/outline (early), PPTX only after the native format works. |
+| Slide size | 16:9 to start. Size is a property of the document, never a constant (see "Not locked to 16:9"). |
+| UI | One document per tab (as MKWrite); a slide-sorter strip at the side of each. |
+| Helpers | The same programs and the same protocol as MKWrite; one helper runs in both. |
+| Styles | The same user-defined paragraph/character styles, with parts, as MKWrite. |
+
+## Sharing code with MKWrite
+
+The text engine is the most expensive part to write, and MKWrite already has it. A text frame on a slide is a
+`TRichDoc` that has a fixed width and no pages.
+
+Units to share, unchanged: `uRich` (text model, styles, parts), `uImage`, `uHelper`, `uLayout`, `uMarkdown`,
+`uSpell*`, `uRecovery`, `uTheme`/`uFlat` (look).
+Units written for MKPresent: `uSlide` (scene model), `uOdp`, `uPptxOut`, `uPdf` (a slide variant), `uSlideDraw`
+and the GUI.
+
+How to share: **one common source folder on the unit path of both projects**, not two copies that drift apart. This
+means moving the shared units out of `~/mkwrite/src`, which touches MKWrite, so it is a step to do deliberately and
+with MKWrite's tests passing before and after. Until then MKPresent can point its unit path at `~/mkwrite/src`.
+Two requirements on the shared units: no `uses` of anything in `gui/`, and the existing `make test` suites keep
+passing in MKWrite.
+
+## Model
+
+```
+TDeck            title, slide size (width x height, in 1/100 mm), theme, styles (shared with TRichDoc), masters
+ ├─ TMaster[]    name, background, objects (logo, number, footer), placeholders, per-level text style
+ │   └─ TLayout[]  name, placeholders (kind, geometry): Title, Title+Body, Two Body, Scripture, Lyrics, Blank
+ └─ TSlide[]     layout ref, objects, notes (TRichDoc), transition, hidden flag
+      └─ TObject  kind (text, picture, shape, line, group), x y w h rotation, z, object style,
+                  content (TRichDoc for text), placeholder ref (or none), source (helper record)
+```
+
+- Units are 1/100 mm (what ODP uses); nothing is stored in pixels.
+- A **placeholder** object inherits geometry and text style from its layout, and the layout's from the master. An
+  override of one property is stored on the slide object; "Reset to layout" removes it. (Same rule as MKWrite's
+  styles: change it in one place and everything that did not override it follows.)
+- **Text styles are the document's styles**, exactly MKWrite's: paragraph and character styles, user-defined, with
+  parts, with Update Style from Selection. A deck starts with Title, Subtitle, Body 1-5, Scripture (with a
+  Reference part, as Bible Quote), Lyric, Caption, Footer, Note. Style names that MKWrite helpers already use
+  (Bible Quote, Bible Reference...) are added if missing so helpers work unchanged.
+- **Theme**: a palette (named colours) and two fonts. Styles may refer to `Accent 2` instead of a fixed colour,
+  so a new theme recolours the deck.
+- **Object styles** (fill, line, shadow, margins, vertical anchor) are named and shared, as in Impress.
+- **Save as Startup Defaults** stores styles, theme, size and master for every new deck, as in MKWrite.
+
+### Not locked to 16:9
+
+- Slide width/height live in `TDeck` and the master; layouts store geometry as **fractions of the slide**
+  or as anchors (left/right/centre + margin), so switching size (4:3, 16:10, A4 handout, vertical signage) reflows
+  the layouts instead of leaving objects off the page.
+- No code may use 1920, 1080 or 16/9. Rendering scales a deck-size rectangle to the view, and PDF/PPTX write the
+  deck's size. A test saves and renders a 4:3 and a portrait deck from the first week.
+- Changing size on an existing deck shows a choice: scale content or keep it and re-fit the placeholders.
+
+## Formats
+
+### ODP (native)
+Reuse the ODT work: zip and manifest, `styles.xml`, automatic styles, `mkw:` extension namespace for what ODP
+cannot hold (helper `source` and `data`, parts, theme colour names). ODP has masters ("master pages"), layouts,
+presentation styles and graphic styles, so nothing needs a private structure. Other programs, including Impress,
+must open the file and ignore the extras. Round-trip test: load, save, load, compare the model.
+
+### PPTX export (priority)
+What it writes, in order of importance:
+
+1. Slide size, theme colours and fonts, masters and layouts, so the recipient can still use "Layout" and
+   "Reset" in PowerPoint and change the look globally.
+2. Text frames in placeholders with **real PowerPoint paragraph styles/levels** where a style maps to one
+   (Title, Body 1-5), and direct formatting otherwise. A named MKPresent style that has no counterpart is
+   written as direct formatting with the name kept in a `mkw` custom attribute.
+3. Pictures, simple shapes, lines, backgrounds, speaker notes, hidden slides, simple transitions.
+4. Fonts: PowerPoint will substitute a font it does not have. The export writes the font name and, with an option,
+   warns when the font is not one commonly on Windows/Mac.
+
+Anything that cannot be written (e.g. a helper's live object) is written as a picture of it and listed in an
+**export report** shown after saving. Verification: open the result in LibreOffice (headless convert to PDF and
+compare with our own PDF), and, when available, `python-pptx` as a schema sanity check in the tests. We have no
+PowerPoint here, so a sample file should be opened by a real PowerPoint user before each release.
+
+### Markdown / outline (import, and export)
+```
+# Title                    -> a slide with the Title layout (or a Section slide if it has no text under it)
+## Slide heading           -> a Title+Body slide; `#` and `##` depth is configurable
+- point                    -> Body 1;  nested lists -> Body 2-5
+> Matthew 6:33 KJV         -> Scripture style (reference after the last line becomes the Reference part)
+---                        -> explicit slide break; a very long body is split by the "max lines per slide" setting
+Notes: ...                 -> speaker notes for the slide
+```
+This is the quickest way to make a deck, and it pairs well with helpers (a helper can return Markdown for a whole
+sermon outline). It goes both ways: a deck exports as an outline, which is useful for a handout or a bulletin.
+
+### Other
+PDF (slides; handouts with 2-6 per page; notes pages) through the same drawing routine as the screen; PNG per slide;
+HTML. Later: PPTX import (text, masters, layouts, pictures, notes; the rest reported as lost).
+
+## Helpers
+
+Protocol version 1, **unchanged**, so every existing helper (MKBible Helper...) works in both programs without
+a rebuild. Configured the same way (`~/.config/mkpresent/helpers.txt`, same format; a setting to also read
+MKWrite's file would let users keep one list).
+
+What MKPresent does with a reply:
+
+- `paragraphs` go into the selected text frame at the caret, or into a new frame in the layout's body placeholder if
+  no frame is selected. The caret case is the same code path as MKWrite.
+- A long passage can be **split across slides** (option on the insert: "one slide per paragraph / per N lines /
+  keep together"), each slide being a normal slide with the same helper `source`, so Edit Helper Text rebuilds all
+  the slides of that insertion. This is the one behaviour a slide program needs that a word processor does not.
+
+Optional, additive fields (a helper that ignores them still works, so the version stays 1; MKWrite ignores them):
+
+- Request: `"program": "mkpresent"`, `"slide": {"layouts": [...], "index": 3}`, `"slideSize": {"w":..,"h":..}`.
+- Reply: `"slides": [ { "layout": "Scripture", "placeholders": { "title": [paragraphs], "body": [paragraphs] },
+  "notes": [paragraphs] } ]` for helpers that want to decide the slide breaks themselves (a song helper that knows verse
+  and chorus). A helper wishing to work in both programs returns `paragraphs`; one that wants slides adds `slides`.
+  MKPresent prefers `slides` when present and falls back to `paragraphs`.
+
+Stored in the deck exactly as in MKWrite: `mkw:source` with helper, action, data on each inserted object.
+
+## UI
+
+Tab per deck (reuse `uTabs`). Inside a tab:
+
+```
++----------------------------------------------------------+
+| menu / toolbar (style, font, size, colour, align, insert)|
++--------+-------------------------------------+-----------+
+| sorter |                                     | Notes     |
+| strip  |         slide canvas (BGRA)         | / Styles  |
+| (thumb |   selection handles, snap guides    | / Layout  |
+| nails) |                                     | (optional)|
++--------+-------------------------------------+-----------+
+```
+
+- Sorter strip: thumbnails rendered by the same draw routine; drag to reorder; insert, duplicate, hide, delete;
+  multi-select; section dividers (useful for a service order).
+- Canvas: select, move, resize, rotate, nudge with arrows, snap to guides and to the layout's placeholders, align and
+  distribute, group, z-order. Double-click a text frame to edit it; the text editing is `uRichView`'s code
+  adapted to a frame.
+- Look: the flat style of MKWrite, so the program is recognisable.
+- Presenter: full-screen on the chosen monitor, presenter view (next slide, notes, clock) on the other; keys as in
+  PowerPoint/Impress (space, arrows, B for black, W for white, number + Enter).
+
+## Phases
+
+1. **Model, ODP round-trip, PDF export**, headless, with tests (`make test`). Includes 4:3 and portrait test decks.
+2. **Markdown import/export**, since it gives a way to create decks while the editor does not exist yet.
+3. **Editor**: tabs, sorter strip, canvas, text frame editing, styles dialog (from MKWrite).
+4. **Masters, layouts, theme editor; helper protocol and the slide-splitting insert.**
+5. **PPTX export.**
+6. **Presenter mode, transitions.**
+7. Shapes, tables, media; **PPTX import**; whatever business features turn out to be needed.
+
+## Risks
+
+- **Text fitting must be identical in editor, PDF and PPTX.** The PowerPoint reader lays out text with its own
+  metrics, so a frame that fits here may wrap differently there. Mitigations: PPTX text frames get a little slack,
+  fit options are exported (`normAutofit` with font scale) where possible, and the export report warns about frames
+  that are within a small margin of overflowing.
+- **PPTX is only checkable here via LibreOffice and a schema.** See above.
+- **Shared units couple the two programs.** A change to `uRich` has to keep both test suites green; this is the price
+  of "learn one, know the other", and the tests are what make it safe.
+- **Canvas editing is the biggest UI job** and is deliberately after the model and formats are proven.
+
+## Shared code: a common subproject (decision)
+
+MKRTL holds the OS layer (files, sockets, processes) and its rule is "uses only MKRTL units". The text engine
+(`uRich`, `uLayout`, `uImage`, `uHelper`, `uMarkdown`, spelling, recovery, the ODT and PDF writers) is a different
+kind of thing: a **document layer** that sits above MKRTL. It should be its own sibling project (working name
+`mkdoc`) with the same rules as MKRTL: only add, no GUI units, every unit has a test, consumers move their checkout
+forward when they are ready, `check-consumers` is run first. Both MKWrite and MKPresent would build against it.
+
+Phase 1 showed what the extraction has to include, and so when to do it:
+
+- `uOdt` is one 550-line procedure with nested helpers, so MKPresent cannot reuse its paragraph and style writing
+  directly; it goes through `SaveOdt`/`LoadOdt` (see "How ODP is written"). Splitting out `WriteParas`, `WriteStyles`
+  and their readers would remove that detour.
+- `uPdf` keeps the font lookup, the measurer and the line drawing private; `uSlidePdf` has adapted copies
+  (marked TECH DEBT in the unit). They belong in a shared unit.
+- `TLayout` takes its width from the root document's page setup, so a frame cannot share styles with the deck through
+  `CreateStory` and still have its own width. MKPresent copies the style sheet into each frame instead
+  (`TDeck.SyncStyles`). A `Width` override on `TLayout` would let frames be real stories.
+
+**Done (2026-12-20):** `~/mkdoc` exists with uImage, uRich, uLayout, uHelper, uMarkdown, uOdt, uPdf, uToc, uCount, uHtml,
+uHtmlIn, uRtf, uRtfOut, uDocx, uDocxOut, uClip, uSmart, uRecovery and their 16 test programs (`make test`); mkwrite
+and mkpresent build against it (a git submodule at `mkdoc/` in each, `MKDOC` in the Makefile; `../mkdoc/src` in `gui/mkwrite.lpi`) and
+`mkdoc/tools/check-consumers.sh` tests both. Left in mkwrite: uGoogle, uVersion, uSpell, uSpellPack (the pack URL and
+dictionary folders are the program's) and the GUI. The files of the moved units are copies in mkdoc and deleted from
+mkwrite's tree; git history of those files is still in mkwrite (see the README of mkdoc for the leftovers).
+
+## How ODP is written (phase 1, built)
+
+All text frames and the notes of a deck are put into one carrier `TRichDoc` (with the deck's styles), each behind a
+marker paragraph `@@MKPn@@`. MKWrite's `SaveOdt` writes it; the result is cut apart at the markers and the pieces go
+into `draw:text-box` elements. `LoadOdp` does the reverse with `LoadOdt`. A master page of ODP is a master and a layout
+in one, so each layout is written as a master page, with `mkp:master` / `mkp:layout` (namespace `urn:mkpresent:1`) saying
+which. Layout positions are also saved as exact fractions (`mkp:fl/ft/fw/fh`) so a size change reflows them.
+
+Checked: round trip of text, styles, parts, placeholders, overridden positions, shapes, notes, hidden slides and
+background colours at 16:9, 4:3 and portrait; LibreOffice converts the files.
+
+### Known gap: Impress ignores named paragraph styles
+Opened in LibreOffice Impress the slides have the right structure and positions, but the text loses its style: Impress
+has no paragraph-style family and honours only formatting written directly on the paragraph, so a Title is small and
+left-aligned there. MKPresent itself restores the styles exactly. To fix: write each text paragraph's **resolved**
+formatting as an automatic style with the named style as its parent, marked `mkp:flat`, and have `LoadOdp` map such a
+style back to its parent (plus whatever differs from it, which is the direct formatting). The same resolving code is
+needed anyway for PPTX export, so build it once, for both, when PPTX export is started.
+
+## Not yet done in phase 1
+- Text on a master page (decor is shapes and pictures only), theme colours, autofit of text, rotation, transitions.
+- Handout and notes pages in PDF; links in slide text.
+- Inline pictures and tables inside a text frame are not drawn.
