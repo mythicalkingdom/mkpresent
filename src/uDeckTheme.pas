@@ -9,8 +9,9 @@ uses SysUtils, uRich, uSlide;
 function ThemeEqual(const A, B: TDeckTheme): Boolean;
 function ThemeToStr(const T: TDeckTheme): string;                   { for the file: RRGGBB,...|head font|body font }
 function ThemeFromStr(const S: string; out T: TDeckTheme): Boolean;
-{ the deck gets NewTheme: styles, default text, shapes, backgrounds and decor that used a colour of the old theme take
-  the new one, and the fonts likewise (titles and subtitles follow the heading font) }
+{ the deck gets NewTheme: shapes, backgrounds and decor that are set to a colour of the theme (their slot) take its new
+  colour; styles and default text that have a colour or font of the old theme take the new one (by value, until styles
+  can refer to the theme too); titles and subtitles follow the heading font }
 procedure ApplyTheme(Deck: TDeck; const NewTheme: TDeckTheme);
 
 implementation
@@ -79,10 +80,11 @@ begin
   Result := C;
 end;
 
-procedure MapObject(const M: TColorMap; O: TSlideObject);
+{ an object, a background: what refers to the theme gets the colour of its slot }
+procedure Resolve(const T: TDeckTheme; O: TSlideObject);
 begin
-  if O.HasFill then O.FillColor := Mapped(M, O.FillColor);
-  if O.HasLine then O.LineColor := Mapped(M, O.LineColor);
+  if (O.FillSlot >= 0) and (O.FillSlot <= 7) then O.FillColor := T.Colors[O.FillSlot];
+  if (O.LineSlot >= 0) and (O.LineSlot <= 7) then O.LineColor := T.Colors[O.LineSlot];
 end;
 
 procedure ApplyTheme(Deck: TDeck; const NewTheme: TDeckTheme);
@@ -131,14 +133,14 @@ begin
   for k := 0 to Deck.MasterCount - 1 do
   begin
     ms := Deck.Masters[k];
-    ms.Background := Mapped(m, ms.Background);
-    for j := 0 to ms.Decor.Count - 1 do MapObject(m, TSlideObject(ms.Decor[j]));
+    if (ms.BackgroundSlot >= 0) and (ms.BackgroundSlot <= 7) then ms.Background := NewTheme.Colors[ms.BackgroundSlot];
+    for j := 0 to ms.Decor.Count - 1 do Resolve(NewTheme, TSlideObject(ms.Decor[j]));
   end;
   for k := 0 to Deck.SlideCount - 1 do
   begin
     sl := Deck.Slides[k];
-    if sl.HasBg then sl.Bg := Mapped(m, sl.Bg);
-    for j := 0 to sl.Objects.Count - 1 do MapObject(m, TSlideObject(sl.Objects[j]));
+    if sl.HasBg and (sl.BgSlot >= 0) and (sl.BgSlot <= 7) then sl.Bg := NewTheme.Colors[sl.BgSlot];
+    for j := 0 to sl.Objects.Count - 1 do Resolve(NewTheme, TSlideObject(sl.Objects[j]));
   end;
   Deck.Theme := NewTheme;
   Deck.SyncStyles;

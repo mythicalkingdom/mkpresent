@@ -96,6 +96,8 @@ type
     procedure Backward;
     function AddTextBox(const R: TRect100): TSlideObject;
     function AddShape(Kind: TObjKind; const R: TRect100): TSlideObject;
+    { fill or outline of the selected shapes: a colour of the theme (Slot 0..7), or its own (Slot -1, Color), or none }
+    procedure SetShapeColor(Fill: Boolean; Slot: Integer; Color: Cardinal; None: Boolean);
     function AddPicture(const Data: RawByteString; PxW, PxH: Integer; const Alt: string): TSlideObject;
 
     { slides }
@@ -750,6 +752,30 @@ begin
   Changed;
 end;
 
+procedure TDeckEditor.SetShapeColor(Fill: Boolean; Slot: Integer; Color: Cardinal; None: Boolean);
+var
+  k: Integer;
+begin
+  Push;
+  for k := 0 to High(FMulti) do
+    with TSlideObject(CurrentSlide.Objects[FMulti[k]]) do
+      if Kind in [okRect, okEllipse] then
+      begin
+        if Slot >= 0 then Color := FDeck.Theme.Colors[Slot];
+        if Fill then
+        begin
+          HasFill := not None;
+          if not None then begin FillColor := Color; FillSlot := Slot; end;
+        end
+        else
+        begin
+          HasLine := not None;
+          if not None then begin LineColor := Color; LineSlot := Slot; end;
+        end;
+      end;
+  Changed;
+end;
+
 procedure TDeckEditor.BringToFront;
 var
   k, n: Integer;
@@ -940,6 +966,7 @@ begin
   nw.Hidden := old.Hidden;
   nw.HasBg := old.HasBg;
   nw.Bg := old.Bg;
+  nw.BgSlot := old.BgSlot;
   FDeck.DeleteSlide(FSlide);
   SetSel(-1);
   Changed;

@@ -36,7 +36,8 @@ type
     function LayoutOfSlide(S: Integer): Integer;       { -1 for slide 0 }
     procedure SyncDecor;                                { after the decor (slide 0) was edited }
     function Background: Cardinal;
-    procedure SetBackground(C: Cardinal);
+    function BackgroundSlot: Integer;
+    procedure SetBackground(C: Cardinal; Slot: Integer);
     function AddLayout(const LName: string; CopyOf: Integer): Integer;     { returns its layout number }
     procedure RenameLayout(I: Integer; const NewName: string);
     procedure DeleteLayout(I: Integer);
@@ -104,6 +105,8 @@ begin
   w := FScratch.AddMaster(WorkMasterName);
   e.Background := FMaster.Background;
   w.Background := FMaster.Background;
+  e.BackgroundSlot := FMaster.BackgroundSlot;
+  w.BackgroundSlot := FMaster.BackgroundSlot;
   { slide 0: the decor as objects }
   s0 := TSlide.Create;
   s0.Master := EditMasterName;
@@ -200,10 +203,18 @@ begin
   Result := EditM.Background;
 end;
 
-procedure TMasterSession.SetBackground(C: Cardinal);
+function TMasterSession.BackgroundSlot: Integer;
 begin
+  Result := EditM.BackgroundSlot;
+end;
+
+procedure TMasterSession.SetBackground(C: Cardinal; Slot: Integer);
+begin
+  if Slot >= 0 then C := FScratch.Theme.Colors[Slot];
   EditM.Background := C;
   WorkM.Background := C;
+  EditM.BackgroundSlot := Slot;
+  WorkM.BackgroundSlot := Slot;
 end;
 
 function TMasterSession.UniqueName(const Base: string): string;
@@ -294,6 +305,7 @@ var
   found: Boolean;
 begin
   FMaster.Background := EditM.Background;
+  FMaster.BackgroundSlot := EditM.BackgroundSlot;
   FMaster.Decor.Clear;
   for i := 0 to FScratch.Slides[0].Objects.Count - 1 do
     FMaster.Decor.Add(FReal.CloneObject(TSlideObject(FScratch.Slides[0].Objects[i])));

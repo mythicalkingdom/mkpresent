@@ -8,13 +8,13 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
@@ -366,6 +366,8 @@ begin
   FMenu.AddMenu('Format', 'o');
   Item('Styles...', cmStyles, VK_F11);
   Item('Theme...', cmTheme);
+  Item('Shape Fill...', cmShapeFill);
+  Item('Shape Outline...', cmShapeLine);
   FMenu.AddCheck('Shrink Text on Overflow', Ord(cmAutofit));
   FMenu.AddMenu('Insert', 'I');
   Item('Text Box', cmTextBox);
@@ -685,6 +687,7 @@ var
   t: TDeckTab;
   ed: TDeckEditor;
   nt: TDeckTheme;
+  cc, cc2: TColorChoice;
   d: TOpenDialog;
   sd: TSaveDialog;
   nd: TDeck;
@@ -839,8 +842,10 @@ begin
         begin
           HasFill := True;
           FillColor := t.Deck.Theme.Colors[3];
+          FillSlot := 3;
           HasLine := True;
           LineColor := t.Deck.Theme.Colors[0];
+          LineSlot := 0;
           LineWidth := 50;
         end;
         t.Modified := True;
@@ -885,6 +890,33 @@ begin
         begin
           ed.Push;
           t.Deck.ApplyStyleSheet(sheet, renames);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
+    cmShapeFill, cmShapeLine:
+      begin
+        FCanvas.EndEdit;
+        CloseFlatPopups;
+        cc.None := False;
+        cc.Slot := -1;
+        cc.Color := $FFFFFF;
+        if (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind in [okRect, okEllipse]) then
+          if Cmd = cmShapeFill then
+          begin
+            cc.Slot := ed.SelectedObject.FillSlot;
+            cc.Color := ed.SelectedObject.FillColor;
+            cc.None := not ed.SelectedObject.HasFill;
+          end
+          else
+          begin
+            cc.Slot := ed.SelectedObject.LineSlot;
+            cc.Color := ed.SelectedObject.LineColor;
+            cc.None := not ed.SelectedObject.HasLine;
+          end;
+        if ColorChoiceDialog(Self, 'Shape Fill or Outline', t.Deck.Theme, True, cc, cc2) then
+        begin
+          ed.SetShapeColor(Cmd = cmShapeFill, cc2.Slot, cc2.Color, cc2.None);
           t.Modified := True;
           UpdateAll;
         end;
@@ -1091,7 +1123,7 @@ var
   t: TDeckTab;
   nm: string;
   li: Integer;
-  cd: TColorDialog;
+  cc, cc2: TColorChoice;
   kind: string;
 begin
   t := Tab;
@@ -1144,18 +1176,15 @@ begin
       end;
     cmMasterBg:
       begin
-        cd := TColorDialog.Create(Self);
-        try
-          cd.Color := TColor(RGBToColor((t.Session.Background shr 16) and $FF, (t.Session.Background shr 8) and $FF, t.Session.Background and $FF));
-          if cd.Execute then
-          begin
-            t.Ed.Push;
-            t.Session.SetBackground((Cardinal(Red(cd.Color)) shl 16) or (Cardinal(Green(cd.Color)) shl 8) or Blue(cd.Color));
-            t.Modified := True;
-            UpdateAll;
-          end;
-        finally
-          cd.Free;
+        cc.None := False;
+        cc.Slot := t.Session.BackgroundSlot;
+        cc.Color := t.Session.Background;
+        if ColorChoiceDialog(Self, 'Background', t.Deck.Theme, False, cc, cc2) then
+        begin
+          t.Ed.Push;
+          t.Session.SetBackground(cc2.Color, cc2.Slot);
+          t.Modified := True;
+          UpdateAll;
         end;
       end;
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber:

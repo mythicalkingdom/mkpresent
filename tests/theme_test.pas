@@ -26,7 +26,7 @@ var
   d, d2: TDeck;
   t, t2: TDeckTheme;
   s: TSlide;
-  o, own: TSlideObject;
+  o, own, same: TSlideObject;
   ed: TDeckEditor;
   w: TStringList;
   fn: string;
@@ -39,15 +39,21 @@ begin
     Check(o.FillColor = d.Theme.Colors[2], 'a new shape takes accent 1');
     own := d.AddShape(s, okEllipse, Rect100(1000, 5000, 3000, 3000));
     own.FillColor := $123456;                                          { a colour of its own }
+    own.FillSlot := -1;
     own.HasLine := True;
-    own.LineColor := d.Theme.Colors[0];                                 { the text colour }
+    own.LineSlot := 0;                                                  { the text colour of the theme }
+    own.LineColor := d.Theme.Colors[0];
+    same := d.AddShape(s, okRect, Rect100(5000, 5000, 1000, 1000));    { the same value as accent 1, but picked by hand }
+    same.FillSlot := -1;
     s.HasBg := True;
     s.Bg := d.Theme.Colors[1];
+    s.BgSlot := 1;
     d.Masters[0].Decor.Add(d.CloneObject(o));
 
     t := d.Theme;
     t.Colors[2] := $0050A0;
     t.Colors[0] := $101040;
+    t.Colors[1] := $FAF5E6;
     t.HeadFont := 'DejaVu Serif';
     t.BodyFont := 'DejaVu Sans';
     ed := TDeckEditor.Create(d);
@@ -58,7 +64,9 @@ begin
       Check(own.FillColor = $123456, 'a colour of its own stays');
       Check(own.LineColor = $101040, 'a line in the text colour follows it');
       Check(TSlideObject(d.Masters[0].Decor[0]).FillColor = $0050A0, 'decor follows too');
-      Check(s.Bg = d.Theme.Colors[1], 'the background colour did not change');
+      Check(same.FillColor = DefaultTheme.Colors[2], 'a colour picked by hand stays, though it equals the theme colour');
+      Check(s.Bg = $FAF5E6, 'a background set to the theme background follows it');
+      Check(d.Masters[0].Background = $FAF5E6, 'so does the background of the master');
       Check(d.Styles.DefaultAttrs.Color = $101040, 'default text colour');
       Check(d.Styles.DefaultAttrs.FontName = 'DejaVu Sans', 'default (body) font');
       st := StyleNamed(d, 'Title');
@@ -76,9 +84,26 @@ begin
     finally
       ed.Free;
     end;
+    { the command: a theme colour, one's own, none }
+    ed := TDeckEditor.Create(d);
+    try
+      ed.SlideIndex := 0;
+      ed.Selected := 4;                                                { the shape picked by hand }
+      ed.SetShapeColor(True, 4, 0, False);
+      with TSlideObject(d.Slides[0].Objects[4]) do
+        Check((FillSlot = 4) and (FillColor = d.Theme.Colors[4]) and HasFill, 'fill: a theme colour');
+      ed.SetShapeColor(True, -1, $445566, False);
+      with TSlideObject(d.Slides[0].Objects[4]) do
+        Check((FillSlot = -1) and (FillColor = $445566), 'fill: a colour of its own');
+      ed.SetShapeColor(False, 0, 0, True);
+      with TSlideObject(d.Slides[0].Objects[4]) do
+        Check(not HasLine, 'outline: none');
+    finally
+      ed.Free;
+    end;
     { after undo the objects are other copies: look again }
     o := TSlideObject(d.Slides[0].Objects[2]);
-    Check(o.FillColor = DefaultTheme.Colors[2], 'the colour of the restored shape');
+    Check((o.FillColor = DefaultTheme.Colors[2]) and (o.FillSlot = 2), 'the colour and the slot of the restored shape');
 
     ApplyTheme(d, t);
     fn := GetCurrentDir + '/build/test/theme.odp';
@@ -89,6 +114,9 @@ begin
     try
       LoadOdp(d2, fn, w);
       Check(ThemeEqual(d2.Theme, t), 'the theme survives the file');
+      Check((TSlideObject(d2.Slides[0].Objects[2]).FillSlot = 2) and (TSlideObject(d2.Slides[0].Objects[3]).FillSlot = -1) and
+        (TSlideObject(d2.Slides[0].Objects[3]).LineSlot = 0), 'and so do the slots of the shapes');
+      Check((d2.Slides[0].BgSlot = 1) and (d2.Masters[0].BackgroundSlot = 1), 'and of the backgrounds');
     finally
       w.Free;
       d2.Free;

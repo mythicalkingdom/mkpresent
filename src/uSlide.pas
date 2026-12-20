@@ -64,7 +64,9 @@ type
     Autofit: Boolean;           { shrink the text when it is taller than the frame }
     Inset: Integer;
     HasFill, HasLine: Boolean;
-    FillColor, LineColor: Cardinal;     { $RRGGBB }
+    FillColor, LineColor: Cardinal;     { $RRGGBB: always the colour to draw }
+    FillSlot, LineSlot: Integer;        { -1: the colour is its own; 0..7: it is that colour of the theme, and FillColor
+                                          (LineColor) is kept equal to it when the theme changes }
     LineWidth: Integer;                 { 1/100 mm }
     Text: TRichDoc;                     { okText }
     ImageData: RawByteString;           { okPicture: the bytes of a PNG or JPEG file }
@@ -92,6 +94,7 @@ type
   public
     Name: string;
     Background: Cardinal;               { $RRGGBB }
+    BackgroundSlot: Integer;            { as FillSlot: -1 or a colour of the theme }
     Decor: TObjectList;                 { objects drawn on every slide of this master, below the slide's own }
     Layouts: TLayoutArray;
     constructor Create(const AName: string);
@@ -110,6 +113,7 @@ type
     Hidden: Boolean;
     HasBg: Boolean;
     Bg: Cardinal;
+    BgSlot: Integer;                    { as FillSlot }
     Tag: Integer;                       { for the program's own use (not saved); copied with the slide }
     constructor Create;
     destructor Destroy; override;
@@ -357,6 +361,8 @@ begin
   Kind := AKind;
   Inset := DefaultInset;
   LineWidth := 25;
+  FillSlot := -1;
+  LineSlot := -1;
   if AKind = okText then Text := TRichDoc.Create;
 end;
 
@@ -371,6 +377,7 @@ begin
   inherited Create;
   Name := AName;
   Background := $FFFFFF;
+  BackgroundSlot := 1;
   Decor := TObjectList.Create(True);
 end;
 
@@ -423,6 +430,7 @@ begin
   inherited Create;
   Objects := TObjectList.Create(True);
   Notes := TRichDoc.Create;
+  BgSlot := -1;
 end;
 
 destructor TSlide.Destroy;
@@ -632,6 +640,8 @@ begin
   Result.HasFill := O.HasFill;
   Result.HasLine := O.HasLine;
   Result.FillColor := O.FillColor;
+  Result.FillSlot := O.FillSlot;
+  Result.LineSlot := O.LineSlot;
   Result.LineColor := O.LineColor;
   Result.LineWidth := O.LineWidth;
   Result.ImageData := O.ImageData;
@@ -661,6 +671,7 @@ begin
   Result.Hidden := S.Hidden;
   Result.HasBg := S.HasBg;
   Result.Bg := S.Bg;
+  Result.BgSlot := S.BgSlot;
   Result.Tag := S.Tag;
   for i := 0 to S.Objects.Count - 1 do Result.Objects.Add(CloneObject(TSlideObject(S.Objects[i])));
   Result.Notes.Free;
@@ -677,6 +688,7 @@ var
 begin
   Result := TMaster.Create(M.Name);
   Result.Background := M.Background;
+  Result.BackgroundSlot := M.BackgroundSlot;
   for i := 0 to M.Decor.Count - 1 do Result.Decor.Add(CloneObject(TSlideObject(M.Decor[i])));
   SetLength(Result.Layouts, Length(M.Layouts));
   for i := 0 to High(M.Layouts) do
@@ -802,6 +814,7 @@ begin
   Result.Geom := R;
   Result.HasFill := True;
   Result.FillColor := Theme.Colors[2];
+  Result.FillSlot := 2;
   S.Objects.Add(Result);
 end;
 

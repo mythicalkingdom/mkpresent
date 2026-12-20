@@ -432,14 +432,16 @@ var
   key, x: string;
   k: Integer;
 begin
-  key := Format('%d|%d|%d|%d|%d|%d|%d|%d', [Ord(O.Kind = okText), Ord(O.Anchor), O.Inset, Ord(O.HasFill), Integer(O.FillColor),
-    Ord(O.HasLine), Integer(O.LineColor), O.LineWidth]);
+  key := Format('%d|%d|%d|%d|%d|%d|%d|%d|%d|%d', [Ord(O.Kind = okText), Ord(O.Anchor), O.Inset, Ord(O.HasFill), Integer(O.FillColor),
+    Ord(O.HasLine), Integer(O.LineColor), O.LineWidth, O.FillSlot, O.LineSlot]);
   k := GrNames.IndexOf(key);
   if k >= 0 then Exit(GrNames.ValueFromIndex[k]);
   Result := 'mkpgr' + IntToStr(GrNames.Count + 1);
   GrNames.Add(key + '=' + Result);
   x := '<style:style style:name="' + Result + '" style:family="graphic"><style:graphic-properties';
   if O.HasFill then x := x + ' draw:fill="solid" draw:fill-color="' + ColorStr(O.FillColor) + '"' else x := x + ' draw:fill="none"';
+  if O.HasFill and (O.FillSlot >= 0) then x := x + ' mkp:fillslot="' + IntToStr(O.FillSlot) + '"';
+  if O.HasLine and (O.LineSlot >= 0) then x := x + ' mkp:lineslot="' + IntToStr(O.LineSlot) + '"';
   if O.HasLine then
     x := x + ' draw:stroke="solid" svg:stroke-width="' + Mm(O.LineWidth) + '" svg:stroke-color="' + ColorStr(O.LineColor) + '"'
   else x := x + ' draw:stroke="none"';
@@ -519,7 +521,8 @@ begin
     m := Deck.Masters[mi];
     dp := 'mkpdpM' + IntToStr(mi + 1);
     DpXml := DpXml + '<style:style style:name="' + dp + '" style:family="drawing-page"><style:drawing-page-properties' +
-      ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(m.Background) + '"/></style:style>';
+      ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(m.Background) + '"' +
+      ' mkp:bgslot="' + IntToStr(m.BackgroundSlot) + '"/></style:style>';
     for li := 0 to High(m.Layouts) do
     begin
       Result := Result + '<style:master-page style:name="' + EncName(m.Name + '-' + m.Layouts[li].Name) + '"' +
@@ -568,7 +571,7 @@ begin
       dp := 'mkpdp' + IntToStr(si + 1);
       DpXml := DpXml + '<style:style style:name="' + dp + '" style:family="drawing-page"><style:drawing-page-properties';
       if s.Hidden then DpXml := DpXml + ' presentation:visibility="hidden"';
-      if s.HasBg then DpXml := DpXml + ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(s.Bg) + '"';
+      if s.HasBg then DpXml := DpXml + ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(s.Bg) + '" mkp:bgslot="' + IntToStr(s.BgSlot) + '"';
       DpXml := DpXml + '/></style:style>';
     end;
     pg := '<draw:page draw:name="page' + IntToStr(si + 1) + '"';
@@ -905,6 +908,8 @@ var
     O.HasLine := Attr(gp, 'draw:stroke') = 'solid';
     if ParseColor(Attr(gp, 'svg:stroke-color'), c) then O.LineColor := c;
     if ParseMm100(Attr(gp, 'svg:stroke-width'), v) then O.LineWidth := v;
+    if HasAttr(gp, 'mkp:fillslot') then O.FillSlot := StrToIntDef(Attr(gp, 'mkp:fillslot'), -1);
+    if HasAttr(gp, 'mkp:lineslot') then O.LineSlot := StrToIntDef(Attr(gp, 'mkp:lineslot'), -1);
     if HasAttr(gp, 'draw:textarea-vertical-align') then O.Anchor := ParseAnchor(Attr(gp, 'draw:textarea-vertical-align'));
     if ParseMm100(Attr(gp, 'fo:padding-left'), v) then O.Inset := v;
   end;
@@ -1038,7 +1043,11 @@ var
     masterByPage.Values[pname] := mn + #1 + ln;
     dpn := Attr(mpEl, 'draw:style-name');
     gp2 := ld.Props(dpn, 'style:drawing-page-properties');
-    if (gp2 <> nil) and (Attr(gp2, 'draw:fill') = 'solid') and ParseColor(Attr(gp2, 'draw:fill-color'), col) then mm.Background := col;
+    if (gp2 <> nil) and (Attr(gp2, 'draw:fill') = 'solid') and ParseColor(Attr(gp2, 'draw:fill-color'), col) then
+    begin
+      mm.Background := col;
+      mm.BackgroundSlot := StrToIntDef(Attr(gp2, 'mkp:bgslot'), -1);
+    end;
     L := mm.AddLayout(ln);
     if first then dl := TList.Create else dl := nil;
     try
@@ -1220,6 +1229,7 @@ begin
           begin
             sl.HasBg := True;
             sl.Bg := col;
+            sl.BgSlot := StrToIntDef(Attr(gp, 'mkp:bgslot'), -1);
           end;
         end;
         { Deck owns slides through its list: add before reading so the objects can refer to it }

@@ -54,7 +54,7 @@ begin
         ed.Free;
       end;
       ms.SyncDecor;
-      ms.SetBackground($F0F0E0);
+      ms.SetBackground($F0F0E0, -1);
       Check(ms.Scratch.FindMaster(WorkMasterName).Decor.Count = 1, 'the decor reaches the master the layouts are drawn with');
 
       { new layouts }

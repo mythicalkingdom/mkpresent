@@ -279,9 +279,13 @@ and close apply the master view first. A layout's `TSlide.Tag` links it to the o
 **Theme (built).** `TDeck.Theme`: eight named colours (Text, Background, Accent 1-6) and a heading and body font, in
 Format > Theme.... Styles and objects keep plain colours and font names (so mkdoc and MKWrite are untouched); changing the
 theme (`uDeckTheme.ApplyTheme`) carries over everything that had an old theme colour or font: style colours and fonts,
-default text, shape fills and lines, backgrounds, master decor; titles and subtitles follow the heading font. A colour picked
-that is not a theme colour stays as it is, and one equal to a theme colour follows it. New shapes use Accent 1 / 2 and
-the Text colour. Stored as `mkp:theme` on `office:presentation`; part of the undo snapshots. PPTX export will write it as
+default text, shape fills and lines, backgrounds, master decor; titles and subtitles follow the heading font. Styles and default text still follow by
+value, until styles can refer to the theme (step 2). Shapes, backgrounds and master decor have a proper field: `FillSlot`,
+`LineSlot` (objects), `BgSlot` (slides), `BackgroundSlot` (masters): -1 = the colour is its own, 0..7 = a colour of the
+theme. The colour value is kept equal to the slot's colour (so drawing and export read one field), `ApplyTheme` refreshes it,
+and a colour picked by hand never follows. Format > Shape Fill... / Shape Outline... and Master > Background Colour...
+choose a theme colour, a custom colour or none (`uColorDlg`); new shapes use Accent 2 and the Text colour. ODP: `mkp:fillslot`,
+`mkp:lineslot` on the graphic style, `mkp:bgslot` on the drawing-page style. Stored as `mkp:theme` on `office:presentation`; part of the undo snapshots. PPTX export will write it as
 the theme part.
 
 **Still to do:** text on master pages (ODP does not save or read it yet), several masters in the editor.
