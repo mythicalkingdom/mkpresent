@@ -234,3 +234,17 @@ Reference part), `---` slide break (plain lines alone are a Lyrics slide), `Note
 as the Strong and Emphasis styles. `MaxBodyLines` splits long slides ("Title (cont.)"). Export writes the same form and the
 round trip is tested (export, import, export gives the same text). Numbered lists import as bullets for now. Not in an outline:
 pictures, shapes, positions, per-run colours.
+
+
+## Phase 3: the editor (first cut)
+
+Built: `src/uSlideEdit.pas` (GUI-free editing model, tested by `tests/edit_test.pas`: hit tests, move/resize with snapping to
+the slide and to other objects, z-order, slide operations, whole-deck undo by snapshot), `src/uFontMeasure.pas` (fonts and
+measurer shared by the editor and the PDF export, so the screen breaks lines where the PDF does), and `gui/`:
+`uSlideDraw` (one routine draws slide, thumbnail and later presenter), `uSlideCanvas` (select, move, resize, nudge, text
+editing in a frame with caret/selection/Ctrl+B/I/U/Tab for sub-points), `uSorter` (thumbnails, drag to reorder),
+`uPresentMain` (tabs, menus, file/PDF/outline commands). `uFlat`, `uTabs`, `uTheme` are copies of MKWrite's flat widgets
+(TECH DEBT: to become a shared GUI unit set; only the settings file name was changed).
+
+Not yet: notes pane, styles dialog, multi-select, grouping, align/distribute, rotation, copy/paste of objects, autofit
+(text that does not fit overflows), a style/font toolbar for text, sections, helpers menu.

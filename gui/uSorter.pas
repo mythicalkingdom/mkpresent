@@ -1,0 +1,253 @@
+unit uSorter;
+{$mode objfpc}{$H+}
+{ The strip of slide thumbnails at the left of the window: click to go to a slide, drag to put it somewhere else, the
+  thumbnails are drawn by the same routine as the canvas. A hidden slide is dimmed. }
+
+interface
+
+uses
+  Classes, SysUtils, Graphics, Controls, Math, Types, LCLType,
+  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uSlide, uSlideEdit, uSlideDraw;
+
+type
+  TSlideSorter = class(TBGRAVirtualScreen)
+  private
+    FEd: TDeckEditor;
+    FTop: Integer;                  { scroll offset in pixels }
+    FDownIdx, FDropIdx: Integer;
+    FDownY: Integer;
+    FDragging: Boolean;
+    FOnSelect: TNotifyEvent;
+    FOnMoved: TNotifyEvent;
+    FCache: TList;                  { TBGRABitmap per slide, nil = redraw }
+    procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
+    procedure DoDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure DoMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+    procedure DoUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure DoWheel(Sender: TObject; Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint; var Handled: Boolean);
+    function ThumbW: Integer;
+    function ThumbH: Integer;
+    function CellH: Integer;
+    function IndexAt(Y: Integer): Integer;
+    procedure ClampTop;
+    procedure ClearCache;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    procedure SetEditor(AEd: TDeckEditor);
+    procedure Refresh;                         { the slides changed: thumbnails are drawn again }
+    procedure RefreshOne(Index: Integer);
+    procedure ScrollToCurrent;
+    property OnSelect: TNotifyEvent read FOnSelect write FOnSelect;
+    property OnMoved: TNotifyEvent read FOnMoved write FOnMoved;
+  end;
+
+implementation
+
+constructor TSlideSorter.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FCache := TList.Create;
+  OnRedraw := @DoRedraw;
+  OnMouseDown := @DoDown;
+  OnMouseMove := @DoMove;
+  OnMouseUp := @DoUp;
+  OnMouseWheel := @DoWheel;
+  FDownIdx := -1;
+  FDropIdx := -1;
+end;
+
+destructor TSlideSorter.Destroy;
+begin
+  ClearCache;
+  FCache.Free;
+  inherited Destroy;
+end;
+
+procedure TSlideSorter.ClearCache;
+var
+  i: Integer;
+begin
+  for i := 0 to FCache.Count - 1 do TObject(FCache[i]).Free;
+  FCache.Clear;
+end;
+
+procedure TSlideSorter.SetEditor(AEd: TDeckEditor);
+begin
+  FEd := AEd;
+  FTop := 0;
+  Refresh;
+end;
+
+procedure TSlideSorter.Refresh;
+begin
+  ClearCache;
+  ClampTop;
+  DiscardBitmap;
+end;
+
+procedure TSlideSorter.RefreshOne(Index: Integer);
+begin
+  if (Index >= 0) and (Index < FCache.Count) then
+  begin
+    TObject(FCache[Index]).Free;
+    FCache[Index] := nil;
+  end;
+  DiscardBitmap;
+end;
+
+function TSlideSorter.ThumbW: Integer;
+begin
+  Result := Width - S_(44);
+end;
+
+function TSlideSorter.ThumbH: Integer;
+begin
+  if FEd = nil then Exit(ThumbW * 9 div 16);
+  Result := Max(8, ThumbW * FEd.Deck.Height div FEd.Deck.Width);
+end;
+
+function TSlideSorter.CellH: Integer;
+begin
+  Result := ThumbH + S_(22);
+end;
+
+procedure TSlideSorter.ClampTop;
+var
+  mx: Integer;
+begin
+  if FEd = nil then begin FTop := 0; Exit; end;
+  mx := Max(0, FEd.Deck.SlideCount * CellH + S_(10) - Height);
+  FTop := Max(0, Min(FTop, mx));
+end;
+
+function TSlideSorter.IndexAt(Y: Integer): Integer;
+begin
+  if FEd = nil then Exit(-1);
+  Result := (Y + FTop - S_(6)) div CellH;
+  if (Result < 0) or (Result >= FEd.Deck.SlideCount) then Result := -1;
+end;
+
+procedure TSlideSorter.ScrollToCurrent;
+var
+  t: Integer;
+begin
+  if FEd = nil then Exit;
+  t := S_(6) + FEd.SlideIndex * CellH;
+  if t < FTop then FTop := t
+  else if t + CellH > FTop + Height then FTop := t + CellH - Height;
+  ClampTop;
+  DiscardBitmap;
+end;
+
+procedure TSlideSorter.DoRedraw(Sender: TObject; B: TBGRABitmap);
+var
+  i, y, tw, th, sx: Integer;
+  bm: TBGRABitmap;
+  c: TRect;
+begin
+  B.Fill(Pix(Theme.Panel));
+  if FEd = nil then Exit;
+  while FCache.Count < FEd.Deck.SlideCount do FCache.Add(nil);
+  while FCache.Count > FEd.Deck.SlideCount do begin TObject(FCache[FCache.Count - 1]).Free; FCache.Delete(FCache.Count - 1); end;
+  tw := ThumbW;
+  th := ThumbH;
+  sx := S_(32);
+  for i := 0 to FEd.Deck.SlideCount - 1 do
+  begin
+    y := S_(6) + i * CellH - FTop;
+    if (y + CellH < 0) or (y > Height) then Continue;
+    if i = FEd.SlideIndex then
+      B.FillRect(0, y - S_(3), Width, y + th + S_(19), PixA(Theme.Accent, 40), dmDrawWithTransparency);
+    B.FontName := Theme.SansName;
+    B.FontHeight := S_(13);
+    B.FontStyle := [];
+    B.TextOut(S_(6), y, IntToStr(i + 1), Pix(Theme.Muted));
+    if FCache[i] = nil then
+    begin
+      bm := TBGRABitmap.Create(tw, th, BGRAWhite);
+      DrawSlide(bm, FEd.Deck, FEd.Deck.Slides[i], 0, 0, tw / FEd.Deck.Width);
+      FCache[i] := bm;
+    end;
+    bm := TBGRABitmap(FCache[i]);
+    B.PutImage(sx, y, bm, dmSet);
+    if FEd.Deck.Slides[i].Hidden then
+    begin
+      B.FillRect(sx, y, sx + tw, y + th, PixA(Theme.Panel, 150), dmDrawWithTransparency);
+      B.DrawLineAntialias(sx + tw - S_(22), y + S_(6), sx + tw - S_(6), y + S_(22), Pix(Theme.Muted), 1.5);
+    end;
+    c := Rect(sx - 1, y - 1, sx + tw + 1, y + th + 1);
+    if i = FEd.SlideIndex then B.RectangleAntialias(c.Left, c.Top, c.Right, c.Bottom, Pix(Theme.Accent), 2)
+    else B.Rectangle(c.Left, c.Top, c.Right, c.Bottom, Pix(Theme.Line), dmSet);
+  end;
+  if FDragging and (FDropIdx >= 0) then
+  begin
+    y := S_(6) + FDropIdx * CellH - FTop - S_(4);
+    if FDropIdx > FDownIdx then Inc(y, CellH);
+    B.FillRect(S_(4), y - 1, Width - S_(4), y + 2, Pix(Theme.Accent), dmSet);
+  end;
+end;
+
+procedure TSlideSorter.DoDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  i: Integer;
+begin
+  if (FEd = nil) or (Button <> mbLeft) then Exit;
+  i := IndexAt(Y);
+  if i < 0 then Exit;
+  FDownIdx := i;
+  FDownY := Y;
+  FDragging := False;
+  if i <> FEd.SlideIndex then
+  begin
+    FEd.SlideIndex := i;
+    if Assigned(FOnSelect) then FOnSelect(Self);
+  end;
+  DiscardBitmap;
+end;
+
+procedure TSlideSorter.DoMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+var
+  i: Integer;
+begin
+  if (FDownIdx < 0) or not (ssLeft in Shift) then Exit;
+  if not FDragging and (Abs(Y - FDownY) > S_(6)) then FDragging := True;
+  if FDragging then
+  begin
+    i := IndexAt(Y);
+    if i < 0 then
+      if Y < 0 then i := 0 else i := FEd.Deck.SlideCount - 1;
+    FDropIdx := i;
+    DiscardBitmap;
+  end;
+end;
+
+procedure TSlideSorter.DoUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  was: Boolean;
+  tgt: Integer;
+begin
+  was := FDragging;
+  tgt := FDropIdx;
+  FDragging := False;
+  FDropIdx := -1;
+  if was and (FDownIdx >= 0) and (tgt >= 0) and (tgt <> FDownIdx) then
+  begin
+    FEd.SlideIndex := FDownIdx;
+    FEd.MoveSlideTo(tgt);
+    ClearCache;
+    if Assigned(FOnMoved) then FOnMoved(Self);
+  end;
+  FDownIdx := -1;
+  DiscardBitmap;
+end;
+
+procedure TSlideSorter.DoWheel(Sender: TObject; Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint; var Handled: Boolean);
+begin
+  Dec(FTop, WheelDelta div 2);
+  ClampTop;
+  DiscardBitmap;
+  Handled := True;
+end;
+
+end.

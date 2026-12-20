@@ -1,0 +1,266 @@
+unit uSlideDraw;
+{$mode objfpc}{$H+}
+{ Draws a slide into a BGRABitmap: background, the objects of the master, then the objects of the slide. The same routine
+  draws the editor's canvas, the thumbnails of the sorter and (later) the presenter. Text is laid out with the same fonts
+  and measurer as the PDF export (uFontMeasure), so the lines break where they will in the file.
+
+  Scale is how many pixels one unit (1/100 mm) is. Text layout is done in 1/96 inch (the layout's pixels) and drawn
+  scaled by Scale * 26.4583. }
+
+interface
+
+uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure;
+
+type
+  { the layout of one text frame, for drawing it and for the caret of the editor }
+  TFrameLayout = record
+    Lay: TLayout;                { owned by the caller: FreeFrameLayout }
+    Rect: TRect100;              { the frame on the slide }
+    OriginX, OriginY: Integer;   { where the first line starts, layout pixels from the slide's top left corner }
+  end;
+
+procedure DrawSlide(B: TBGRABitmap; Deck: TDeck; S: TSlide; OX, OY: Integer; Scale: Double; SkipText: TSlideObject = nil);
+{ lay a frame's text out; the caller frees it }
+function LayoutFrame(Deck: TDeck; S: TSlide; O: TSlideObject): TFrameLayout;
+procedure FreeFrameLayout(var F: TFrameLayout);
+procedure DrawFrameLines(B: TBGRABitmap; const F: TFrameLayout; OX, OY: Integer; Scale: Double);
+function LayoutPxToUnits(Px: Integer): Integer;        { 1/96 inch to 1/100 mm }
+function UnitsToLayoutPx(U: Integer): Integer;
+procedure ClearPictureCache;
+
+implementation
+
+var
+  Measure: TPdfMeasurer = nil;
+  FontSet: TPdfFonts = nil;
+  Pics: TStringList = nil;          { 'pointer:length' -> TBGRABitmap }
+
+function LayoutPxToUnits(Px: Integer): Integer;
+begin
+  Result := Round(Px * 2540 / 96);
+end;
+
+function UnitsToLayoutPx(U: Integer): Integer;
+begin
+  Result := Round(U * 96 / 2540);
+end;
+
+function Measurer: TPdfMeasurer;
+begin
+  if Measure = nil then
+  begin
+    FontSet := TPdfFonts.Create;
+    Measure := TPdfMeasurer.Create(FontSet);
+  end;
+  Result := Measure;
+end;
+
+procedure ClearPictureCache;
+var
+  i: Integer;
+begin
+  if Pics = nil then Exit;
+  for i := 0 to Pics.Count - 1 do Pics.Objects[i].Free;
+  Pics.Clear;
+end;
+
+function PictureOf(O: TSlideObject): TBGRABitmap;
+var
+  k: string;
+  i: Integer;
+  ms: TMemoryStream;
+begin
+  if Pics = nil then begin Pics := TStringList.Create; Pics.Sorted := False; end;
+  k := IntToStr(PtrUInt(O)) + ':' + IntToStr(Length(O.ImageData));
+  i := Pics.IndexOf(k);
+  if i >= 0 then Exit(TBGRABitmap(Pics.Objects[i]));
+  Result := nil;
+  if O.ImageData = '' then Exit;
+  ms := TMemoryStream.Create;
+  try
+    ms.WriteBuffer(O.ImageData[1], Length(O.ImageData));
+    ms.Position := 0;
+    try
+      Result := TBGRABitmap.Create(ms);
+    except
+      Result := nil;
+    end;
+  finally
+    ms.Free;
+  end;
+  Pics.AddObject(k, Result);
+end;
+
+function Pix(c: Cardinal): TBGRAPixel;
+begin
+  Result := BGRA((c shr 16) and $FF, (c shr 8) and $FF, c and $FF);
+end;
+
+function LayoutFrame(Deck: TDeck; S: TSlide; O: TSlideObject): TFrameLayout;
+var
+  ps: TPageSetup;
+  r: TRect100;
+  inset, availH, spare, dy: Integer;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  Result.Lay := nil;
+  if (O.Text = nil) then Exit;
+  if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
+  Result.Rect := r;
+  ps := O.Text.PageSetup;
+  ps.Width := Mm100ToTwips(Max(r.W - 2 * O.Inset, 100));
+  O.Text.SetPageQuiet(ps);
+  Result.Lay := TLayout.Create(O.Text, Measurer);
+  Result.Lay.Flat := True;
+  Result.Lay.Run;
+  inset := UnitsToLayoutPx(O.Inset);
+  availH := UnitsToLayoutPx(r.H) - 2 * inset;
+  spare := availH - Result.Lay.PageH;
+  case O.Anchor of
+    vaMiddle: dy := Max(spare div 2, 0);
+    vaBottom: dy := Max(spare, 0);
+  else
+    dy := 0;
+  end;
+  Result.OriginX := UnitsToLayoutPx(r.X) + inset;
+  Result.OriginY := UnitsToLayoutPx(r.Y) + inset + dy;
+end;
+
+procedure FreeFrameLayout(var F: TFrameLayout);
+begin
+  FreeAndNil(F.Lay);
+end;
+
+procedure SetFont(B: TBGRABitmap; const a: TCharAttrs; f: Double);
+var
+  st: TFontStyles;
+begin
+  B.FontQuality := fqFineAntialiasing;
+  B.FontName := a.FontName;
+  B.FontHeight := Max(1, Round(a.SizeHalfPt / 2 * 96 / 72 * f));
+  st := [];
+  if ffBold in a.Flags then Include(st, fsBold);
+  if ffItalic in a.Flags then Include(st, fsItalic);
+  if ffUnderline in a.Flags then Include(st, fsUnderline);
+  if ffStrike in a.Flags then Include(st, fsStrikeOut);
+  B.FontStyle := st;
+end;
+
+procedure DrawFrameLines(B: TBGRABitmap; const F: TFrameLayout; OX, OY: Integer; Scale: Double);
+var
+  f96: Double;
+  i, n, asc, dsc, x, y: Integer;
+  L: TLine;
+  s: TSeg;
+  col: TBGRAPixel;
+  m: TPdfMeasurer;
+begin
+  if F.Lay = nil then Exit;
+  m := Measurer;
+  f96 := Scale * 2540 / 96;                 { screen pixels per layout pixel }
+  for i := 0 to High(F.Lay.Lines) do
+  begin
+    L := F.Lay.Lines[i];
+    if L.Shade <> 0 then
+      B.FillRect(OX + Round((F.OriginX + L.BdL) * f96), OY + Round((F.OriginY + L.Y) * f96),
+        OX + Round((F.OriginX + L.BdR) * f96), OY + Round((F.OriginY + L.Y + L.H) * f96), Pix(L.Shade), dmSet);
+    if L.Marker <> '' then
+    begin
+      SetFont(B, L.MarkerAttrs, f96);
+      m.Metrics(L.MarkerAttrs, asc, dsc);
+      B.TextOut(OX + Round((F.OriginX + L.MarkerX) * f96), OY + Round((F.OriginY + L.Y + L.Asc - asc) * f96),
+        UTF8Encode(L.Marker), Pix(L.MarkerAttrs.Color));
+    end;
+    for n := 0 to High(L.Segs) do
+    begin
+      s := L.Segs[n];
+      if (s.Text = '') or s.IsTab or (s.Image <> 0) then Continue;
+      x := OX + Round((F.OriginX + L.X0 + s.X) * f96);
+      m.Metrics(s.Attrs, asc, dsc);
+      y := OY + Round((F.OriginY + L.Y + L.Asc - asc - s.Attrs.Rise) * f96);
+      if s.Attrs.Highlight <> 0 then
+        B.FillRect(x, OY + Round((F.OriginY + L.Y) * f96), x + Round(s.W * f96), OY + Round((F.OriginY + L.Y + L.H) * f96),
+          Pix(s.Attrs.Highlight), dmSet);
+      SetFont(B, s.Attrs, f96);
+      col := Pix(s.Attrs.Color);
+      B.TextOut(x, y, UTF8Encode(s.Text), col);
+    end;
+  end;
+end;
+
+procedure DrawObj(B: TBGRABitmap; Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double; SkipText: Boolean);
+var
+  r: TRect100;
+  x1, y1, x2, y2, lw: Integer;
+  fl: TFrameLayout;
+  pic, sc: TBGRABitmap;
+begin
+  if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
+  x1 := OX + Round(r.X * Scale);
+  y1 := OY + Round(r.Y * Scale);
+  x2 := OX + Round((r.X + r.W) * Scale);
+  y2 := OY + Round((r.Y + r.H) * Scale);
+  case O.Kind of
+    okText:
+      if (not SkipText) and (O.Text <> nil) and not O.Text.IsEmpty then
+      begin
+        fl := LayoutFrame(Deck, S, O);
+        try
+          DrawFrameLines(B, fl, OX, OY, Scale);
+        finally
+          FreeFrameLayout(fl);
+        end;
+      end;
+    okPicture:
+      begin
+        pic := PictureOf(O);
+        if pic <> nil then
+        begin
+          sc := pic.Resample(Max(1, x2 - x1), Max(1, y2 - y1), rmFineResample) as TBGRABitmap;
+          try
+            B.PutImage(x1, y1, sc, dmDrawWithTransparency);
+          finally
+            sc.Free;
+          end;
+        end;
+      end;
+    okRect, okEllipse:
+      begin
+        lw := Max(1, Round(O.LineWidth * Scale));
+        if O.Kind = okRect then
+        begin
+          if O.HasFill then B.FillRect(x1, y1, x2, y2, Pix(O.FillColor), dmDrawWithTransparency);
+          if O.HasLine then B.RectangleAntialias(x1, y1, x2, y2, Pix(O.LineColor), lw);
+        end
+        else
+        begin
+          if O.HasFill then B.FillEllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.FillColor));
+          if O.HasLine then B.EllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.LineColor), lw);
+        end;
+      end;
+  end;
+end;
+
+procedure DrawSlide(B: TBGRABitmap; Deck: TDeck; S: TSlide; OX, OY: Integer; Scale: Double; SkipText: TSlideObject);
+var
+  m: TMaster;
+  bg: Cardinal;
+  i: Integer;
+begin
+  m := Deck.FindMaster(S.Master);
+  if S.HasBg then bg := S.Bg
+  else if m <> nil then bg := m.Background
+  else bg := $FFFFFF;
+  B.FillRect(OX, OY, OX + Round(Deck.Width * Scale), OY + Round(Deck.Height * Scale), Pix(bg), dmSet);
+  if m <> nil then
+    for i := 0 to m.Decor.Count - 1 do DrawObj(B, Deck, nil, TSlideObject(m.Decor[i]), OX, OY, Scale, False);
+  for i := 0 to S.Objects.Count - 1 do
+    DrawObj(B, Deck, S, TSlideObject(S.Objects[i]), OX, OY, Scale, TSlideObject(S.Objects[i]) = SkipText);
+end;
+
+finalization
+  ClearPictureCache;
+  Pics.Free;
+  Measure.Free;
+  FontSet.Free;
+end.

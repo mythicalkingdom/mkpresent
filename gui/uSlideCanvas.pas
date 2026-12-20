@@ -1,0 +1,743 @@
+unit uSlideCanvas;
+{$mode objfpc}{$H+}
+{ The big view of the current slide: select, move and resize objects (snapping to the slide and to the other objects, Alt
+  turns that off), nudge with the arrow keys, and edit the text of a frame (double click or Enter on a selected frame).
+  All changes go through TDeckEditor (uSlideEdit), so they can be undone. }
+
+interface
+
+uses
+  Classes, SysUtils, Graphics, Controls, Forms, ExtCtrls, Math, Types, LCLType, Clipbrd,
+  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw;
+
+type
+  TSlideCanvas = class(TBGRAVirtualScreen)
+  private
+    FEd: TDeckEditor;
+    FOX, FOY: Integer;
+    FScale: Double;
+    FOnChanged, FOnSelection: TNotifyEvent;
+    { dragging an object }
+    FDragH: THandle;
+    FDragStart: TRect100;
+    FDragX, FDragY: Integer;
+    FDragPushed: Boolean;
+    FSnap: Boolean;
+    { editing the text of a frame }
+    FEditObj: TSlideObject;
+    FCaret, FAnchor: TDocPos;
+    FGoalX: Integer;
+    FFl: TFrameLayout;
+    FFlValid: Boolean;
+    FBlinkOn: Boolean;
+    FTimer: TTimer;
+    FSelDrag: Boolean;
+    procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
+    procedure DoDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure DoMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+    procedure DoUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure DoDbl(Sender: TObject);
+    procedure Blink(Sender: TObject);
+    procedure Geometry;
+    function ToSlideX(X: Integer): Integer;
+    function ToSlideY(Y: Integer): Integer;
+    function ScreenRect(const R: TRect100): TRect;
+    procedure EnsureFl;
+    procedure DocChanged(Sender: TObject);
+    function PosAtPoint(X, Y: Integer): TDocPos;
+    procedure CaretXY(out X, Y, H: Integer);
+    function HasSel: Boolean;
+    procedure OrderedSel(out A, B: TDocPos);
+    procedure DeleteSel;
+    procedure InsertStr(const S: UnicodeString);
+    function StepLeft(P: TDocPos): TDocPos;
+    function StepRight(P: TDocPos): TDocPos;
+    procedure MoveCaret(P: TDocPos; Extend, KeepGoal: Boolean);
+    procedure Toggle(F: TFontFlag);
+    procedure Notify;
+    procedure SelChanged;
+    function DrawHandles(B: TBGRABitmap; const R: TRect): Boolean;
+  protected
+    procedure KeyDown(var Key: Word; Shift: TShiftState); override;
+    procedure UTF8KeyPress(var UTF8Key: TUTF8Char); override;
+    procedure DoEnter; override;
+    procedure DoExit; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    procedure SetEditor(AEd: TDeckEditor);
+    procedure Refresh;                       { the deck changed: draw again, and leave text editing if its frame is gone }
+    procedure BeginEdit(Select: Boolean);
+    procedure EndEdit;
+    function Editing: Boolean;
+    property Editor: TDeckEditor read FEd;
+    property OnChanged: TNotifyEvent read FOnChanged write FOnChanged;         { the deck was changed (it needs saving) }
+    property OnSelection: TNotifyEvent read FOnSelection write FOnSelection;   { the selected object or slide changed }
+    function ToggleFlag(F: TFontFlag): Boolean;
+  end;
+
+implementation
+
+const
+  HandleSz = 5;
+
+constructor TSlideCanvas.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  OnRedraw := @DoRedraw;
+  OnMouseDown := @DoDown;
+  OnMouseMove := @DoMove;
+  OnMouseUp := @DoUp;
+  OnDblClick := @DoDbl;
+  TabStop := True;
+  Cursor := crDefault;
+  FDragH := hdNone;
+  FTimer := TTimer.Create(Self);
+  FTimer.Interval := 530;
+  FTimer.OnTimer := @Blink;
+  FTimer.Enabled := False;
+  FBlinkOn := True;
+  FGoalX := -1;
+  FScale := 0.01;
+end;
+
+destructor TSlideCanvas.Destroy;
+begin
+  FreeFrameLayout(FFl);
+  inherited Destroy;
+end;
+
+procedure TSlideCanvas.SetEditor(AEd: TDeckEditor);
+begin
+  EndEdit;
+  FEd := AEd;
+  DiscardBitmap;
+end;
+
+procedure TSlideCanvas.Notify;
+begin
+  if Assigned(FOnChanged) then FOnChanged(Self);
+end;
+
+procedure TSlideCanvas.SelChanged;
+begin
+  if Assigned(FOnSelection) then FOnSelection(Self);
+end;
+
+function TSlideCanvas.Editing: Boolean;
+begin
+  Result := FEditObj <> nil;
+end;
+
+procedure TSlideCanvas.Refresh;
+begin
+  if (FEditObj <> nil) and ((FEd.CurrentSlide = nil) or (FEd.CurrentSlide.Objects.IndexOf(FEditObj) < 0)) then EndEdit;
+  FFlValid := False;
+  DiscardBitmap;
+end;
+
+procedure TSlideCanvas.Blink(Sender: TObject);
+begin
+  FBlinkOn := not FBlinkOn;
+  if FEditObj <> nil then DiscardBitmap;
+end;
+
+procedure TSlideCanvas.DoEnter;
+begin
+  inherited DoEnter;
+  DiscardBitmap;
+end;
+
+procedure TSlideCanvas.DoExit;
+begin
+  inherited DoExit;
+  DiscardBitmap;
+end;
+
+{ ===================================================================== geometry }
+
+procedure TSlideCanvas.Geometry;
+var
+  m: Integer;
+  sw, sh: Double;
+begin
+  m := S_(28);
+  if FEd = nil then Exit;
+  sw := (Width - 2 * m) / FEd.Deck.Width;
+  sh := (Height - 2 * m) / FEd.Deck.Height;
+  FScale := Max(0.0005, Min(sw, sh));
+  FOX := (Width - Round(FEd.Deck.Width * FScale)) div 2;
+  FOY := (Height - Round(FEd.Deck.Height * FScale)) div 2;
+end;
+
+function TSlideCanvas.ToSlideX(X: Integer): Integer;
+begin
+  Result := Round((X - FOX) / FScale);
+end;
+
+function TSlideCanvas.ToSlideY(Y: Integer): Integer;
+begin
+  Result := Round((Y - FOY) / FScale);
+end;
+
+function TSlideCanvas.ScreenRect(const R: TRect100): TRect;
+begin
+  Result := Rect(FOX + Round(R.X * FScale), FOY + Round(R.Y * FScale),
+    FOX + Round((R.X + R.W) * FScale), FOY + Round((R.Y + R.H) * FScale));
+end;
+
+{ ===================================================================== drawing }
+
+function TSlideCanvas.DrawHandles(B: TBGRABitmap; const R: TRect): Boolean;
+var
+  xs, ys: array[0..2] of Integer;
+  i, j, h: Integer;
+begin
+  Result := True;
+  h := S_(HandleSz);
+  B.RectangleAntialias(R.Left, R.Top, R.Right, R.Bottom, Pix(Theme.Accent), 1.5);
+  xs[0] := R.Left; xs[1] := (R.Left + R.Right) div 2; xs[2] := R.Right;
+  ys[0] := R.Top; ys[1] := (R.Top + R.Bottom) div 2; ys[2] := R.Bottom;
+  for i := 0 to 2 do
+    for j := 0 to 2 do
+      if not ((i = 1) and (j = 1)) then
+      begin
+        B.FillRect(xs[i] - h, ys[j] - h, xs[i] + h + 1, ys[j] + h + 1, BGRA(255, 255, 255), dmSet);
+        B.Rectangle(xs[i] - h, ys[j] - h, xs[i] + h + 1, ys[j] + h + 1, Pix(Theme.Accent), dmSet);
+      end;
+end;
+
+procedure TSlideCanvas.EnsureFl;
+begin
+  if FFlValid or (FEditObj = nil) then Exit;
+  FreeFrameLayout(FFl);
+  FFl := LayoutFrame(FEd.Deck, FEd.CurrentSlide, FEditObj);
+  FFlValid := True;
+end;
+
+procedure TSlideCanvas.CaretXY(out X, Y, H: Integer);
+var
+  li: Integer;
+  L: TLine;
+  f96: Double;
+begin
+  X := 0; Y := 0; H := 10;
+  EnsureFl;
+  if (FFl.Lay = nil) or (Length(FFl.Lay.Lines) = 0) then Exit;
+  li := FFl.Lay.LineIndexOf(FCaret);
+  if li < 0 then li := 0;
+  L := FFl.Lay.Lines[li];
+  f96 := FScale * 2540 / 96;
+  X := FOX + Round((FFl.OriginX + L.X0 + FFl.Lay.XOfPos(L, FCaret.Offset)) * f96);
+  Y := FOY + Round((FFl.OriginY + L.Y) * f96);
+  H := Max(4, Round(L.H * f96));
+end;
+
+procedure TSlideCanvas.DoRedraw(Sender: TObject; B: TBGRABitmap);
+var
+  s: TSlide;
+  i, x, y, h: Integer;
+  r: TRect;
+  o: TSlideObject;
+  g: TGuide;
+  a, b2: TDocPos;
+  L: TLine;
+  lo, hi, x1, x2: Integer;
+  f96: Double;
+begin
+  B.Fill(Pix(Theme.Desk));
+  if FEd = nil then Exit;
+  s := FEd.CurrentSlide;
+  if s = nil then Exit;
+  Geometry;
+  { a soft shadow and the slide }
+  B.FillRect(FOX + S_(3), FOY + S_(4), FOX + Round(FEd.Deck.Width * FScale) + S_(3), FOY + Round(FEd.Deck.Height * FScale) + S_(4),
+    PixA(Theme.Shadow, 90), dmDrawWithTransparency);
+  DrawSlide(B, FEd.Deck, s, FOX, FOY, FScale);
+  { empty placeholders show what they are for }
+  for i := 0 to s.Objects.Count - 1 do
+  begin
+    o := TSlideObject(s.Objects[i]);
+    if (o.Kind = okText) and (o.Text <> nil) and o.Text.IsEmpty and (o <> FEditObj) then
+    begin
+      r := ScreenRect(FEd.Deck.RectOf(s, o));
+      B.RectangleAntialias(r.Left + 0.5, r.Top + 0.5, r.Right - 0.5, r.Bottom - 0.5, PixA(Theme.Muted, 140), 1, BGRAPixelTransparent);
+      B.FontName := Theme.SansName;
+      B.FontHeight := S_(15);
+      B.FontStyle := [];
+      B.TextOut((r.Left + r.Right) div 2 - B.TextSize('Click to add text').cx div 2, (r.Top + r.Bottom) div 2 - S_(8), 'Click to add text', PixA(Theme.Muted, 200));
+    end;
+  end;
+  { text editing: selection, caret }
+  if FEditObj <> nil then
+  begin
+    EnsureFl;
+    r := ScreenRect(FEd.Deck.RectOf(s, FEditObj));
+    B.RectangleAntialias(r.Left + 0.5, r.Top + 0.5, r.Right - 0.5, r.Bottom - 0.5, Pix(Theme.Accent), 1, BGRAPixelTransparent);
+    if HasSel and (FFl.Lay <> nil) then
+    begin
+      OrderedSel(a, b2);
+      f96 := FScale * 2540 / 96;
+      for i := 0 to High(FFl.Lay.Lines) do
+      begin
+        L := FFl.Lay.Lines[i];
+        if (L.Para < a.Para) or (L.Para > b2.Para) then Continue;
+        lo := L.StartOff; hi := L.EndOff;
+        if L.Para = a.Para then lo := Max(lo, a.Offset);
+        if L.Para = b2.Para then hi := Min(hi, b2.Offset);
+        if hi < lo then Continue;
+        if (hi = lo) and not ((L.Para < b2.Para) and L.Last) then Continue;
+        x1 := FOX + Round((FFl.OriginX + L.X0 + FFl.Lay.XOfPos(L, lo)) * f96);
+        x2 := FOX + Round((FFl.OriginX + L.X0 + FFl.Lay.XOfPos(L, hi)) * f96);
+        if L.Last and (L.Para < b2.Para) then Inc(x2, S_(6));
+        B.FillRect(x1, FOY + Round((FFl.OriginY + L.Y) * f96), x2, FOY + Round((FFl.OriginY + L.Y + L.H) * f96),
+          PixA(Theme.Accent, 80), dmDrawWithTransparency);
+      end;
+    end;
+    if FBlinkOn and Focused then
+    begin
+      CaretXY(x, y, h);
+      B.FillRect(x, y, x + Max(1, S_(1)) + 1, y + h, Pix(Theme.Text), dmSet);
+    end;
+  end
+  else
+  begin
+    o := FEd.SelectedObject;
+    if o <> nil then DrawHandles(B, ScreenRect(FEd.RectOfSelected));
+  end;
+  { guides while dragging }
+  if FDragH <> hdNone then
+    for i := 0 to High(FEd.Guides) do
+    begin
+      g := FEd.Guides[i];
+      if g.Vertical then
+      begin
+        x := FOX + Round(g.Pos * FScale);
+        B.DrawLineAntialias(x, FOY - S_(10), x, FOY + Round(FEd.Deck.Height * FScale) + S_(10), BGRA(230, 60, 130), 1);
+      end
+      else
+      begin
+        y := FOY + Round(g.Pos * FScale);
+        B.DrawLineAntialias(FOX - S_(10), y, FOX + Round(FEd.Deck.Width * FScale) + S_(10), y, BGRA(230, 60, 130), 1);
+      end;
+    end;
+end;
+
+{ ===================================================================== text positions }
+
+function TSlideCanvas.HasSel: Boolean;
+begin
+  Result := (FEditObj <> nil) and ((FCaret.Para <> FAnchor.Para) or (FCaret.Offset <> FAnchor.Offset));
+end;
+
+procedure TSlideCanvas.OrderedSel(out A, B: TDocPos);
+begin
+  if FEditObj.Text.Compare(FAnchor, FCaret) <= 0 then begin A := FAnchor; B := FCaret; end
+  else begin A := FCaret; B := FAnchor; end;
+end;
+
+function TSlideCanvas.PosAtPoint(X, Y: Integer): TDocPos;
+var
+  li: Integer;
+  f96: Double;
+  lx, ly: Integer;
+  L: TLine;
+begin
+  EnsureFl;
+  Result := FEditObj.Text.Clamp(DocPos(0, 0));
+  if (FFl.Lay = nil) or (Length(FFl.Lay.Lines) = 0) then Exit;
+  f96 := FScale * 2540 / 96;
+  lx := Round((X - FOX) / f96) - FFl.OriginX;
+  ly := Round((Y - FOY) / f96) - FFl.OriginY;
+  li := FFl.Lay.LineAtY(0, ly);
+  if li < 0 then li := 0;
+  L := FFl.Lay.Lines[li];
+  Result := DocPos(L.Para, FFl.Lay.OffsetAtX(L, lx - L.X0));
+end;
+
+function TSlideCanvas.StepLeft(P: TDocPos): TDocPos;
+begin
+  Result := P;
+  if P.Offset > 0 then Result.Offset := P.Offset - 1
+  else if P.Para > 0 then Result := DocPos(P.Para - 1, FEditObj.Text.ParaLength(P.Para - 1));
+end;
+
+function TSlideCanvas.StepRight(P: TDocPos): TDocPos;
+begin
+  Result := P;
+  if P.Offset < FEditObj.Text.ParaLength(P.Para) then Result.Offset := P.Offset + 1
+  else if P.Para < FEditObj.Text.ParaCount - 1 then Result := DocPos(P.Para + 1, 0);
+end;
+
+procedure TSlideCanvas.MoveCaret(P: TDocPos; Extend, KeepGoal: Boolean);
+begin
+  FCaret := FEditObj.Text.Clamp(P);
+  if not Extend then FAnchor := FCaret;
+  if not KeepGoal then FGoalX := -1;
+  FBlinkOn := True;
+  DiscardBitmap;
+end;
+
+procedure TSlideCanvas.DocChanged(Sender: TObject);
+begin
+  FFlValid := False;
+  if FEditObj <> nil then
+  begin
+    FCaret := FEditObj.Text.Clamp(FCaret);
+    FAnchor := FEditObj.Text.Clamp(FAnchor);
+  end;
+  DiscardBitmap;
+end;
+
+procedure TSlideCanvas.DeleteSel;
+var
+  a, b: TDocPos;
+begin
+  if not HasSel then Exit;
+  OrderedSel(a, b);
+  FEditObj.Text.DeleteRange(a, b);
+  FCaret := a;
+  FAnchor := a;
+end;
+
+procedure TSlideCanvas.InsertStr(const S: UnicodeString);
+begin
+  if HasSel then DeleteSel;
+  FCaret := FEditObj.Text.InsertText(FCaret, S, FEditObj.Text.FormatAt(FCaret));
+  FAnchor := FCaret;
+  FGoalX := -1;
+  Notify;
+end;
+
+function TSlideCanvas.ToggleFlag(F: TFontFlag): Boolean;
+begin
+  Result := False;
+  if FEditObj <> nil then begin Toggle(F); Result := True; end;
+end;
+
+procedure TSlideCanvas.Toggle(F: TFontFlag);
+var
+  a, b: TDocPos;
+  at: TCharAttrs;
+  doc: TRichDoc;
+begin
+  if not HasSel then Exit;
+  doc := FEditObj.Text;
+  OrderedSel(a, b);
+  { on when any of it is off: the first character decides, as in MKWrite }
+  at := doc.EffectiveAt(DocPos(a.Para, Min(a.Offset + 1, doc.ParaLength(a.Para))));
+  doc.ApplyChar(a, b, PropsFlag(F, not (F in at.Flags)));
+  Notify;
+end;
+
+{ ===================================================================== editing }
+
+procedure TSlideCanvas.BeginEdit(Select: Boolean);
+var
+  o: TSlideObject;
+begin
+  o := FEd.SelectedObject;
+  if (o = nil) or (o.Kind <> okText) then Exit;
+  if FEditObj = o then Exit;
+  EndEdit;
+  FEd.Push;                       { the whole editing of a frame can be undone as one step }
+  FEditObj := o;
+  o.Text.OnChange := @DocChanged;
+  FFlValid := False;
+  FCaret := o.Text.DocEnd;
+  FAnchor := FCaret;
+  if Select then FAnchor := DocPos(0, 0);
+  FTimer.Enabled := True;
+  FBlinkOn := True;
+  DiscardBitmap;
+  SelChanged;
+end;
+
+procedure TSlideCanvas.EndEdit;
+begin
+  if FEditObj = nil then Exit;
+  FEditObj.Text.OnChange := nil;
+  FEditObj := nil;
+  FTimer.Enabled := False;
+  FFlValid := False;
+  DiscardBitmap;
+  SelChanged;
+end;
+
+procedure TSlideCanvas.KeyDown(var Key: Word; Shift: TShiftState);
+var
+  ext, ctrl: Boolean;
+  p, q: TDocPos;
+  li: Integer;
+  L: TLine;
+  step: Integer;
+  txt, nm: string;
+begin
+  inherited KeyDown(Key, Shift);
+  if FEd = nil then Exit;
+  ext := ssShift in Shift;
+  ctrl := ssCtrl in Shift;
+  if FEditObj = nil then
+  begin
+    step := 100;
+    if ssShift in Shift then step := 1000;
+    case Key of
+      VK_LEFT: begin FEd.Nudge(-step, 0); Key := 0; end;
+      VK_RIGHT: begin FEd.Nudge(step, 0); Key := 0; end;
+      VK_UP: begin FEd.Nudge(0, -step); Key := 0; end;
+      VK_DOWN: begin FEd.Nudge(0, step); Key := 0; end;
+      VK_DELETE, VK_BACK: begin FEd.DeleteSelected; Key := 0; end;
+      VK_RETURN, VK_F2: begin BeginEdit(False); Key := 0; end;
+      VK_TAB:
+        begin
+          if FEd.CurrentSlide <> nil then
+            if ext then FEd.Selected := (FEd.Selected - 1 + FEd.CurrentSlide.Objects.Count) mod Max(1, FEd.CurrentSlide.Objects.Count)
+            else FEd.Selected := (FEd.Selected + 1) mod Max(1, FEd.CurrentSlide.Objects.Count);
+          Key := 0;
+        end;
+      VK_ESCAPE: begin FEd.Selected := -1; Key := 0; end;
+    else
+      Exit;
+    end;
+    if Key = 0 then begin Notify; SelChanged; DiscardBitmap; end;
+    Exit;
+  end;
+  { editing the text }
+  case Key of
+    VK_ESCAPE: begin EndEdit; Key := 0; Exit; end;
+    VK_LEFT: begin MoveCaret(StepLeft(FCaret), ext, False); Key := 0; end;
+    VK_RIGHT: begin MoveCaret(StepRight(FCaret), ext, False); Key := 0; end;
+    VK_HOME, VK_END:
+      begin
+        EnsureFl;
+        li := FFl.Lay.LineIndexOf(FCaret);
+        if li >= 0 then
+        begin
+          L := FFl.Lay.Lines[li];
+          if ctrl then
+            if Key = VK_HOME then p := DocPos(0, 0) else p := FEditObj.Text.DocEnd
+          else if Key = VK_HOME then p := DocPos(L.Para, L.StartOff)
+          else p := DocPos(L.Para, FFl.Lay.LineEndCaret(L));
+          MoveCaret(p, ext, False);
+        end;
+        Key := 0;
+      end;
+    VK_UP, VK_DOWN:
+      begin
+        EnsureFl;
+        li := FFl.Lay.LineIndexOf(FCaret);
+        if li >= 0 then
+        begin
+          L := FFl.Lay.Lines[li];
+          if FGoalX < 0 then FGoalX := FFl.Lay.XOfPos(L, FCaret.Offset);
+          if Key = VK_UP then Dec(li) else Inc(li);
+          if li < 0 then MoveCaret(DocPos(0, 0), ext, False)
+          else if li > High(FFl.Lay.Lines) then MoveCaret(FEditObj.Text.DocEnd, ext, False)
+          else
+          begin
+            L := FFl.Lay.Lines[li];
+            MoveCaret(DocPos(L.Para, FFl.Lay.OffsetAtX(L, FGoalX)), ext, True);
+          end;
+        end;
+        Key := 0;
+      end;
+    VK_BACK:
+      begin
+        if HasSel then DeleteSel
+        else if (FCaret.Para > 0) or (FCaret.Offset > 0) then
+        begin
+          p := StepLeft(FCaret);
+          FEditObj.Text.DeleteRange(p, FCaret);
+          FCaret := p; FAnchor := p;
+        end;
+        FGoalX := -1;
+        Notify;
+        Key := 0;
+      end;
+    VK_DELETE:
+      begin
+        if HasSel then DeleteSel
+        else FEditObj.Text.DeleteRange(FCaret, StepRight(FCaret));
+        FGoalX := -1;
+        Notify;
+        Key := 0;
+      end;
+    VK_RETURN: begin InsertStr(#10); Key := 0; end;
+    VK_TAB:
+      begin
+        { in the body a tab makes the point a sub-point (Body 2 ...), shift+tab brings it back }
+        nm := FEditObj.Text.ParaStyleName(FCaret.Para);
+        if (Copy(nm, 1, 5) = 'Body ') and (Length(nm) = 6) and (nm[6] in ['1'..'5']) then
+        begin
+          step := StrToInt(nm[6]);
+          if ext then Dec(step) else Inc(step);
+          if (step >= 1) and (step <= 5) then
+          begin
+            FEditObj.Text.SetParaStyle(FCaret.Para, FCaret.Para, 'Body ' + IntToStr(step), False);
+            Notify;
+          end;
+        end;
+        Key := 0;
+      end;
+    VK_A: if ctrl then begin FAnchor := DocPos(0, 0); MoveCaret(FEditObj.Text.DocEnd, True, False); FAnchor := DocPos(0, 0); Key := 0; end;
+    VK_B: if ctrl then begin Toggle(ffBold); Key := 0; end;
+    VK_I: if ctrl then begin Toggle(ffItalic); Key := 0; end;
+    VK_U: if ctrl then begin Toggle(ffUnderline); Key := 0; end;
+    VK_Z:
+      if ctrl then
+      begin
+        if ext then FEditObj.Text.Redo else FEditObj.Text.Undo;
+        Notify;
+        Key := 0;
+      end;
+    VK_Y: if ctrl then begin FEditObj.Text.Redo; Notify; Key := 0; end;
+    VK_C, VK_X:
+      if ctrl then
+      begin
+        if HasSel then
+        begin
+          OrderedSel(p, q);
+          Clipboard.AsText := UTF8Encode(FEditObj.Text.GetText(p, q));
+          if Key = VK_X then begin DeleteSel; Notify; end;
+        end;
+        Key := 0;
+      end;
+    VK_V:
+      if ctrl then
+      begin
+        txt := Clipboard.AsText;
+        if txt <> '' then InsertStr(UTF8Decode(StringReplace(StringReplace(txt, #13#10, #10, [rfReplaceAll]), #13, #10, [rfReplaceAll])));
+        Key := 0;
+      end;
+  end;
+end;
+
+procedure TSlideCanvas.UTF8KeyPress(var UTF8Key: TUTF8Char);
+begin
+  inherited UTF8KeyPress(UTF8Key);
+  if (FEditObj = nil) or (Length(UTF8Key) = 0) or (UTF8Key[1] < ' ') or (UTF8Key[1] = #127) then Exit;
+  InsertStr(UTF8Decode(UTF8Key));
+  UTF8Key := '';
+end;
+
+{ ===================================================================== mouse }
+
+procedure TSlideCanvas.DoDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  sx, sy, i, tol: Integer;
+  h: THandle;
+begin
+  if (FEd = nil) or (FEd.CurrentSlide = nil) then Exit;
+  SetFocus;
+  Geometry;
+  sx := ToSlideX(X);
+  sy := ToSlideY(Y);
+  if Button <> mbLeft then Exit;
+  if FEditObj <> nil then
+  begin
+    { a click inside the frame places the caret; outside it ends the editing and goes on as a click on the slide }
+    if (sx >= FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).X) and (sx <= FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).X + FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).W)
+       and (sy >= FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).Y) and (sy <= FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).Y + FEd.Deck.RectOf(FEd.CurrentSlide, FEditObj).H) then
+    begin
+      MoveCaret(PosAtPoint(X, Y), ssShift in Shift, False);
+      FSelDrag := True;
+      Exit;
+    end;
+    EndEdit;
+  end;
+  tol := Round(S_(HandleSz + 2) / FScale);
+  h := FEd.HandleAt(sx, sy, tol);
+  if h = hdNone then
+  begin
+    i := FEd.ObjectAt(sx, sy);
+    FEd.Selected := i;
+    SelChanged;
+    if i >= 0 then h := hdBody;
+  end;
+  if h <> hdNone then
+  begin
+    FDragH := h;
+    FDragStart := FEd.RectOfSelected;
+    FDragX := sx;
+    FDragY := sy;
+    FDragPushed := False;
+    FSnap := not (ssAlt in Shift);
+  end;
+  DiscardBitmap;
+end;
+
+procedure TSlideCanvas.DoMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+var
+  sx, sy, tol: Integer;
+  r: TRect100;
+  h: THandle;
+begin
+  if FEd = nil then Exit;
+  Geometry;
+  sx := ToSlideX(X);
+  sy := ToSlideY(Y);
+  if FSelDrag and (FEditObj <> nil) then
+  begin
+    MoveCaret(PosAtPoint(X, Y), True, False);
+    Exit;
+  end;
+  if FDragH <> hdNone then
+  begin
+    if not FDragPushed then
+    begin
+      if (Abs(sx - FDragX) < 40) and (Abs(sy - FDragY) < 40) then Exit;     { not a drag yet }
+      FEd.Push;
+      FDragPushed := True;
+    end;
+    r := FEd.MoveResize(FDragStart, FDragH, sx - FDragX, sy - FDragY, FSnap and not (ssAlt in Shift));
+    FEd.SetRect(FEd.SelectedObject, r);
+    FFlValid := False;
+    DiscardBitmap;
+    Notify;
+    Exit;
+  end;
+  { the cursor shows what a click would do }
+  if FEditObj <> nil then begin Cursor := crIBeam; Exit; end;
+  tol := Round(S_(HandleSz + 2) / FScale);
+  h := FEd.HandleAt(sx, sy, tol);
+  case h of
+    hdNW, hdSE: Cursor := crSizeNWSE;
+    hdNE, hdSW: Cursor := crSizeNESW;
+    hdN, hdS: Cursor := crSizeNS;
+    hdE, hdW: Cursor := crSizeWE;
+    hdBody: Cursor := crSizeAll;
+  else
+    if FEd.ObjectAt(sx, sy) >= 0 then Cursor := crSizeAll else Cursor := crDefault;
+  end;
+end;
+
+procedure TSlideCanvas.DoUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  FSelDrag := False;
+  if FDragH <> hdNone then
+  begin
+    FDragH := hdNone;
+    FEd.Guides := nil;
+    DiscardBitmap;
+  end;
+end;
+
+procedure TSlideCanvas.DoDbl(Sender: TObject);
+var
+  p: TPoint;
+begin
+  if FEd = nil then Exit;
+  p := ScreenToClient(Mouse.CursorPos);
+  if FEditObj = nil then
+  begin
+    BeginEdit(False);
+    if FEditObj <> nil then MoveCaret(PosAtPoint(p.X, p.Y), False, False);
+  end
+  else
+  begin
+    { a double click in text selects the word }
+    MoveCaret(PosAtPoint(p.X, p.Y), False, False);
+  end;
+end;
+
+end.

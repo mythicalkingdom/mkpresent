@@ -132,6 +132,12 @@ type
     function AddPicture(S: TSlide; const Data: RawByteString; const R: TRect100; const Alt: string = ''): TSlideObject;
     { new text frame for a master's decor, or a frame in any container; styled like the deck }
     function NewFrameDoc: TRichDoc;
+    { copies, for duplicating a slide and for undo; the text is copied, pictures share their bytes }
+    function CloneObject(O: TSlideObject): TSlideObject;
+    function CloneSlide(S: TSlide): TSlide;
+    function SnapshotSlides: TObjectList;               { a copy of all slides; the caller owns the list }
+    procedure RestoreSlides(L: TObjectList);            { the deck takes the slides of L (and L's ownership of them) }
+    procedure InsertSlideAt(Index: Integer; S: TSlide);
     { replace the text of a frame by lines (separated by #10), each in Style }
     procedure SetText(O: TSlideObject; const Lines, Style: string);
 
@@ -552,6 +558,83 @@ end;
 procedure TDeck.AdoptSlide(S: TSlide);
 begin
   FSlides.Add(S);
+end;
+
+function TDeck.CloneObject(O: TSlideObject): TSlideObject;
+var
+  a: TParaArray;
+  i: Integer;
+begin
+  Result := TSlideObject.Create(O.Kind);
+  Result.Name := O.Name;
+  Result.Placeholder := O.Placeholder;
+  Result.PhIndex := O.PhIndex;
+  Result.HasGeom := O.HasGeom;
+  Result.Geom := O.Geom;
+  Result.Anchor := O.Anchor;
+  Result.Inset := O.Inset;
+  Result.HasFill := O.HasFill;
+  Result.HasLine := O.HasLine;
+  Result.FillColor := O.FillColor;
+  Result.LineColor := O.LineColor;
+  Result.LineWidth := O.LineWidth;
+  Result.ImageData := O.ImageData;
+  Result.ImageMime := O.ImageMime;
+  Result.ImagePxW := O.ImagePxW;
+  Result.ImagePxH := O.ImagePxH;
+  Result.Alt := O.Alt;
+  if O.Text <> nil then
+  begin
+    Result.Text.Free;
+    Result.Text := NewFrameDoc;
+    SetLength(a, O.Text.ParaCount);
+    for i := 0 to High(a) do a[i] := O.Text.ParaAt(i);
+    Result.Text.ReplaceAll(a);
+    Result.Text.ClearUndo;
+  end;
+end;
+
+function TDeck.CloneSlide(S: TSlide): TSlide;
+var
+  i: Integer;
+  a: TParaArray;
+begin
+  Result := TSlide.Create;
+  Result.Master := S.Master;
+  Result.Layout := S.Layout;
+  Result.Hidden := S.Hidden;
+  Result.HasBg := S.HasBg;
+  Result.Bg := S.Bg;
+  for i := 0 to S.Objects.Count - 1 do Result.Objects.Add(CloneObject(TSlideObject(S.Objects[i])));
+  Result.Notes.Free;
+  Result.Notes := NewFrameDoc;
+  SetLength(a, S.Notes.ParaCount);
+  for i := 0 to High(a) do a[i] := S.Notes.ParaAt(i);
+  Result.Notes.ReplaceAll(a);
+  Result.Notes.ClearUndo;
+end;
+
+function TDeck.SnapshotSlides: TObjectList;
+var
+  i: Integer;
+begin
+  Result := TObjectList.Create(True);
+  for i := 0 to SlideCount - 1 do Result.Add(CloneSlide(Slides[i]));
+end;
+
+procedure TDeck.RestoreSlides(L: TObjectList);
+var
+  i: Integer;
+begin
+  FSlides.Clear;
+  for i := 0 to L.Count - 1 do FSlides.Add(L[i]);
+  L.OwnsObjects := False;
+  L.Clear;
+end;
+
+procedure TDeck.InsertSlideAt(Index: Integer; S: TSlide);
+begin
+  if (Index < 0) or (Index >= FSlides.Count) then FSlides.Add(S) else FSlides.Insert(Index, S);
 end;
 
 procedure TDeck.ClearContent;

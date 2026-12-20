@@ -1,5 +1,6 @@
 # mkpresent - a presentation program in Free Pascal / Lazarus, sibling of mkwrite
 #   make test    headless tests of the model, ODP, and PDF export (plain fpc, no GUI)
+#   make gui     build the program (build/mkpresent) with lazbuild
 #   make clean
 # The text engine (rich text model, layout, ODT, PDF fonts ...) is the project mkdoc, a git submodule (MKDOC=../mkdoc for a sibling checkout).
 MKDOC ?= mkdoc
@@ -12,11 +13,17 @@ test:
 	build/test/slide_test
 	$(FPC) -obuild/test/odp_test tests/odp_test.pas
 	build/test/odp_test
+	$(FPC) -obuild/test/edit_test tests/edit_test.pas
+	build/test/edit_test
 	$(FPC) -obuild/test/slidepdf_test tests/slidepdf_test.pas
 	build/test/slidepdf_test
 	$(FPC) -obuild/test/outline_test tests/outline_test.pas
 	build/test/outline_test
 
+gui:
+	mkdir -p build
+	lazbuild gui/mkpresent.lpi
+
 clean:
 	rm -rf build
-.PHONY: test clean
+.PHONY: test gui clean

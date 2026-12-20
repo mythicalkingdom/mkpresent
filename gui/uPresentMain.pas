@@ -1,0 +1,807 @@
+unit uPresentMain;
+{$mode objfpc}{$H+}
+{ The main window of mkpresent: menu, tool strip, a tab for each deck, the slide sorter at the left and the slide in the
+  middle. The look is mkwrite's. }
+
+interface
+
+uses
+  Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
+  BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
+  uSlidePdf, uSlideMd, uImage, uRich;
+
+type
+  TCmd = (cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
+    cmUndo, cmRedo, cmDelete, cmEditText,
+    cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
+    cmTextBox, cmRect, cmEllipse, cmPicture,
+    cmFront, cmBack, cmForward, cmBackward, cmResetPlace,
+    cmBold, cmItalic, cmUnderline, cmDark,
+    cmLayoutBase = 100);
+
+  TDeckTab = class
+  public
+    Deck: TDeck;
+    Ed: TDeckEditor;
+    FileName: string;
+    Modified: Boolean;
+    constructor Create;
+    destructor Destroy; override;
+    function Caption: string;
+  end;
+
+  TMainForm = class(TForm)
+  private
+    FMenu: TFlatMenuBar;
+    FBar: TPanel;
+    FTabBar: TFlatTabs;
+    FStatus: TFlatStatus;
+    FSorter: TSlideSorter;
+    FCanvas: TSlideCanvas;
+    FSplit: TSplitter;
+    FLayoutBox: TFlatCombo;
+    FTabs: TList;
+    FCur: Integer;
+    FSyncing: Boolean;
+    procedure BuildMenus;
+    procedure BuildToolbar;
+    procedure Run(Cmd: TCmd);
+    procedure MenuCommand(Cmd: Integer);
+    procedure FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure ButtonClick(Sender: TObject);
+    function Tab: TDeckTab;
+    procedure NewTab(ADeck: TDeck; const AFile: string; Reuse: Boolean = False);
+    procedure SelectTab(Index: Integer);
+    procedure TabSelected(Sender: TObject; Index: Integer);
+    procedure TabClosed(Sender: TObject; Index: Integer);
+    procedure TabMoved(Sender: TObject; From, To_: Integer);
+    procedure CloseTab(Index: Integer);
+    function ConfirmDiscard(T: TDeckTab): Boolean;
+    function SaveTab(T: TDeckTab; AsNew: Boolean): Boolean;
+    procedure OpenFile(const FileName: string);
+    procedure OpenUser(const FileName: string);
+    procedure UpdateAll;
+    procedure UpdateTitle;
+    procedure UpdateStatus;
+    procedure CanvasChanged(Sender: TObject);
+    procedure CanvasSelection(Sender: TObject);
+    procedure SorterSelect(Sender: TObject);
+    procedure SorterMoved(Sender: TObject);
+    procedure LayoutPicked(Sender: TObject);
+    procedure EdChanged(Sender: TObject);
+    procedure DoClose(Sender: TObject; var CanClose: Boolean);
+    procedure InsertPicture;
+    procedure FillLayoutBox;
+    function AddButton(const Cap, Tip: string; Cmd: TCmd; x: Integer; Style: TFontStyles): TFlatTool;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    procedure OpenForDemo;
+  end;
+
+implementation
+
+constructor TDeckTab.Create;
+begin
+  Deck := TDeck.Create;
+  Ed := TDeckEditor.Create(Deck);
+end;
+
+destructor TDeckTab.Destroy;
+begin
+  Ed.Free;
+  Deck.Free;
+  inherited Destroy;
+end;
+
+function TDeckTab.Caption: string;
+begin
+  if FileName = '' then Result := 'Untitled' else Result := ExtractFileName(FileName);
+end;
+
+{ ===================================================================== window }
+
+constructor TMainForm.Create(AOwner: TComponent);
+begin
+  inherited CreateNew(AOwner);
+  Scaled := False;
+  InitScale;
+  ApplyThemeColors(GetSetting('dark', '0') = '1');
+  Caption := 'mkpresent';
+  Width := S_(1200);
+  Height := S_(800);
+  Position := poScreenCenter;
+  KeyPreview := True;
+  OnKeyDown := @FormKey;
+  Color := Theme.Bg;
+  FTabs := TList.Create;
+  FCur := -1;
+  FMenu := TFlatMenuBar.Create(Self);
+  FMenu.Parent := Self;
+  FMenu.Align := alTop;
+  FMenu.Height := S_(34);
+  FMenu.OnCommand := @MenuCommand;
+  BuildToolbar;
+  FBar.Top := FMenu.Height;
+  FStatus := TFlatStatus.Create(Self);
+  FStatus.Parent := Self;
+  FStatus.Align := alBottom;
+  FStatus.Height := S_(26);
+  FTabBar := TFlatTabs.Create(Self);
+  FTabBar.Parent := Self;
+  FTabBar.Align := alTop;
+  FTabBar.Height := S_(34);
+  FTabBar.Top := FBar.Top + FBar.Height;
+  FTabBar.OnSelect := @TabSelected;
+  FTabBar.OnClose := @TabClosed;
+  FTabBar.OnMoved := @TabMoved;
+  FSorter := TSlideSorter.Create(Self);
+  FSorter.Parent := Self;
+  FSorter.Align := alLeft;
+  FSorter.Width := S_(190);
+  FSorter.OnSelect := @SorterSelect;
+  FSorter.OnMoved := @SorterMoved;
+  FSplit := TSplitter.Create(Self);
+  FSplit.Parent := Self;
+  FSplit.Align := alLeft;
+  FSplit.Left := FSorter.Width + 1;
+  FSplit.Width := S_(4);
+  FSplit.MinSize := S_(120);
+  FCanvas := TSlideCanvas.Create(Self);
+  FCanvas.Parent := Self;
+  FCanvas.Align := alClient;
+  FCanvas.OnChanged := @CanvasChanged;
+  FCanvas.OnSelection := @CanvasSelection;
+  BuildMenus;
+  OnCloseQuery := @DoClose;
+  NewTab(TDeck.Create, '');
+  if ParamCount >= 1 then OpenUser(ParamStr(1));
+  ActiveControl := FCanvas;
+end;
+
+destructor TMainForm.Destroy;
+var
+  i: Integer;
+begin
+  for i := 0 to FTabs.Count - 1 do TDeckTab(FTabs[i]).Free;
+  FTabs.Free;
+  inherited Destroy;
+end;
+
+function TMainForm.AddButton(const Cap, Tip: string; Cmd: TCmd; x: Integer; Style: TFontStyles): TFlatTool;
+begin
+  Result := TFlatTool.Create(Self);
+  Result.Parent := FBar;
+  Result.SetBounds(x, S_(5), S_(32), S_(32));
+  Result.Text := Cap;
+  Result.Hint := Tip;
+  Result.ShowHint := True;
+  Result.FontStyle := Style;
+  Result.Tag := Ord(Cmd);
+  Result.OnClick := @ButtonClick;
+end;
+
+procedure TMainForm.BuildToolbar;
+var
+  x: Integer;
+begin
+  FBar := TPanel.Create(Self);
+  FBar.Parent := Self;
+  FBar.Align := alTop;
+  FBar.Height := S_(42);
+  FBar.BevelOuter := bvNone;
+  FBar.Color := Theme.Bg;
+  x := S_(10);
+  AddButton('+', 'New slide (Ctrl+M)', cmNewSlide, x, []);              Inc(x, S_(40));
+  FLayoutBox := TFlatCombo.Create(Self);
+  FLayoutBox.Parent := FBar;
+  FLayoutBox.SetBounds(x, S_(5), S_(170), S_(32));
+  FLayoutBox.OnSelect := @LayoutPicked;                                 Inc(x, S_(184));
+  AddButton('T', 'Text box', cmTextBox, x, []);                         Inc(x, S_(34));
+  AddButton(#$25AD, 'Rectangle', cmRect, x, []);                        Inc(x, S_(34));
+  AddButton(#$25EF, 'Ellipse', cmEllipse, x, []);                       Inc(x, S_(34));
+  AddButton(#$25A3, 'Picture', cmPicture, x, []);                       Inc(x, S_(46));
+  AddButton('B', 'Bold (Ctrl+B)', cmBold, x, [fsBold]);                 Inc(x, S_(34));
+  AddButton('I', 'Italic (Ctrl+I)', cmItalic, x, [fsItalic]);           Inc(x, S_(34));
+  AddButton('U', 'Underline (Ctrl+U)', cmUnderline, x, [fsUnderline]);
+end;
+
+procedure TMainForm.BuildMenus;
+
+  procedure Item(const Cap: string; Cmd: TCmd; Key: Word = 0; Shift: TShiftState = []);
+  begin
+    FMenu.AddItem(Cap, Ord(Cmd), Key, Shift);
+  end;
+
+begin
+  FMenu.AddMenu('File', 'F');
+  Item('New', cmNew, VK_N, [ssCtrl]);
+  Item('Open...', cmOpen, VK_O, [ssCtrl]);
+  Item('Save', cmSave, VK_S, [ssCtrl]);
+  Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
+  FMenu.AddSep;
+  Item('Export PDF...', cmExportPdf);
+  Item('Import Outline (Markdown)...', cmImportMd);
+  Item('Export Outline (Markdown)...', cmExportMd);
+  FMenu.AddSep;
+  Item('Close Tab', cmCloseTab, VK_W, [ssCtrl]);
+  Item('Quit', cmQuit, VK_Q, [ssCtrl]);
+  FMenu.AddMenu('Edit', 'E');
+  Item('Undo', cmUndo, VK_Z, [ssCtrl]);
+  Item('Redo', cmRedo, VK_Y, [ssCtrl]);
+  FMenu.AddSep;
+  Item('Edit Text', cmEditText, VK_F2);
+  Item('Delete Object', cmDelete, VK_DELETE, [ssCtrl]);
+  FMenu.AddMenu('Slide', 'S');
+  Item('New Slide', cmNewSlide, VK_M, [ssCtrl]);
+  Item('Duplicate Slide', cmDupSlide, VK_D, [ssCtrl, ssShift]);
+  Item('Delete Slide', cmDelSlide);
+  Item('Hide / Show Slide', cmHide);
+  FMenu.AddSep;
+  Item('Move Slide Up', cmSlideUp, VK_PRIOR, [ssCtrl, ssShift]);
+  Item('Move Slide Down', cmSlideDown, VK_NEXT, [ssCtrl, ssShift]);
+  FMenu.AddMenu('Insert', 'I');
+  Item('Text Box', cmTextBox);
+  Item('Rectangle', cmRect);
+  Item('Ellipse', cmEllipse);
+  Item('Picture...', cmPicture);
+  FMenu.AddMenu('Arrange', 'A');
+  Item('Bring to Front', cmFront);
+  Item('Send to Back', cmBack);
+  Item('Bring Forward', cmForward);
+  Item('Send Backward', cmBackward);
+  FMenu.AddSep;
+  Item('Reset to Layout Position', cmResetPlace);
+  FMenu.AddMenu('View', 'V');
+  Item('Dark Theme', cmDark);
+end;
+
+procedure TMainForm.FillLayoutBox;
+var
+  m: TMaster;
+  i: Integer;
+begin
+  FLayoutBox.Items.Clear;
+  if (Tab = nil) or (Tab.Deck.MasterCount = 0) then Exit;
+  m := Tab.Deck.Masters[0];
+  for i := 0 to High(m.Layouts) do FLayoutBox.Items.Add(m.Layouts[i].Name);
+end;
+
+procedure TMainForm.FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+var
+  cmd: Integer;
+begin
+  if (Key = VK_ESCAPE) and FlatPopupOpen then begin CloseFlatPopups; Key := 0; Exit; end;
+  if FMenu.HandleKey(Key, Shift) then begin Key := 0; Exit; end;
+  { while typing in a frame, only commands with Ctrl (save, new ...) are the menu's }
+  if FCanvas.Editing and not (ssCtrl in Shift) then Exit;
+  if FCanvas.Editing and (ssCtrl in Shift) and (Key in [VK_Z, VK_Y, VK_B, VK_I, VK_U, VK_A, VK_C, VK_X, VK_V]) then Exit;
+  if not FCanvas.Focused and (ActiveControl is TEdit) then Exit;
+  if FMenu.FindShortcut(Key, Shift, cmd) then
+  begin
+    Key := 0;
+    MenuCommand(cmd);
+  end;
+end;
+
+procedure TMainForm.ButtonClick(Sender: TObject);
+begin
+  Run(TCmd((Sender as TControl).Tag));
+end;
+
+procedure TMainForm.MenuCommand(Cmd: Integer);
+begin
+  Run(TCmd(Cmd));
+end;
+
+{ ===================================================================== tabs }
+
+function TMainForm.Tab: TDeckTab;
+begin
+  if (FCur >= 0) and (FCur < FTabs.Count) then Result := TDeckTab(FTabs[FCur]) else Result := nil;
+end;
+
+procedure TMainForm.EdChanged(Sender: TObject);
+begin
+  if Tab <> nil then Tab.Modified := True;
+end;
+
+procedure TMainForm.NewTab(ADeck: TDeck; const AFile: string; Reuse: Boolean);
+var
+  t: TDeckTab;
+begin
+  t := TDeckTab.Create;
+  t.Ed.Free;
+  t.Deck.Free;
+  t.Deck := ADeck;
+  t.Ed := TDeckEditor.Create(ADeck);
+  t.FileName := AFile;
+  { a new deck that is still untouched is replaced by the one opened }
+  if Reuse and (FTabs.Count = 1) and (TDeckTab(FTabs[0]).FileName = '') and not TDeckTab(FTabs[0]).Modified and
+     (TDeckTab(FTabs[0]).Deck.SlideCount <= 1) then
+  begin
+    FCanvas.EndEdit;
+    TDeckTab(FTabs[0]).Free;
+    FTabs.Clear;
+    FTabBar.Delete(0);
+    FCur := -1;
+  end;
+  if ADeck.SlideCount = 0 then t.Ed.AddSlide('Title Slide');
+  t.Ed.ClearUndo;
+  FTabs.Add(t);
+  FTabBar.Add(t.Caption, False);
+  SelectTab(FTabs.Count - 1);
+end;
+
+procedure TMainForm.SelectTab(Index: Integer);
+begin
+  if (Index < 0) or (Index >= FTabs.Count) then Exit;
+  FCanvas.EndEdit;
+  FCur := Index;
+  FSyncing := True;
+  FTabBar.Index := Index;
+  FSyncing := False;
+  FCanvas.SetEditor(Tab.Ed);
+  FSorter.SetEditor(Tab.Ed);
+  FillLayoutBox;
+  UpdateAll;
+end;
+
+procedure TMainForm.TabSelected(Sender: TObject; Index: Integer);
+begin
+  if not FSyncing then SelectTab(Index);
+end;
+
+procedure TMainForm.TabClosed(Sender: TObject; Index: Integer);
+begin
+  CloseTab(Index);
+end;
+
+procedure TMainForm.TabMoved(Sender: TObject; From, To_: Integer);
+begin
+  FTabs.Move(From, To_);
+  FCur := FTabBar.Index;
+end;
+
+function TMainForm.ConfirmDiscard(T: TDeckTab): Boolean;
+begin
+  Result := True;
+  if not T.Modified then Exit;
+  case MessageDlg('mkpresent', 'Save changes to ' + T.Caption + ' first?', mtConfirmation, [mbYes, mbNo, mbCancel], 0) of
+    mrYes: Result := SaveTab(T, False);
+    mrNo: Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+procedure TMainForm.CloseTab(Index: Integer);
+var
+  t: TDeckTab;
+begin
+  t := TDeckTab(FTabs[Index]);
+  if not ConfirmDiscard(t) then Exit;
+  FCanvas.EndEdit;
+  if FTabs.Count = 1 then
+  begin
+    { the last one is replaced by an empty deck }
+    NewTab(TDeck.Create, '');
+    FTabs.Delete(0);
+    FTabBar.Delete(0);
+    t.Free;
+    SelectTab(0);
+    Exit;
+  end;
+  FTabs.Delete(Index);
+  FTabBar.Delete(Index);
+  t.Free;
+  if FCur >= FTabs.Count then FCur := FTabs.Count - 1;
+  SelectTab(Min(FCur, FTabs.Count - 1));
+end;
+
+procedure TMainForm.DoClose(Sender: TObject; var CanClose: Boolean);
+var
+  i: Integer;
+begin
+  CanClose := True;
+  for i := 0 to FTabs.Count - 1 do
+  begin
+    SelectTab(i);
+    if not ConfirmDiscard(TDeckTab(FTabs[i])) then begin CanClose := False; Exit; end;
+  end;
+end;
+
+{ ===================================================================== files }
+
+function TMainForm.SaveTab(T: TDeckTab; AsNew: Boolean): Boolean;
+var
+  d: TSaveDialog;
+  fn: string;
+  w: TStringList;
+begin
+  Result := False;
+  fn := T.FileName;
+  if AsNew or (fn = '') then
+  begin
+    d := TSaveDialog.Create(Self);
+    try
+      d.Filter := 'OpenDocument Presentation (*.odp)|*.odp';
+      d.DefaultExt := 'odp';
+      d.Options := d.Options + [ofOverwritePrompt];
+      if fn <> '' then d.FileName := fn;
+      if not d.Execute then Exit;
+      fn := d.FileName;
+    finally
+      d.Free;
+    end;
+  end;
+  w := TStringList.Create;
+  try
+    try
+      SaveOdp(T.Deck, fn, w);
+    except
+      on E: Exception do begin MessageDlg('Save', E.Message, mtError, [mbOK], 0); Exit; end;
+    end;
+  finally
+    w.Free;
+  end;
+  T.FileName := fn;
+  T.Modified := False;
+  FTabBar.SetTab(FTabs.IndexOf(T), T.Caption, False);
+  UpdateTitle;
+  Result := True;
+end;
+
+procedure TMainForm.OpenFile(const FileName: string);
+var
+  d: TDeck;
+  w: TStringList;
+begin
+  d := TDeck.Create;
+  w := TStringList.Create;
+  try
+    try
+      LoadOdp(d, FileName, w);
+    except
+      on E: Exception do
+      begin
+        d.Free;
+        MessageDlg('Open', E.Message, mtError, [mbOK], 0);
+        Exit;
+      end;
+    end;
+  finally
+    w.Free;
+  end;
+  NewTab(d, FileName, True);
+end;
+
+procedure TMainForm.OpenUser(const FileName: string);
+var
+  nd: TDeck;
+  w: TStringList;
+begin
+  if LowerCase(ExtractFileExt(FileName)) = '.odp' then OpenFile(FileName)
+  else
+  begin
+    { a Markdown outline becomes a new deck }
+    nd := TDeck.Create;
+    w := TStringList.Create;
+    try
+      ImportOutlineFile(nd, FileName, DefaultOutlineOptions, w);
+      NewTab(nd, '', True);
+      Tab.Modified := True;
+      UpdateAll;
+      nd := nil;
+    finally
+      w.Free;
+      nd.Free;
+    end;
+  end;
+end;
+
+procedure TMainForm.InsertPicture;
+var
+  d: TOpenDialog;
+  data, mime: string;
+  w, h: Integer;
+  fs: TFileStream;
+begin
+  d := TOpenDialog.Create(Self);
+  try
+    d.Filter := 'Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg';
+    if not d.Execute then Exit;
+    fs := TFileStream.Create(d.FileName, fmOpenRead or fmShareDenyWrite);
+    try
+      SetLength(data, fs.Size);
+      if fs.Size > 0 then fs.ReadBuffer(data[1], fs.Size);
+    finally
+      fs.Free;
+    end;
+    if not ImageInfo(data, mime, w, h) then
+    begin
+      MessageDlg('Insert Picture', 'That is not a PNG or JPEG picture.', mtError, [mbOK], 0);
+      Exit;
+    end;
+    Tab.Ed.AddPicture(data, w, h, ExtractFileName(d.FileName));
+    Tab.Modified := True;
+    UpdateAll;
+  finally
+    d.Free;
+  end;
+end;
+
+{ ===================================================================== commands }
+
+procedure TMainForm.Run(Cmd: TCmd);
+var
+  t: TDeckTab;
+  ed: TDeckEditor;
+  d: TOpenDialog;
+  sd: TSaveDialog;
+  nd: TDeck;
+  w: TStringList;
+  i, k: Integer;
+  m: TMaster;
+begin
+  t := Tab;
+  if t = nil then Exit;
+  ed := t.Ed;
+  { text editing has its own undo: the frame under the caret first }
+  if Ord(Cmd) >= Ord(cmLayoutBase) then
+  begin
+    m := t.Deck.Masters[0];
+    k := Ord(Cmd) - Ord(cmLayoutBase);
+    if k <= High(m.Layouts) then begin FCanvas.EndEdit; ed.AddSlide(m.Layouts[k].Name); t.Modified := True; UpdateAll; end;
+    Exit;
+  end;
+  case Cmd of
+    cmNew: NewTab(TDeck.Create, '');
+    cmOpen:
+      begin
+        d := TOpenDialog.Create(Self);
+        try
+          d.Filter := 'Presentations (*.odp)|*.odp|All files|*';
+          if d.Execute then OpenFile(d.FileName);
+        finally
+          d.Free;
+        end;
+      end;
+    cmSave: SaveTab(t, False);
+    cmSaveAs: SaveTab(t, True);
+    cmExportPdf:
+      begin
+        sd := TSaveDialog.Create(Self);
+        try
+          sd.Filter := 'PDF (*.pdf)|*.pdf';
+          sd.DefaultExt := 'pdf';
+          if t.FileName <> '' then sd.FileName := ChangeFileExt(t.FileName, '.pdf');
+          if sd.Execute then
+            try
+              ExportDeckPdf(t.Deck, sd.FileName);
+            except
+              on E: Exception do MessageDlg('Export PDF', E.Message, mtError, [mbOK], 0);
+            end;
+        finally
+          sd.Free;
+        end;
+      end;
+    cmImportMd:
+      begin
+        d := TOpenDialog.Create(Self);
+        try
+          d.Filter := 'Markdown (*.md;*.markdown;*.txt)|*.md;*.markdown;*.txt|All files|*';
+          if d.Execute then
+          begin
+            nd := TDeck.Create;
+            w := TStringList.Create;
+            try
+              try
+                ImportOutlineFile(nd, d.FileName, DefaultOutlineOptions, w);
+                NewTab(nd, '', True);
+                Tab.Modified := True;
+                nd := nil;
+              except
+                on E: Exception do MessageDlg('Import Outline', E.Message, mtError, [mbOK], 0);
+              end;
+            finally
+              w.Free;
+              nd.Free;
+            end;
+          end;
+        finally
+          d.Free;
+        end;
+      end;
+    cmExportMd:
+      begin
+        sd := TSaveDialog.Create(Self);
+        try
+          sd.Filter := 'Markdown (*.md)|*.md';
+          sd.DefaultExt := 'md';
+          if t.FileName <> '' then sd.FileName := ChangeFileExt(t.FileName, '.md');
+          if sd.Execute then
+            try
+              ExportOutlineFile(t.Deck, sd.FileName);
+            except
+              on E: Exception do MessageDlg('Export Outline', E.Message, mtError, [mbOK], 0);
+            end;
+        finally
+          sd.Free;
+        end;
+      end;
+    cmCloseTab: CloseTab(FCur);
+    cmQuit: Close;
+    cmUndo:
+      begin
+        FCanvas.EndEdit;
+        ed.Undo;
+        t.Modified := True;
+        UpdateAll;
+      end;
+    cmRedo:
+      begin
+        FCanvas.EndEdit;
+        ed.Redo;
+        t.Modified := True;
+        UpdateAll;
+      end;
+    cmDelete: begin FCanvas.EndEdit; ed.DeleteSelected; t.Modified := True; UpdateAll; end;
+    cmEditText: FCanvas.BeginEdit(False);
+    cmNewSlide:
+      begin
+        FCanvas.EndEdit;
+        if (ed.CurrentSlide <> nil) and (ed.CurrentSlide.Layout = 'Title Slide') then ed.AddSlide('Title and Body')
+        else if ed.CurrentSlide <> nil then ed.AddSlide(ed.CurrentSlide.Layout)
+        else ed.AddSlide('Title Slide');
+        t.Modified := True;
+        UpdateAll;
+        FCanvas.SetFocus;
+      end;
+    cmDupSlide: begin FCanvas.EndEdit; ed.DuplicateSlide; t.Modified := True; UpdateAll; end;
+    cmDelSlide:
+      begin
+        FCanvas.EndEdit;
+        if t.Deck.SlideCount > 1 then begin ed.DeleteSlide; t.Modified := True; UpdateAll; end;
+      end;
+    cmHide: begin ed.ToggleHidden; t.Modified := True; UpdateAll; end;
+    cmSlideUp: begin ed.MoveSlideTo(ed.SlideIndex - 1); t.Modified := True; UpdateAll; end;
+    cmSlideDown: begin ed.MoveSlideTo(ed.SlideIndex + 1); t.Modified := True; UpdateAll; end;
+    cmTextBox:
+      begin
+        FCanvas.EndEdit;
+        ed.AddTextBox(Rect100(t.Deck.Width div 4, t.Deck.Height div 3, t.Deck.Width div 2, 2200));
+        t.Modified := True;
+        UpdateAll;
+        FCanvas.BeginEdit(False);
+      end;
+    cmRect, cmEllipse:
+      begin
+        FCanvas.EndEdit;
+        if Cmd = cmRect then i := Ord(okRect) else i := Ord(okEllipse);
+        with ed.AddShape(TObjKind(i), Rect100(t.Deck.Width div 3, t.Deck.Height div 3, t.Deck.Width div 3, t.Deck.Height div 3)) do
+        begin
+          HasFill := True;
+          FillColor := $3B5BC9;
+          HasLine := True;
+          LineColor := $26262B;
+          LineWidth := 50;
+        end;
+        t.Modified := True;
+        UpdateAll;
+      end;
+    cmPicture: begin FCanvas.EndEdit; InsertPicture; end;
+    cmFront: begin ed.BringToFront; t.Modified := True; UpdateAll; end;
+    cmBack: begin ed.SendToBack; t.Modified := True; UpdateAll; end;
+    cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;
+    cmBackward: begin ed.Backward; t.Modified := True; UpdateAll; end;
+    cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;
+    cmBold: if FCanvas.ToggleFlag(ffBold) then t.Modified := True;
+    cmItalic: if FCanvas.ToggleFlag(ffItalic) then t.Modified := True;
+    cmUnderline: if FCanvas.ToggleFlag(ffUnderline) then t.Modified := True;
+    cmDark:
+      begin
+        PutSetting('dark', IntToStr(Ord(not Dark)));
+        ApplyThemeColors(not Dark);
+        Color := Theme.Bg;
+        FBar.Color := Theme.Bg;
+        FMenu.ApplyTheme;
+        FLayoutBox.ApplyTheme;
+        FStatus.DiscardBitmap;
+        FTabBar.DiscardBitmap;
+        FSorter.Refresh;
+        FCanvas.Refresh;
+      end;
+  end;
+  UpdateStatus;
+end;
+
+{ ===================================================================== view }
+
+procedure TMainForm.UpdateAll;
+var
+  t: TDeckTab;
+begin
+  t := Tab;
+  if t = nil then Exit;
+  t.Ed.OnChange := @EdChanged;
+  FCanvas.Refresh;
+  FSorter.Refresh;
+  FSorter.ScrollToCurrent;
+  FTabBar.SetTab(FCur, t.Caption, t.Modified);
+  UpdateTitle;
+  UpdateStatus;
+  CanvasSelection(nil);
+end;
+
+procedure TMainForm.UpdateTitle;
+begin
+  if Tab = nil then Exit;
+  Caption := Tab.Caption + ' - mkpresent';
+  FMenu.SaveShown := True;
+  FMenu.SaveAlert := Tab.Modified;
+end;
+
+procedure TMainForm.UpdateStatus;
+var
+  t: TDeckTab;
+  s: string;
+begin
+  t := Tab;
+  if t = nil then Exit;
+  s := 'Slide ' + IntToStr(t.Ed.SlideIndex + 1) + ' of ' + IntToStr(t.Deck.SlideCount);
+  if t.Ed.CurrentSlide <> nil then s := s + '   ' + t.Ed.CurrentSlide.Layout;
+  FStatus.LeftText := s;
+  FStatus.RightText := Format('%.0f x %.0f mm', [t.Deck.Width / 100, t.Deck.Height / 100]);
+end;
+
+procedure TMainForm.CanvasChanged(Sender: TObject);
+begin
+  if Tab = nil then Exit;
+  Tab.Modified := True;
+  FSorter.RefreshOne(Tab.Ed.SlideIndex);
+  FTabBar.SetTab(FCur, Tab.Caption, True);
+  UpdateTitle;
+end;
+
+procedure TMainForm.CanvasSelection(Sender: TObject);
+var
+  i: Integer;
+begin
+  if (Tab = nil) or (Tab.Ed.CurrentSlide = nil) then Exit;
+  FSyncing := True;
+  i := FLayoutBox.Items.IndexOf(Tab.Ed.CurrentSlide.Layout);
+  FLayoutBox.ItemIndex := i;
+  FSyncing := False;
+  FSorter.RefreshOne(Tab.Ed.SlideIndex);
+end;
+
+procedure TMainForm.SorterSelect(Sender: TObject);
+begin
+  FCanvas.EndEdit;
+  FCanvas.Refresh;
+  UpdateStatus;
+  CanvasSelection(nil);
+end;
+
+procedure TMainForm.SorterMoved(Sender: TObject);
+begin
+  Tab.Modified := True;
+  UpdateAll;
+end;
+
+procedure TMainForm.LayoutPicked(Sender: TObject);
+begin
+  if FSyncing or (Tab = nil) or (FLayoutBox.ItemIndex < 0) then Exit;
+  FCanvas.EndEdit;
+  Tab.Ed.ChangeLayout(FLayoutBox.Items[FLayoutBox.ItemIndex]);
+  Tab.Modified := True;
+  UpdateAll;
+  FCanvas.SetFocus;
+end;
+
+procedure TMainForm.OpenForDemo;
+begin
+end;
+
+end.
