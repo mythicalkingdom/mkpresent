@@ -11,6 +11,18 @@ begin
   if not c then begin WriteLn('FAIL: ', msg); Inc(fails); end;
 end;
 
+function HasField(O: TSlideObject; K: TFieldKind): Boolean;
+var
+  p: TPara;
+  j: Integer;
+begin
+  Result := False;
+  if (O = nil) or (O.Text = nil) then Exit;
+  p := O.Text.ParaAt(0);
+  for j := 0 to High(p.Runs) do
+    if p.Runs[j].Fmt.Field = K then Result := True;
+end;
+
 var
   d, d2: TDeck;
   ms: TMasterSession;
@@ -104,6 +116,27 @@ begin
       e2.Free;
     end;
 
+    { text on the master: a caption on every slide }
+    o := TSlideObject.Create(okText);
+    o.HasGeom := True;
+    o.Geom := Rect100(1000, 14000, 10000, 1200);
+    o.Placeholder := '';
+    d.PrepareFrame(o);
+    d.SetText(o, 'Grace Community Church', 'Caption');
+    o.Text.ApplyChar(DocPos(0, 0), DocPos(0, 5), PropsFlag(ffBold, True));
+    o.Text.ApplyChar(DocPos(0, 6), DocPos(0, 15), PropsThemeColor(3, d.Theme.Colors[3]));
+    d.Masters[0].Decor.Add(o);
+    d.Slides[0].Layout := 'Two Things';
+
+    { the number and the date of a slide are fields of the placeholders }
+    li := d.Masters[0].AddLayout('Numbered');
+    d.Masters[0].AddPlace(li, 'body', 0, 500, 700, 9000, 7000, 'Body 1', vaTop);
+    d.Masters[0].AddPlace(li, 'number', 0, 8000, 9200, 1500, 600, 'Footer', vaMiddle);
+    d.Masters[0].AddPlace(li, 'date', 0, 500, 9200, 3000, 600, 'Footer', vaMiddle);
+    d.AddSlide('Default', 'Numbered', -1);
+    Check(HasField(d.Slides[d.SlideCount - 1].FindPlaceholder('number', 0), fkPage), 'a slide number placeholder holds the page field');
+    Check(HasField(d.Slides[d.SlideCount - 1].FindPlaceholder('date', 0), fkDate), 'a date placeholder holds the date field');
+
     { saved and read again }
     fn := GetCurrentDir + '/build/test/master.odp';
     ForceDirectories(ExtractFilePath(fn));
@@ -113,9 +146,68 @@ begin
     try
       LoadOdp(d2, fn, w);
       Check(d2.Masters[0].FindLayout('Two Things', li) and (Length(d2.Masters[0].Layouts[li].Places) = 3), 'the layouts survive the file');
+      Check(w.Count = 0, 'no warnings: ' + w.Text);
+      Check(HasField(d2.Slides[d2.SlideCount - 1].FindPlaceholder('number', 0), fkPage) and HasField(d2.Slides[d2.SlideCount - 1].FindPlaceholder('date', 0), fkDate), 'the fields survive the file');
+      k := d2.Masters[0].Decor.Count;
+      Check(k = 2, 'the decor has its shape and its caption: ' + IntToStr(k));
+      if k = 2 then
+      begin
+        o := TSlideObject(d2.Masters[0].Decor[1]);
+        Check((o.Kind = okText) and (o.Text <> nil) and (UTF8Encode(o.Text.ParaText(0)) = 'Grace Community Church'), 'the text of the caption');
+        Check(ffBold in o.Text.EffectiveAt(DocPos(0, 2)).Flags, 'its bold');
+        Check(not (ffBold in o.Text.EffectiveAt(DocPos(0, 10)).Flags), 'and no bold elsewhere');
+        Check(o.Text.ParaStyleName(0) = 'Caption', 'its style');
+        Check(o.Geom.Y = 14000, 'its place');
+      end;
     finally
       w.Free;
       d2.Free;
+    end;
+  finally
+    d.Free;
+  end;
+  { several masters }
+  d := TDeck.Create;
+  try
+    d.AddSlide('Default', 'Title and Body', -1);
+    d.AddSlide('Default', 'Scripture', -1);
+    d.SetText(d.Slides[0].FindPlaceholder('title', 0), 'Kept title', 'Title');
+    ed := TDeckEditor.Create(d);
+    try
+      ed.NewMaster('Default', 'Dark');
+      Check(d.MasterCount = 2, 'a copy of a master');
+      ed.NewMaster('Default', 'dark');
+      Check(d.MasterCount = 2, 'a name that is taken is refused');
+      d.FindMaster('Dark').Background := $101010;
+      d.FindMaster('Dark').BackgroundSlot := -1;
+      ed.SlideIndex := 0;
+      ed.ChangeMaster('Dark', False);
+      Check((d.Slides[0].Master = 'Dark') and (d.Slides[0].Layout = 'Title and Body') and (d.Slides[1].Master = 'Default'), 'one slide changes master, same layout');
+      Check(UTF8Encode(d.Slides[0].FindPlaceholder('title', 0).Text.ParaText(0)) = 'Kept title', 'and keeps its text');
+      ed.ChangeMaster('Dark', True);
+      Check((d.Slides[1].Master = 'Dark') and (d.Slides[1].Layout = 'Scripture'), 'all slides');
+      ed.RenameMaster('Dark', 'Night');
+      Check((d.Slides[0].Master = 'Night') and (d.FindMaster('Night') <> nil) and (d.FindMaster('Dark') = nil), 'rename: the slides follow');
+      fn := GetCurrentDir + '/build/test/masters2.odp';
+      SaveOdp(d, fn);
+      d2 := TDeck.Create;
+      w := TStringList.Create;
+      try
+        LoadOdp(d2, fn, w);
+        Check((d2.MasterCount = 2) and (d2.FindMaster('Night') <> nil) and (d2.Slides[1].Master = 'Night') and (d2.FindMaster('Night').Background = $101010),
+          'two masters survive the file');
+      finally
+        w.Free;
+        d2.Free;
+      end;
+      ed.DeleteMaster('Night');
+      Check((d.MasterCount = 1) and (d.Slides[0].Master = 'Default') and (d.Slides[1].Master = 'Default'), 'delete: its slides move to the other master');
+      ed.DeleteMaster('Default');
+      Check(d.MasterCount = 1, 'the last master stays');
+      ed.Undo;
+      Check((d.MasterCount = 2) and (d.Slides[0].Master = 'Night'), 'undo of the delete');
+    finally
+      ed.Free;
     end;
   finally
     d.Free;

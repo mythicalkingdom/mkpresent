@@ -83,6 +83,7 @@ type
     function AttrsAtCaret(out A: TCharAttrs): Boolean;
     function ParaStyleAtCaret: string;
     { helpers: the text frame being edited, where the caret is, and putting a helper's paragraphs in it }
+    function InsertField(Kind: TFieldKind): Boolean;     { a field (slide number, date) at the caret of the frame being edited }
     function EditDoc: TRichDoc;
     function CaretPara: Integer;
     function SelectionText: string;
@@ -567,6 +568,24 @@ begin
   o := TextTarget;
   if o = nil then Exit;
   if FEditObj <> nil then Result := o.Text.ParaStyleName(FCaret.Para) else Result := o.Text.ParaStyleName(0);
+end;
+
+function TSlideCanvas.InsertField(Kind: TFieldKind): Boolean;
+begin
+  Result := False;
+  if FEditObj = nil then Exit;
+  FEditObj.Text.BeginGroup;
+  try
+    if HasSel then DeleteSel;
+    FCaret := FEditObj.Text.InsertField(FCaret, Kind, EmptyFormat);
+  finally
+    FEditObj.Text.EndGroup;
+  end;
+  FAnchor := FCaret;
+  FFlValid := False;
+  Notify;
+  DiscardBitmap;
+  Result := True;
 end;
 
 function TSlideCanvas.EditDoc: TRichDoc;

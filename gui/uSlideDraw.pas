@@ -120,6 +120,8 @@ begin
   Result.Lay := TLayout.Create(O.Text, Result.Meas);
   Result.Lay.Flat := True;
   Result.Lay.SpaceScale := Result.Scale;
+  if S <> nil then Result.Lay.PageNo := Deck.IndexOfSlide(S) + 1 else Result.Lay.PageNo := Deck.IndexOfSlide(FieldSlide) + 1;
+  Result.Lay.PageTotal := Deck.SlideCount;
   Result.Lay.Run;
   spare := availH - Result.Lay.PageH;
   case O.Anchor of
@@ -257,6 +259,7 @@ var
   bg: Cardinal;
   i: Integer;
 begin
+  FieldSlide := S;
   m := Deck.FindMaster(S.Master);
   if S.HasBg then bg := S.Bg
   else if m <> nil then bg := m.Background

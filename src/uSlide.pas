@@ -137,6 +137,11 @@ type
     function MasterCount: Integer;
     property Masters[i: Integer]: TMaster read GetMaster;
     function FindMaster(const Name: string): TMaster;
+    function MasterIndex(const Name: string): Integer;   { -1 if there is none of that name }
+    function DuplicateMaster(const Src, NewName: string): TMaster;     { a copy with a new name; nil if Src is not there or the name is taken }
+    function RenameMaster(const OldName, NewName: string): Boolean;    { the slides of the master follow }
+    procedure RemoveMaster(const Name: string);                         { only a master that no slide uses }
+    function IndexOfSlide(S: TSlide): Integer;           { -1 if S is not in the deck }
     function AddMaster(const Name: string): TMaster;
     function SlideCount: Integer;
     property Slides[i: Integer]: TSlide read GetSlide;
@@ -184,6 +189,10 @@ function Mm100ToTwips(v: Integer): Integer;
 function Mm100ToPx(v: Integer): Integer;       { at 96 dpi, the unit of uLayout }
 function Mm100ToPt(v: Integer): Double;
 function Frac(L, T, W, H: Integer): TFracRect;
+var
+  { the slide being drawn: text on the master is the same for every slide, but the slide number field in it is not }
+  FieldSlide: TSlide = nil;
+
 function DefaultTheme: TDeckTheme;
 function ThemeColorName(I: Integer): string;
 function Rect100(X, Y, W, H: Integer): TRect100;
@@ -513,6 +522,58 @@ begin
   Result := FSlides.Count;
 end;
 
+function TDeck.MasterIndex(const Name: string): Integer;
+var
+  i: Integer;
+begin
+  for i := 0 to MasterCount - 1 do
+    if SameText(Masters[i].Name, Name) then Exit(i);
+  Result := -1;
+end;
+
+function TDeck.DuplicateMaster(const Src, NewName: string): TMaster;
+var
+  m: TMaster;
+begin
+  Result := nil;
+  m := FindMaster(Src);
+  if (m = nil) or (Trim(NewName) = '') or (MasterIndex(Trim(NewName)) >= 0) then Exit;
+  Result := CloneMaster(m);
+  Result.Name := Trim(NewName);
+  AdoptMaster(Result);
+end;
+
+function TDeck.RenameMaster(const OldName, NewName: string): Boolean;
+var
+  m: TMaster;
+  i: Integer;
+begin
+  Result := False;
+  m := FindMaster(OldName);
+  if (m = nil) or (Trim(NewName) = '') then Exit;
+  if (MasterIndex(Trim(NewName)) >= 0) and not SameText(m.Name, Trim(NewName)) then Exit;
+  for i := 0 to SlideCount - 1 do
+    if SameText(Slides[i].Master, m.Name) then Slides[i].Master := Trim(NewName);
+  m.Name := Trim(NewName);
+  Result := True;
+end;
+
+procedure TDeck.RemoveMaster(const Name: string);
+var
+  i, k: Integer;
+begin
+  i := MasterIndex(Name);
+  if (i < 0) or (MasterCount < 2) then Exit;
+  for k := 0 to SlideCount - 1 do
+    if SameText(Slides[k].Master, Name) then Exit;
+  FMasters.Delete(i);
+end;
+
+function TDeck.IndexOfSlide(S: TSlide): Integer;
+begin
+  Result := FSlides.IndexOf(S);
+end;
+
 function TDeck.FindMaster(const Name: string): TMaster;
 var
   i: Integer;
@@ -610,6 +671,9 @@ begin
     o.Name := pd.Kind;
     PrepareFrame(o);
     o.Text.SetParaStyle(0, 0, pd.Style);
+    { the number and the date of a slide are fields, so they are right on every slide }
+    if pd.Kind = 'number' then o.Text.InsertField(DocPos(0, 0), fkPage, EmptyFormat)
+    else if pd.Kind = 'date' then o.Text.InsertField(DocPos(0, 0), fkDate, EmptyFormat);
     o.Text.ClearUndo;
     Result.Objects.Add(o);
   end;

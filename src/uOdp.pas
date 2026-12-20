@@ -479,11 +479,6 @@ begin
   case O.Kind of
     okText:
       begin
-        if InMaster then
-        begin
-          Warn('Text on a master page is not saved yet');
-          Exit('');
-        end;
         Result := '<draw:frame' + x + Geometry(r);
         cls := ClassOf(O.Placeholder);
         if cls <> '' then Result := Result + ' presentation:class="' + cls + '"';
@@ -700,6 +695,7 @@ begin
     begin
       { an empty frame is still a frame with a paragraph in it }
       pagesX := StringReplace(pagesX, '@@SLOT' + IntToStr(i) + '@@', sv.SlotText[i], []);
+      masterX := StringReplace(masterX, '@@SLOT' + IntToStr(i) + '@@', sv.SlotText[i], []);
     end;
 
     ns := NamespaceDecls(cdoc.DocumentElement);
@@ -724,7 +720,7 @@ begin
       '<office:automatic-styles><style:page-layout style:name="mkpPM1"><style:page-layout-properties' +
       ' fo:page-width="' + Mm(Deck.Width) + '" fo:page-height="' + Mm(Deck.Height) + '" fo:margin-top="0mm" fo:margin-bottom="0mm"' +
       ' fo:margin-left="0mm" fo:margin-right="0mm" style:print-orientation="' + IfThen(Deck.Width >= Deck.Height, 'landscape', 'portrait') +
-      '"/></style:page-layout>' + sv.DpXml + '</office:automatic-styles>' +
+      '"/></style:page-layout>' + sv.DpXml + sv.GrXml.Text + autoC + '</office:automatic-styles>' +
       '<office:master-styles>' + masterX + '</office:master-styles></office:document-styles>';
     PutString(ms2, stylesX);
 
@@ -925,7 +921,6 @@ begin
       o := TSlideObject.Create(okText);
       Look(o);
       o.HasFill := o.HasFill and (Attr(Props(st, 'style:graphic-properties'), 'draw:fill') = 'solid');
-      if Slide = nil then begin o.Free; Warn('Text on a master page is not read yet'); Exit; end;
       cls := Attr(el, 'presentation:class');
       o.Autofit := Attr(el, 'mkp:autofit') = '1';
       if HasAttr(el, 'mkp:ph') then
@@ -941,7 +936,7 @@ begin
       end
       else o.HasGeom := True;
       o.Geom := r;
-      Slide.Objects.Add(o);
+      if Slide <> nil then Slide.Objects.Add(o) else Decor.Add(o);
       AddRef(o, nil, el);
     end
     else if ChildEl(el, 'draw:image') <> nil then

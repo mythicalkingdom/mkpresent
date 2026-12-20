@@ -170,6 +170,8 @@ begin
   try
     lay.Flat := True;
     lay.SpaceScale := FScale;
+    lay.PageNo := Deck.IndexOfSlide(FieldSlide) + 1;
+    lay.PageTotal := Deck.SlideCount;
     lay.Run;
     spare := availH - lay.PageH;
     case O.Anchor of
@@ -237,6 +239,7 @@ begin
   FPage.UnitOfMeasure := uomPixels;      { fcl-pdf's "pixels" are points }
   FPdf.Sections[0].AddPage(FPage);
 
+  FieldSlide := S;
   m := Deck.FindMaster(S.Master);
   if S.HasBg then bg := S.Bg
   else if m <> nil then bg := m.Background

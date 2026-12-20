@@ -46,11 +46,25 @@ type
     procedure Commit;
   end;
 
+{ the text of a new placeholder frame: a prompt, or for the number and the date a field }
+procedure FillPrompt(Deck: TDeck; O: TSlideObject; const Kind, Style: string);
 function PromptFor(const Kind: string): string;
 function DefaultStyleFor(const Kind: string): string;
 function DefaultFracFor(const Kind: string): TFracRect;
 
 implementation
+
+procedure FillPrompt(Deck: TDeck; O: TSlideObject; const Kind, Style: string);
+begin
+  if (Kind = 'number') or (Kind = 'date') then
+  begin
+    Deck.SetText(O, '', Style);
+    if Kind = 'number' then O.Text.InsertField(DocPos(0, 0), fkPage, EmptyFormat)
+    else O.Text.InsertField(DocPos(0, 0), fkDate, EmptyFormat);
+    O.Text.ClearUndo;
+  end
+  else Deck.SetText(O, PromptFor(Kind), Style);
+end;
 
 function PromptFor(const Kind: string): string;
 begin
@@ -67,7 +81,7 @@ begin
   if Kind = 'title' then Result := 'Title'
   else if Kind = 'subtitle' then Result := 'Subtitle'
   else if Kind = 'body' then Result := 'Body 1'
-  else if (Kind = 'footer') or (Kind = 'number') then Result := 'Footer'
+  else if (Kind = 'footer') or (Kind = 'number') or (Kind = 'date') then Result := 'Footer'
   else Result := 'Normal';
 end;
 
@@ -78,6 +92,7 @@ begin
   else if Kind = 'body' then Result := Frac(500, 2400, 9000, 7000)
   else if Kind = 'footer' then Result := Frac(500, 9200, 6000, 600)
   else if Kind = 'number' then Result := Frac(8000, 9200, 1500, 600)
+  else if Kind = 'date' then Result := Frac(3000, 9200, 3000, 600)
   else Result := Frac(2500, 2500, 5000, 5000);
 end;
 
@@ -162,7 +177,7 @@ begin
     o.HasGeom := True;
     o.Geom := FScratch.FracToRect(pd.Geom);
     FScratch.PrepareFrame(o);
-    FScratch.SetText(o, PromptFor(pd.Kind), pd.Style);
+    FillPrompt(FScratch, o, pd.Kind, pd.Style);
     Result.Objects.Add(o);
   end;
 end;
@@ -288,7 +303,7 @@ begin
     Result.Geom.Y := Result.Geom.Y + k;
   end;
   FScratch.PrepareFrame(Result);
-  FScratch.SetText(Result, PromptFor(Kind), DefaultStyleFor(Kind));
+  FillPrompt(FScratch, Result, Kind, DefaultStyleFor(Kind));
   s.Objects.Add(Result);
 end;
 

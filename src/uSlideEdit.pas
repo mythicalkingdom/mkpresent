@@ -33,6 +33,7 @@ type
     FDragUnion: TRect100;
     FUndo, FRedo: TObjectList;     { of TObjectList: the slides before / after }
     FOnChange: TNotifyEvent;
+    procedure ReplaceLayout(M: TMaster; Idx: Integer);
     procedure SetSlide(v: Integer);
     procedure SetSel(v: Integer);
     procedure Revalidate;
@@ -107,6 +108,12 @@ type
     procedure MoveSlideTo(NewIndex: Integer);
     procedure ToggleHidden;
     procedure ChangeLayout(const LayoutName: string);          { keeps the text of placeholders that the new layout also has }
+    { the slide (or all slides) get another master, with the layout of the same name or else its first; text is kept as
+      in ChangeLayout }
+    procedure ChangeMaster(const MasterName: string; AllSlides: Boolean);
+    procedure NewMaster(const Src, NewName: string);           { a copy of master Src }
+    procedure RenameMaster(const OldName, NewName: string);
+    procedure DeleteMaster(const Name: string);                { its slides move to the first other master }
   end;
 
 implementation
@@ -926,19 +933,28 @@ end;
 
 procedure TDeckEditor.ChangeLayout(const LayoutName: string);
 var
-  old, nw: TSlide;
   m: TMaster;
+  idx: Integer;
+begin
+  if CurrentSlide = nil then Exit;
+  m := FDeck.FindMaster(CurrentSlide.Master);
+  if (m = nil) or not m.FindLayout(LayoutName, idx) then Exit;
+  Push;
+  ReplaceLayout(m, idx);
+  SetSel(-1);
+  Changed;
+end;
+
+{ the current slide is made again from layout Idx of master M, keeping what can be kept (no undo step, no notification) }
+procedure TDeckEditor.ReplaceLayout(M: TMaster; Idx: Integer);
+var
+  old, nw: TSlide;
   i: Integer;
   o, p, co: TSlideObject;
   cs: TSlide;
-  idx: Integer;
 begin
   old := CurrentSlide;
-  if old = nil then Exit;
-  m := FDeck.FindMaster(old.Master);
-  if (m = nil) or not m.FindLayout(LayoutName, idx) then Exit;
-  Push;
-  nw := FDeck.AddSlide(m.Name, m.Layouts[idx].Name, FSlide + 1);
+  nw := FDeck.AddSlide(M.Name, M.Layouts[Idx].Name, FSlide + 1);
   { text goes to the placeholder of the same kind; the other objects (those that are not placeholders) stay }
   for i := 0 to old.Objects.Count - 1 do
   begin
@@ -968,6 +984,68 @@ begin
   nw.Bg := old.Bg;
   nw.BgSlot := old.BgSlot;
   FDeck.DeleteSlide(FSlide);
+end;
+
+procedure TDeckEditor.ChangeMaster(const MasterName: string; AllSlides: Boolean);
+var
+  m: TMaster;
+  i, li, first, last, save: Integer;
+  s: TSlide;
+begin
+  m := FDeck.FindMaster(MasterName);
+  if (m = nil) or (Length(m.Layouts) = 0) or (CurrentSlide = nil) then Exit;
+  Push;
+  save := FSlide;
+  if AllSlides then begin first := 0; last := FDeck.SlideCount - 1; end else begin first := FSlide; last := FSlide; end;
+  for i := first to last do
+  begin
+    s := FDeck.Slides[i];
+    if SameText(s.Master, m.Name) then Continue;
+    if not m.FindLayout(s.Layout, li) then li := 0;
+    FSlide := i;
+    ReplaceLayout(m, li);
+  end;
+  FSlide := save;
+  SetSel(-1);
+  Changed;
+end;
+
+procedure TDeckEditor.NewMaster(const Src, NewName: string);
+begin
+  Push;
+  if FDeck.DuplicateMaster(Src, NewName) = nil then Exit;
+  Changed;
+end;
+
+procedure TDeckEditor.RenameMaster(const OldName, NewName: string);
+begin
+  Push;
+  if FDeck.RenameMaster(OldName, NewName) then Changed;
+end;
+
+procedure TDeckEditor.DeleteMaster(const Name: string);
+var
+  target: string;
+  i, li, save: Integer;
+  m: TMaster;
+begin
+  if FDeck.MasterCount < 2 then Exit;
+  target := '';
+  for i := 0 to FDeck.MasterCount - 1 do
+    if not SameText(FDeck.Masters[i].Name, Name) then begin target := FDeck.Masters[i].Name; Break; end;
+  m := FDeck.FindMaster(target);
+  if (m = nil) or (Length(m.Layouts) = 0) then Exit;
+  Push;
+  save := FSlide;
+  for i := 0 to FDeck.SlideCount - 1 do
+    if SameText(FDeck.Slides[i].Master, Name) then
+    begin
+      if not m.FindLayout(FDeck.Slides[i].Layout, li) then li := 0;
+      FSlide := i;
+      ReplaceLayout(m, li);
+    end;
+  FSlide := save;
+  FDeck.RemoveMaster(Name);
   SetSel(-1);
   Changed;
 end;

@@ -8,13 +8,13 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
@@ -51,6 +51,7 @@ type
     FHelperKeys, FHelperCmds: TStringList;
     FSplitOpt: TSplitOptions;
     FNotice: string;
+    FLayoutFor: string;
     FTabBar: TFlatTabs;
     FStatus: TFlatStatus;
     FSorter: TSlideSorter;
@@ -69,6 +70,8 @@ type
     function HelperKeyCheck(const Combo, Who: string): string;
     procedure HelperWait;
     procedure BuildMenus;
+    function CurMaster: TMaster;
+    procedure MasterAdmin(Cmd: TCmd);
     procedure EnterMaster;
     procedure LeaveMaster(Apply: Boolean);
     procedure MasterCommand(Cmd: TCmd);
@@ -350,6 +353,10 @@ begin
   Item('Move Slide Down', cmSlideDown, VK_NEXT, [ssCtrl, ssShift]);
   FMenu.AddMenu('Master', 'M');
   Item('Edit Master and Layouts', cmMasterEnter);
+  Item('Master of This Slide...', cmMasterUse);
+  Item('New Master (Copy of This One)...', cmMasterNew);
+  Item('Rename Master...', cmMasterRename);
+  Item('Delete Master', cmMasterDelete);
   Item('Apply and Close Master View', cmMasterApply);
   Item('Discard Master Changes', cmMasterCancel);
   FMenu.AddSep;
@@ -363,6 +370,7 @@ begin
   Item('Add Body Placeholder', cmPhBody);
   Item('Add Footer Placeholder', cmPhFooter);
   Item('Add Slide Number Placeholder', cmPhNumber);
+  Item('Add Date Placeholder', cmPhDate);
   FMenu.AddMenu('Format', 'o');
   Item('Styles...', cmStyles, VK_F11);
   Item('Theme...', cmTheme);
@@ -374,6 +382,9 @@ begin
   Item('Rectangle', cmRect);
   Item('Ellipse', cmEllipse);
   Item('Picture...', cmPicture);
+  FMenu.AddSep;
+  Item('Slide Number', cmFieldNumber);
+  Item('Date', cmFieldDate);
   FMenu.AddMenu('Arrange', 'A');
   Item('Bring to Front', cmFront);
   Item('Send to Back', cmBack);
@@ -395,14 +406,86 @@ begin
   Item('Dark Theme', cmDark);
 end;
 
+{ the master of the slide being edited }
+function TMainForm.CurMaster: TMaster;
+begin
+  Result := nil;
+  if (Tab = nil) or (Tab.Deck.MasterCount = 0) then Exit;
+  if Tab.Ed.CurrentSlide <> nil then Result := Tab.Deck.FindMaster(Tab.Ed.CurrentSlide.Master);
+  if Result = nil then Result := Tab.Deck.Masters[0];
+end;
+
+procedure TMainForm.MasterAdmin(Cmd: TCmd);
+var
+  t: TDeckTab;
+  nm, cur, chosen: string;
+  names: TStringList;
+  i: Integer;
+  all: Boolean;
+begin
+  t := Tab;
+  if t = nil then Exit;
+  if t.Session <> nil then begin FNotice := 'Close the master view first (Master > Apply and Close Master View)'; Exit; end;
+  FCanvas.EndEdit;
+  CloseFlatPopups;
+  cur := CurMaster.Name;
+  case Cmd of
+    cmMasterUse:
+      begin
+        names := TStringList.Create;
+        try
+          for i := 0 to t.Deck.MasterCount - 1 do names.Add(t.Deck.Masters[i].Name);
+          if MasterChoiceDialog(Self, names, cur, chosen, all) then
+          begin
+            t.Ed.ChangeMaster(chosen, all);
+            t.Modified := True;
+          end;
+        finally
+          names.Free;
+        end;
+      end;
+    cmMasterNew:
+      begin
+        nm := cur + ' 2';
+        if InputQuery('New Master', 'Name of the new master', nm) then
+        begin
+          t.Ed.NewMaster(cur, nm);
+          if t.Deck.FindMaster(Trim(nm)) <> nil then FNotice := 'Master ' + Trim(nm) + ' made: Master > Master of This Slide... uses it'
+          else FNotice := 'There is a master of that name already';
+          t.Modified := True;
+        end;
+      end;
+    cmMasterRename:
+      begin
+        nm := cur;
+        if InputQuery('Rename Master', 'Name of the master', nm) and (Trim(nm) <> cur) then
+        begin
+          t.Ed.RenameMaster(cur, nm);
+          t.Modified := True;
+        end;
+      end;
+    cmMasterDelete:
+      if t.Deck.MasterCount < 2 then FNotice := 'A deck needs a master'
+      else if MessageDlg('mkpresent', 'Delete the master ' + cur + '? Its slides move to another master.', mtConfirmation, [mbYes, mbNo], 0) = mrYes then
+      begin
+        t.Ed.DeleteMaster(cur);
+        t.Modified := True;
+      end;
+  end;
+  FillLayoutBox;
+  UpdateAll;
+end;
+
 procedure TMainForm.FillLayoutBox;
 var
   m: TMaster;
   i: Integer;
 begin
   FLayoutBox.Items.Clear;
+  FLayoutFor := '';
   if (Tab = nil) or (Tab.Deck.MasterCount = 0) then Exit;
-  m := Tab.Deck.Masters[0];
+  m := CurMaster;
+  FLayoutFor := m.Name;
   for i := 0 to High(m.Layouts) do FLayoutBox.Items.Add(m.Layouts[i].Name);
 end;
 
@@ -709,7 +792,7 @@ begin
   { text editing has its own undo: the frame under the caret first }
   if Ord(Cmd) >= Ord(cmLayoutBase) then
   begin
-    m := t.Deck.Masters[0];
+    m := CurMaster;
     k := Ord(Cmd) - Ord(cmLayoutBase);
     if k <= High(m.Layouts) then begin FCanvas.EndEdit; ed.AddSlide(m.Layouts[k].Name); t.Modified := True; UpdateAll; end;
     Exit;
@@ -857,7 +940,8 @@ begin
     cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;
     cmBackward: begin ed.Backward; t.Modified := True; UpdateAll; end;
     cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;
-    cmMasterEnter..cmPhNumber: MasterCommand(Cmd);
+    cmMasterEnter..cmPhNumber, cmPhDate: MasterCommand(Cmd);
+    cmMasterUse..cmMasterDelete: MasterAdmin(Cmd);
     cmHelperEdit: EditHelperText;
     cmHelperManage: ManageHelpers;
     cmAutofit: begin ed.SetAutofit(not ed.AutofitOn); t.Modified := True; UpdateAll; end;
@@ -889,6 +973,8 @@ begin
       begin
         FCanvas.EndEdit;
         CloseFlatPopups;
+        StyleThemeOn := True;
+        for i := 0 to 7 do StyleThemeColors[i] := t.Deck.Theme.Colors[i];
         if StyleDialogEdit(Self, t.Deck.Styles, sheet, renames) then
         begin
           ed.Push;
@@ -896,6 +982,13 @@ begin
           t.Modified := True;
           UpdateAll;
         end;
+      end;
+    cmFieldNumber, cmFieldDate:
+      if FCanvas.EditDoc = nil then FNotice := 'Click into a text frame first (or put the number in a layout: Master > Add Slide Number Placeholder)'
+      else
+      begin
+        if Cmd = cmFieldNumber then FCanvas.InsertField(fkPage) else FCanvas.InsertField(fkDate);
+        t.Modified := True;
       end;
     cmShapeFill, cmShapeLine:
       begin
@@ -1021,6 +1114,7 @@ var
   i: Integer;
 begin
   if (Tab = nil) or (Tab.Ed.CurrentSlide = nil) then Exit;
+  if (CurMaster <> nil) and (CurMaster.Name <> FLayoutFor) and (Tab.Session = nil) then FillLayoutBox;
   FSyncing := True;
   i := FLayoutBox.Items.IndexOf(Tab.Ed.CurrentSlide.Layout);
   FLayoutBox.ItemIndex := i;
@@ -1065,7 +1159,7 @@ begin
   t := Tab;
   if (t = nil) or (t.Session <> nil) or (t.Deck.MasterCount = 0) then Exit;
   FCanvas.EndEdit;
-  t.Session := TMasterSession.Create(t.Deck, 0);
+  t.Session := TMasterSession.Create(t.Deck, Max(t.Deck.MasterIndex(CurMaster.Name), 0));
   t.RealDeck := t.Deck;
   t.RealEd := t.Ed;
   t.Deck := t.Session.Scratch;
@@ -1190,7 +1284,7 @@ begin
           UpdateAll;
         end;
       end;
-    cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber:
+    cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmPhDate:
       if li >= 0 then
       begin
         case Cmd of
@@ -1198,6 +1292,7 @@ begin
           cmPhSubtitle: kind := 'subtitle';
           cmPhBody: kind := 'body';
           cmPhFooter: kind := 'footer';
+          cmPhDate: kind := 'date';
         else kind := 'number';
         end;
         t.Ed.Push;
@@ -1348,7 +1443,7 @@ begin
   end;
   { which layouts there are, for a helper that chooses its own }
   layouts := '';
-  m := t.Deck.Masters[0];
+  m := CurMaster;
   for k := 0 to High(m.Layouts) do
   begin
     if k > 0 then layouts := layouts + ',';

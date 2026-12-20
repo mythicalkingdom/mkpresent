@@ -293,4 +293,25 @@ choose a theme colour, a custom colour or none (`uColorDlg`); new shapes use Acc
 `mkp:lineslot` on the graphic style, `mkp:bgslot` on the drawing-page style. Stored as `mkp:theme` on `office:presentation`; part of the undo snapshots. PPTX export will write it as
 the theme part.
 
-**Still to do:** text on master pages (ODP does not save or read it yet), several masters in the editor.
+**Text on master pages (built).** Text frames in the master view (Insert > Text Box on slide 1, the master) are decor like
+shapes: drawn under every slide of the master, saved in the ODP as frames of the master pages (their text goes through the
+same carrier document as the slides' text; the automatic styles of that text and the graphic styles are also written to
+`styles.xml`) and read back. LibreOffice shows them on every slide. Not yet: slide number and date fields.
+
+**Fields (built).** mkdoc has page-number and page-count fields (`fkPage`, `fkPages`) and now a date field (`fkDate`, shown as
+d mmmm yyyy; ODT `text:date`, DOCX DATE). In a deck the layout is given the number of the slide being drawn
+(`uSlide.FieldSlide`, so a number in the text of the master is right on every slide) and the number of slides. Placeholders
+of kind `number` and `date` in a layout create slides with the field in them (Master > Add Slide Number / Date
+Placeholder); Insert > Slide Number / Date puts a field at the caret of a frame.
+
+**Several masters (built).** The deck can have more than one master; the layout list, the New Slide layouts and the master
+view follow the master of the slide being edited. Master > Master of This Slide... (one slide or all), New Master (Copy of
+This One)..., Rename Master..., Delete Master (its slides move to another one). Changing master keeps the text of the
+placeholders (layout of the same name, else the first). One undo step each.
+
+**Theme colours in the Styles dialog (built).** The colour button opens the palette with the theme row when the program sets
+`StyleThemeOn` / `StyleThemeColors` (mkgui `uStyleDlg`); a style given a theme colour keeps its slot.
+
+**Still to do:** a text colour for a master (a dark master needs light text: the styles are shared by the whole deck),
+a slide's own choice of showing the number/date (new placeholders only appear on slides made after the layout was edited),
+fields in the Markdown outline.
