@@ -95,6 +95,7 @@ begin
   FScratch.ClearContent;
   FScratch.Width := ADeck.Width;
   FScratch.Height := ADeck.Height;
+  FScratch.Theme := ADeck.Theme;
   FScratch.Styles.ApplyStyleSheet(ADeck.Styles.StyleSheet, nil);
   FScratch.Styles.DefaultAttrs := ADeck.Styles.DefaultAttrs;
   FScratch.Styles.DefaultStyle := ADeck.Styles.DefaultStyle;

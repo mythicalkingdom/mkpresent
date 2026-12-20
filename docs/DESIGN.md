@@ -276,4 +276,12 @@ Apply writes the frames back as fractions of the slide, renames or replaces layo
 was deleted takes the first), and is one undo step in the real deck (undo snapshots now include the masters). Save, export
 and close apply the master view first. A layout's `TSlide.Tag` links it to the original layout.
 
-**Still to do:** theme (palette of named colours and two fonts, styles that refer to theme colours), text on master pages.
+**Theme (built).** `TDeck.Theme`: eight named colours (Text, Background, Accent 1-6) and a heading and body font, in
+Format > Theme.... Styles and objects keep plain colours and font names (so mkdoc and MKWrite are untouched); changing the
+theme (`uDeckTheme.ApplyTheme`) carries over everything that had an old theme colour or font: style colours and fonts,
+default text, shape fills and lines, backgrounds, master decor; titles and subtitles follow the heading font. A colour picked
+that is not a theme colour stays as it is, and one equal to a theme colour follows it. New shapes use Accent 1 / 2 and
+the Text colour. Stored as `mkp:theme` on `office:presentation`; part of the undo snapshots. PPTX export will write it as
+the theme part.
+
+**Still to do:** text on master pages (ODP does not save or read it yet), several masters in the editor.

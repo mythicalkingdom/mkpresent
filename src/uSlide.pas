@@ -75,6 +75,19 @@ type
     destructor Destroy; override;
   end;
 
+  { the theme of a deck: eight named colours and two fonts. Styles and objects hold plain colours and font names; changing
+    the theme (uDeckTheme.ApplyTheme) carries everything that had the old value over to the new one. }
+  TDeckTheme = record
+    Colors: array[0..7] of Cardinal;    { Text, Background, Accent 1-6, each $RRGGBB }
+    HeadFont, BodyFont: string;         { titles; everything else }
+  end;
+
+  { an item of an undo snapshot: the theme of that moment }
+  TThemeSnap = class
+  public
+    Theme: TDeckTheme;
+  end;
+
   TMaster = class
   public
     Name: string;
@@ -113,6 +126,7 @@ type
     Title: string;
     Width, Height: Integer;             { 1/100 mm }
     Styles: TRichDoc;                   { the style sheet and default font of the deck }
+    Theme: TDeckTheme;
     constructor Create;
     destructor Destroy; override;
 
@@ -166,6 +180,8 @@ function Mm100ToTwips(v: Integer): Integer;
 function Mm100ToPx(v: Integer): Integer;       { at 96 dpi, the unit of uLayout }
 function Mm100ToPt(v: Integer): Double;
 function Frac(L, T, W, H: Integer): TFracRect;
+function DefaultTheme: TDeckTheme;
+function ThemeColorName(I: Integer): string;
 function Rect100(X, Y, W, H: Integer): TRect100;
 
 { the styles of a slide deck: Normal, Title, Subtitle, Body 1-5, Scripture (with its Reference part), Lyric, Caption,
@@ -194,6 +210,26 @@ end;
 function Frac(L, T, W, H: Integer): TFracRect;
 begin
   Result.L := L; Result.T := T; Result.W := W; Result.H := H;
+end;
+
+function DefaultTheme: TDeckTheme;
+const
+  C: array[0..7] of Cardinal = ($202020, $FFFFFF, $9B3D3D, $3B5BC9, $2E8B57, $D98E04, $6B3FA0, $666666);
+var
+  i: Integer;
+begin
+  for i := 0 to 7 do Result.Colors[i] := C[i];
+  Result.HeadFont := DefaultFontName;
+  Result.BodyFont := DefaultFontName;
+end;
+
+function ThemeColorName(I: Integer): string;
+begin
+  case I of
+    0: Result := 'Text';
+    1: Result := 'Background';
+  else Result := 'Accent ' + IntToStr(I - 1);
+  end;
 end;
 
 function Rect100(X, Y, W, H: Integer): TRect100;
@@ -422,6 +458,7 @@ begin
   Width := Slide16x9W;
   Height := Slide16x9H;
   Styles := TRichDoc.Create;
+  Theme := DefaultTheme;
   DefineSlideStyles(Styles);
 
   m := AddMaster('Default');
@@ -663,6 +700,8 @@ begin
   Result := TObjectList.Create(True);
   for i := 0 to SlideCount - 1 do Result.Add(CloneSlide(Slides[i]));
   for i := 0 to MasterCount - 1 do Result.Add(CloneMaster(Masters[i]));
+  Result.Add(TThemeSnap.Create);
+  TThemeSnap(Result[Result.Count - 1]).Theme := Theme;
   { the last item holds the style sheet of that moment, in a document of its own }
   h := TRichDoc.Create;
   h.ApplyStyleSheet(Styles.StyleSheet, nil);
@@ -692,7 +731,13 @@ begin
   for i := 0 to L.Count - 1 do
     if L[i] is TMaster then begin FMasters.Clear; Break; end;
   for i := 0 to L.Count - 1 do
-    if L[i] is TMaster then FMasters.Add(L[i]) else FSlides.Add(L[i]);
+    if L[i] is TMaster then FMasters.Add(L[i])
+    else if L[i] is TThemeSnap then
+    begin
+      Theme := TThemeSnap(L[i]).Theme;
+      L[i].Free;
+    end
+    else FSlides.Add(L[i]);
   L.Clear;
 end;
 
@@ -756,7 +801,7 @@ begin
   Result.HasGeom := True;
   Result.Geom := R;
   Result.HasFill := True;
-  Result.FillColor := $9B3D3D;
+  Result.FillColor := Theme.Colors[2];
   S.Objects.Add(Result);
 end;
 

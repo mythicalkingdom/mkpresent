@@ -22,6 +22,8 @@ test:
 	build/test/helper_slides_test
 	$(FPC) -obuild/test/master_test tests/master_test.pas
 	build/test/master_test
+	$(FPC) -obuild/test/theme_test tests/theme_test.pas
+	build/test/theme_test
 	$(FPC) -obuild/test/slidepdf_test tests/slidepdf_test.pas
 	build/test/slidepdf_test
 	$(FPC) -obuild/test/outline_test tests/outline_test.pas

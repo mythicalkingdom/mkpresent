@@ -8,13 +8,13 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, uOdp,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
@@ -365,6 +365,7 @@ begin
   Item('Add Slide Number Placeholder', cmPhNumber);
   FMenu.AddMenu('Format', 'o');
   Item('Styles...', cmStyles, VK_F11);
+  Item('Theme...', cmTheme);
   FMenu.AddCheck('Shrink Text on Overflow', Ord(cmAutofit));
   FMenu.AddMenu('Insert', 'I');
   Item('Text Box', cmTextBox);
@@ -683,6 +684,7 @@ procedure TMainForm.Run(Cmd: TCmd);
 var
   t: TDeckTab;
   ed: TDeckEditor;
+  nt: TDeckTheme;
   d: TOpenDialog;
   sd: TSaveDialog;
   nd: TDeck;
@@ -836,9 +838,9 @@ begin
         with ed.AddShape(TObjKind(i), Rect100(t.Deck.Width div 3, t.Deck.Height div 3, t.Deck.Width div 3, t.Deck.Height div 3)) do
         begin
           HasFill := True;
-          FillColor := $3B5BC9;
+          FillColor := t.Deck.Theme.Colors[3];
           HasLine := True;
-          LineColor := $26262B;
+          LineColor := t.Deck.Theme.Colors[0];
           LineWidth := 50;
         end;
         t.Modified := True;
@@ -883,6 +885,20 @@ begin
         begin
           ed.Push;
           t.Deck.ApplyStyleSheet(sheet, renames);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
+    cmTheme:
+      if t.Session <> nil then FNotice := 'Close the master view first (Master > Apply and Close Master View)'
+      else begin
+        FCanvas.EndEdit;
+        CloseFlatPopups;
+        nt := t.Deck.Theme;
+        if ThemeEditDialog(Self, nt) and not ThemeEqual(nt, t.Deck.Theme) then
+        begin
+          ed.Push;
+          ApplyTheme(t.Deck, nt);
           t.Modified := True;
           UpdateAll;
         end;

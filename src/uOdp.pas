@@ -18,7 +18,7 @@ unit uOdp;
 
 interface
 
-uses Classes, SysUtils, uSlide;
+uses Classes, SysUtils, uSlide, uDeckTheme;
 
 procedure SaveOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil);
 procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil);
@@ -710,7 +710,7 @@ begin
       '<office:document-content' + ns + ' office:version="1.2">' +
       '<office:scripts/><office:font-face-decls>' + fonts + '</office:font-face-decls>' +
       '<office:automatic-styles>' + autoC + sv.GrXml.Text + sv.DpXml + '</office:automatic-styles>' +
-      '<office:body><office:presentation>' + pagesX + '</office:presentation></office:body></office:document-content>';
+      '<office:body><office:presentation mkp:theme="' + XmlEsc(ThemeToStr(Deck.Theme), True) + '">' + pagesX + '</office:presentation></office:body></office:document-content>';
     PutString(mc, content);
 
     { 5. styles.xml: the named styles of the text, the page, the master pages }
@@ -1187,6 +1187,7 @@ begin
     body := ChildEl(croot, 'office:body');
     pres := ChildEl(body, 'office:presentation');
     if pres = nil then raise Exception.Create('Not an OpenDocument presentation');
+    if HasAttr(pres, 'mkp:theme') then ThemeFromStr(Attr(pres, 'mkp:theme'), Deck.Theme);
     pg := pres.FirstChild;
     while pg <> nil do
     begin
