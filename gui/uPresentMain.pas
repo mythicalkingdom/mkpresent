@@ -15,7 +15,7 @@ const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmTransition, cmSecAdd, cmSecRename, cmSecRemove, cmShowStart, cmShowCurrent, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmTransition, cmSecAdd, cmSecRename, cmSecRemove, cmShowStart, cmShowCurrent, cmAnimPreview, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
@@ -444,6 +444,7 @@ begin
   Item('Video and Sound Times...', cmMediaTimes);
   Item('Crop Picture...', cmCrop);
   Item('Animation...', cmAnim);
+  Item('Preview Animation', cmAnimPreview);
   FMenu.AddSep;
   Item('Align Left', cmAlignL);
   Item('Align Center', cmAlignC);
@@ -461,6 +462,7 @@ begin
   FMenu.AddMenu('Slide Show', 'W');
   Item('From Beginning', cmShowStart, VK_F5);
   Item('From Current Slide', cmShowCurrent, VK_F5, [ssShift]);
+  Item('Preview Animation of This Slide', cmAnimPreview);
   FMenu.AddCheck('Presenter View', Ord(cmShowPresenter));
   FMenu.AddMenu('Help', 'H');
   Item('About mkpresent', cmAbout);
@@ -1244,6 +1246,16 @@ begin
       begin
         FPresenterView := not FPresenterView;
         FMenu.SetChecked(Ord(cmShowPresenter), FPresenterView);
+      end;
+    cmAnimPreview:
+      if t.Session <> nil then FNotice := 'Leave the master view first'
+      else if not HasAnim(ed.CurrentSlide) then FNotice := 'This slide has no animation'
+      else
+      begin
+        FCanvas.EndEdit;
+        CloseFlatPopups;
+        RunSlideShow(Self, t.Deck, ed.SlideIndex, False, True);
+        UpdateAll;
       end;
     cmShowStart, cmShowCurrent:
       if t.Session <> nil then FNotice := 'Leave the master view first'

@@ -11,7 +11,7 @@ uses Classes, SysUtils, Math, Forms, Controls, Graphics, ExtCtrls, LCLType, BGRA
   Types, Process, LCLIntf,{$IFDEF LCLGTK2} Gtk2, Gdk2, Gdk2x,{$ENDIF} uSlide, uSlideDraw, uTransFx, uMedia, uRotate, uAnim;
 
 { Start: the slide to begin with; Presenter: also open the presenter view }
-procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
+procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean; OnlySlide: Boolean = False);
 
 implementation
 
@@ -41,6 +41,7 @@ type
     Aud, Pres: TShowForm;
     Player: TProcess;            { the player of the video or sound that plays now, nil = none }
     MediaForm: TForm;            { a window without frame over the place of a video: the player draws into it (a panel would share the window of the show) }
+    OnlySlide: Boolean;          { a preview of the animation of one slide: the show ends after it }
     MediaFile: string;
     Timer: TTimer;
     { audience pictures }
@@ -213,7 +214,7 @@ end;
 
 procedure TShow.NextSlide;
 begin
-  if Pos >= Length(Vis) then Quit else GoTo_(Pos + 1, True);
+  if (Pos >= Length(Vis)) or (OnlySlide and (Pos >= Length(Vis) - 1)) then Quit else GoTo_(Pos + 1, True);
 end;
 
 procedure TShow.Next;
@@ -1025,7 +1026,7 @@ begin
   Result.OnShow := @Result.ShowH;
 end;
 
-procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
+procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean; OnlySlide: Boolean);
 var
   sh: TShow;
   i, j, am, pm: Integer;
@@ -1033,8 +1034,9 @@ begin
   sh := TShow.Create;
   try
     sh.Deck := Deck;
+    sh.OnlySlide := OnlySlide;
     for i := 0 to Deck.SlideCount - 1 do
-      if not Deck.Slides[i].Hidden then
+      if (OnlySlide and (i = Start)) or (not OnlySlide and not Deck.Slides[i].Hidden) then
       begin
         SetLength(sh.Vis, Length(sh.Vis) + 1);
         sh.Vis[High(sh.Vis)] := i;
