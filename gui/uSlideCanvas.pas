@@ -92,6 +92,8 @@ type
     function ApplyAlign(A: TParaAlign): Boolean;
     function AttrsAtCaret(out A: TCharAttrs): Boolean;
     function ParaStyleAtCaret: string;
+    function CharStyleAtCaret: string;
+    function ApplyCharStyle(const StyleName: string): Boolean;       { '' = no character style }
     { helpers: the text frame being edited, where the caret is, and putting a helper's paragraphs in it }
     { hyperlinks: the address of the link at the caret (or at the start of the selection), and making the selection a link }
     function LinkAtSelection: string;
@@ -715,6 +717,51 @@ begin
   end
   else p := DocPos(0, Min(1, o.Text.ParaLength(0)));
   A := o.Text.EffectiveAt(p);
+  Result := True;
+end;
+
+function TSlideCanvas.CharStyleAtCaret: string;
+var
+  o: TSlideObject;
+  p: TDocPos;
+begin
+  Result := '';
+  o := TextTarget;
+  if o = nil then Exit;
+  if FEditObj <> nil then
+  begin
+    p := FCaret;
+    if p.Offset < o.Text.ParaLength(p.Para) then Inc(p.Offset);
+  end
+  else p := DocPos(0, Min(1, o.Text.ParaLength(0)));
+  Result := o.Text.FormatAt(p).Style;
+end;
+
+{ the selected words get the character style; a caret alone changes nothing; with no text being edited the whole text of the
+  selected frames gets it }
+function TSlideCanvas.ApplyCharStyle(const StyleName: string): Boolean;
+var
+  k: Integer;
+  o: TSlideObject;
+  a, b: TDocPos;
+begin
+  Result := False;
+  o := TextTarget;
+  if o = nil then Exit;
+  if FEditObj <> nil then
+  begin
+    if not HasSel then Exit;
+    OrderedSel(a, b);
+    o.Text.SetCharStyle(a, b, StyleName);
+  end
+  else
+  begin
+    FEd.Push;
+    for k := 0 to High(Targets) do Targets[k].Text.SetCharStyle(DocPos(0, 0), Targets[k].Text.DocEnd, StyleName);
+  end;
+  FFlValid := False;
+  Notify;
+  DiscardBitmap;
   Result := True;
 end;
 

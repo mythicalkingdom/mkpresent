@@ -482,3 +482,7 @@ A click on a video in the show plays it over the place of the video, inside the 
 **Turning.** Several selected objects that can all turn (shapes, pictures, text boxes: a group or a multiple selection) turn as one about the middle of their box: Arrange > Rotate 90° moves each member's centre round that point and adds the angle to its own rotation, and a handle above the box turns by drag (`BeginTurn` once, then `TurnBy(angle)` from the start each time, Shift snaps 15°). The group has no angle of its own: it is the members that carry it, so ODP, PPTX and PDF needed nothing new. The box of a selection holds the turned members (`SelRect`). While a member in the selection is turned the box has no resize handles (only move and turn); a group with a line, table or video in it cannot turn.
 
 **Sorter.** The slide strip scrolls to the current slide again when it gets its real height (it was scrolled while still small, so the first slide started part way out of view).
+
+## Phase 7s: character-style combo box
+
+The second toolbar has a combo box of the character styles of the deck (Emphasis, Strong, Hyperlink, Bible Reference, the dictionary styles ... the same user-defined styles as MKWrite) next to the paragraph-style box, with "(no character style)" first. Choosing one sets it on the selected words (`SetCharStyle`), or on the whole text of the selected frames when no text is being edited; a caret alone changes nothing. The box shows the style at the caret. Checked: Strong, Emphasis and "(no character style)" on a selection.

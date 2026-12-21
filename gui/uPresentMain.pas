@@ -11,6 +11,7 @@ uses
   uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg, uMediaDlg;
 
 const
+  NoCharStyle = '(no character style)';
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
@@ -42,7 +43,7 @@ type
   private
     FMenu: TFlatMenuBar;
     FBar, FBar2: TPanel;
-    FStyleBox, FFontBox, FSizeBox: TFlatCombo;
+    FStyleBox, FCharBox, FFontBox, FSizeBox: TFlatCombo;
     FBtnB, FBtnI, FBtnU: TFlatTool;
     FPalette: TFlatPalette;
     FNotes: TMemo;
@@ -111,6 +112,7 @@ type
     function AddButton(const Cap, Tip: string; Cmd: TCmd; x: Integer; Style: TFontStyles; Bar: TPanel = nil): TFlatTool;
     function FormatCombo(x, w: Integer; Edit: Boolean; Sel: TNotifyEvent): TFlatCombo;
     procedure StyleSelect(Sender: TObject);
+    procedure CharStyleSelect(Sender: TObject);
     procedure FontSelect(Sender: TObject);
     procedure SizeSelect(Sender: TObject);
     procedure ColorPicked(Sender: TObject);
@@ -291,6 +293,7 @@ begin
   FBar2.Color := Theme.Bg;
   x := S_(10);
   FStyleBox := FormatCombo(x, S_(150), False, @StyleSelect);             Inc(x, S_(156));
+  FCharBox := FormatCombo(x, S_(170), False, @CharStyleSelect);          Inc(x, S_(176));
   FFontBox := FormatCombo(x, S_(200), True, @FontSelect);
   FFontBox.Items.Assign(Screen.Fonts);                                   Inc(x, S_(206));
   FSizeBox := FormatCombo(x, S_(80), True, @SizeSelect);
@@ -1284,6 +1287,7 @@ begin
         FMenu.ApplyTheme;
         FLayoutBox.ApplyTheme;
         FStyleBox.ApplyTheme;
+        FCharBox.ApplyTheme;
         FFontBox.ApplyTheme;
         FSizeBox.ApplyTheme;
         FStatus.DiscardBitmap;
@@ -1868,11 +1872,13 @@ var
   d: TStyleDef;
 begin
   FStyleBox.Items.Clear;
+  FCharBox.Items.Clear;
+  FCharBox.Items.Add(NoCharStyle);
   if Tab = nil then Exit;
   for i := 0 to Tab.Deck.Styles.StyleCount - 1 do
   begin
     d := Tab.Deck.Styles.StyleAt(i);
-    if d.Kind = skParagraph then FStyleBox.Items.Add(d.Name);
+    if d.Kind = skParagraph then FStyleBox.Items.Add(d.Name) else FCharBox.Items.Add(d.Name);
   end;
 end;
 
@@ -1880,6 +1886,13 @@ procedure TMainForm.StyleSelect(Sender: TObject);
 begin
   if FSyncing or (FStyleBox.ItemIndex < 0) then Exit;
   FCanvas.ApplyParaStyle(FStyleBox.Items[FStyleBox.ItemIndex]);
+  FCanvas.SetFocus;
+end;
+
+procedure TMainForm.CharStyleSelect(Sender: TObject);
+begin
+  if FSyncing or (FCharBox.ItemIndex < 0) then Exit;
+  if FCharBox.ItemIndex = 0 then FCanvas.ApplyCharStyle('') else FCanvas.ApplyCharStyle(FCharBox.Items[FCharBox.ItemIndex]);
   FCanvas.SetFocus;
 end;
 
@@ -1942,11 +1955,14 @@ begin
       sn := FCanvas.ParaStyleAtCaret;
       FStyleBox.ItemIndex := FStyleBox.Items.IndexOf(sn);
       if FStyleBox.ItemIndex < 0 then FStyleBox.Text := sn;
+      sn := FCanvas.CharStyleAtCaret;
+      if sn = '' then FCharBox.ItemIndex := 0 else FCharBox.ItemIndex := FCharBox.Items.IndexOf(sn);
     end
     else
     begin
       FBtnB.Down := False; FBtnI.Down := False; FBtnU.Down := False;
       FStyleBox.ItemIndex := -1;
+      FCharBox.ItemIndex := -1;
       FFontBox.Text := '';
       FSizeBox.Text := '';
     end;
