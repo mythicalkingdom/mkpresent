@@ -6,7 +6,7 @@ unit uSorter;
 interface
 
 uses
-  Classes, SysUtils, Graphics, Controls, Forms, Math, Types, LCLType,
+  Classes, SysUtils, Graphics, Controls, Forms, ExtCtrls, Math, Types, LCLType,
   BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uSlide, uSlideEdit, uSlideDraw;
 
 type
@@ -14,7 +14,9 @@ type
   private
     FEd: TDeckEditor;
     FTop: Integer;                  { scroll offset in pixels }
-    FDownIdx, FDropIdx: Integer;
+    FDownIdx, FDropIdx: Integer;    { the slide that is dragged; the gap it would go into (0 .. count), -1 = none }
+    FMouseY: Integer;
+    FScrollTimer: TTimer;
     FDownY: Integer;
     FDragging: Boolean;
     FOnSelect: TNotifyEvent;
@@ -35,6 +37,10 @@ type
     function SlideY(I: Integer): Integer;        { top of the thumbnail of slide I, in the scrolled view }
     function TotalH: Integer;
     procedure DoDbl(Sender: TObject);
+    procedure DoKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure DragTick(Sender: TObject);
+    function GapAt(Y: Integer): Integer;
+    procedure EndDrag;
     procedure ClampTop;
     procedure ClearCache;
   protected
@@ -64,6 +70,11 @@ begin
   OnMouseUp := @DoUp;
   OnMouseWheel := @DoWheel;
   OnDblClick := @DoDbl;
+  OnKeyDown := @DoKey;
+  FScrollTimer := TTimer.Create(Self);
+  FScrollTimer.Enabled := False;
+  FScrollTimer.Interval := 40;
+  FScrollTimer.OnTimer := @DragTick;
   FDownIdx := -1;
   FDropIdx := -1;
   TabStop := True;
@@ -155,6 +166,50 @@ begin
   begin
     Inc(Result, CellH);
     if FEd.Deck.Slides[k].Section <> '' then Inc(Result, SecH);
+  end;
+end;
+
+{ the place a dragged slide would be put at: before the first slide whose middle is below the pointer }
+function TSlideSorter.GapAt(Y: Integer): Integer;
+var
+  k: Integer;
+begin
+  Result := FEd.Deck.SlideCount;
+  for k := 0 to FEd.Deck.SlideCount - 1 do
+    if Y < SlideY(k) + CellH div 2 then Exit(k);
+end;
+
+procedure TSlideSorter.EndDrag;
+begin
+  FDragging := False;
+  FDropIdx := -1;
+  FDownIdx := -1;
+  FScrollTimer.Enabled := False;
+  Cursor := crDefault;
+  DiscardBitmap;
+end;
+
+procedure TSlideSorter.DoKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if (Key = VK_ESCAPE) and FDragging then begin EndDrag; Key := 0; end;
+end;
+
+{ while a slide is dragged near the top or bottom edge the strip scrolls, also when the pointer is still }
+procedure TSlideSorter.DragTick(Sender: TObject);
+var
+  zone, d, old: Integer;
+begin
+  if (not FDragging) or (FEd = nil) then begin FScrollTimer.Enabled := False; Exit; end;
+  zone := S_(40);
+  d := 0;
+  if FMouseY < zone then d := -Max(2, (zone - FMouseY) div 2)
+  else if FMouseY > Height - zone then d := Max(2, (FMouseY - (Height - zone)) div 2);
+  if d <> 0 then
+  begin
+    old := FTop;
+    Inc(FTop, d);
+    ClampTop;
+    if FTop <> old then begin FDropIdx := GapAt(FMouseY); DiscardBitmap; end;
   end;
 end;
 
@@ -256,11 +311,20 @@ begin
     if i = FEd.SlideIndex then B.RectangleAntialias(c.Left, c.Top, c.Right, c.Bottom, Pix(Theme.Accent), 2)
     else B.Rectangle(c.Left, c.Top, c.Right, c.Bottom, Pix(Theme.Line), dmSet);
   end;
-  if FDragging and (FDropIdx >= 0) then
+  if FDragging and (FDownIdx >= 0) and (FDownIdx < FCache.Count) then
   begin
-    y := SlideY(FDropIdx) - S_(4);
-    if FDropIdx > FDownIdx then Inc(y, CellH);
-    B.FillRect(S_(4), y - 1, Width - S_(4), y + 2, Pix(Theme.Accent), dmSet);
+    { the slide under the pointer, a little see-through }
+    if FCache[FDownIdx] <> nil then
+      B.PutImage(sx, FMouseY - th div 2, TBGRABitmap(FCache[FDownIdx]), dmDrawWithTransparency, 150);
+    B.RectangleAntialias(sx - 1, FMouseY - th div 2 - 1, sx + tw + 1, FMouseY - th div 2 + th + 1, Pix(Theme.Accent), 1.5);
+    { and the line where it would land (not shown where it would stay) }
+    if (FDropIdx >= 0) and (FDropIdx <> FDownIdx) and (FDropIdx <> FDownIdx + 1) then
+    begin
+      if FDropIdx < FEd.Deck.SlideCount then
+        y := SlideY(FDropIdx) - IfThen(FEd.Deck.Slides[FDropIdx].Section <> '', SecH, 0) - S_(5)
+      else y := SlideY(FEd.Deck.SlideCount - 1) + CellH - S_(5);
+      B.FillRect(S_(4), y - 1, Width - S_(4), y + 2, Pix(Theme.Accent), dmSet);
+    end;
   end;
 end;
 
@@ -302,13 +366,16 @@ var
   i: Integer;
 begin
   if (FDownIdx < 0) or not (ssLeft in Shift) then Exit;
-  if not FDragging and (Abs(Y - FDownY) > S_(6)) then FDragging := True;
+  if not FDragging and (Abs(Y - FDownY) > S_(6)) then
+  begin
+    FDragging := True;
+    FScrollTimer.Enabled := True;
+    Cursor := crDrag;
+  end;
   if FDragging then
   begin
-    i := IndexAt(Y);
-    if i < 0 then
-      if Y < 0 then i := 0 else i := FEd.Deck.SlideCount - 1;
-    FDropIdx := i;
+    FMouseY := Y;
+    FDropIdx := GapAt(Y);
     DiscardBitmap;
   end;
 end;
@@ -320,8 +387,11 @@ var
 begin
   was := FDragging;
   tgt := FDropIdx;
+  if tgt > FDownIdx then Dec(tgt);           { the gap is counted with the slide still in place }
   FDragging := False;
   FDropIdx := -1;
+  FScrollTimer.Enabled := False;
+  Cursor := crDefault;
   if was and (FDownIdx >= 0) and (tgt >= 0) and (tgt <> FDownIdx) then
   begin
     FEd.SlideIndex := FDownIdx;
