@@ -1168,13 +1168,16 @@ end;
   in it the effects as PowerPoint writes them (preset numbers: 1 appear, 10 fade, 2 fly in, 22 wipe, 53 zoom) }
 function TPptx.TimingXml(S: TSlide): string;
 const
-  Sub: array[0..3] of Integer = (8, 1, 2, 4);                          { from left, top, right, bottom }
+  Sub1: array[0..3] of Integer = (8, 1, 2, 4);                         { from left, top, right, bottom }
+  ClsAttr: array[TAnimClass] of string = ('entr', 'emph', 'exit');
   WipeDir: array[0..3] of string = ('left', 'up', 'right', 'down');
 var
   items: TAnimItems;
   gc, g, i, j, id, spid: Integer;
   body, steps, effs, bld, tgt, node, preset, filt, ax, ay, xfrom, yfrom, grpAttr: string;
-  stepBase: Integer;
+  stepBase, sub, dd, dms, grpNo: Integer;
+  key: string;
+  cls: TAnimClass;
   o: TSlideObject;
   idStr: string;
   isSp: Boolean;
@@ -1184,19 +1187,19 @@ var
     Inc(id);
     Result := id;
   end;
-  function SetXml(const T: string): string;
+  function SetXml(const T, Vis: string; Delay: Integer): string;
   begin
-    Result := '<p:set><p:cBhvr><p:cTn id="' + IntToStr(NextN) + '" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>' +
-      '<p:tgtEl>' + T + '</p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>';
+    Result := '<p:set><p:cBhvr><p:cTn id="' + IntToStr(NextN) + '" dur="1" fill="hold"><p:stCondLst><p:cond delay="' + IntToStr(Delay) + '"/></p:stCondLst></p:cTn>' +
+      '<p:tgtEl>' + T + '</p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="' + Vis + '"/></p:to></p:set>';
   end;
-  function EffXml(const T, Filter: string; Ms: Integer): string;
+  function EffXml(const T, Filter: string; Ms: Integer; const Trans: string): string;
   begin
-    Result := '<p:animEffect transition="in" filter="' + Filter + '"><p:cBhvr><p:cTn id="' + IntToStr(NextN) + '" dur="' + IntToStr(Ms) + '"/><p:tgtEl>' + T +
+    Result := '<p:animEffect transition="' + Trans + '" filter="' + Filter + '"><p:cBhvr><p:cTn id="' + IntToStr(NextN) + '" dur="' + IntToStr(Ms) + '"/><p:tgtEl>' + T +
       '</p:tgtEl></p:cBhvr></p:animEffect>';
   end;
-  function AnimXml(const T, Attr, From, ToV: string; Ms: Integer): string;
+  function AnimXml(const T, Attr, From, ToV: string; Ms: Integer; Hold: Boolean): string;
   begin
-    Result := '<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="' + IntToStr(NextN) + '" dur="' + IntToStr(Ms) + '" fill="hold"/><p:tgtEl>' + T +
+    Result := '<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="' + IntToStr(NextN) + '" dur="' + IntToStr(Ms) + '"' + IfThen(Hold, ' fill="hold"', '') + '/><p:tgtEl>' + T +
       '</p:tgtEl><p:attrNameLst><p:attrName>' + Attr + '</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst><p:tav tm="0"><p:val><p:strVal val="' + From +
       '"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="' + ToV + '"/></p:val></p:tav></p:tavLst></p:anim>';
   end;
@@ -1229,13 +1232,18 @@ begin
         if items[i].Para >= 0 then
           tgt := '<p:spTgt spid="' + idStr + '"><p:txEl><p:pRg st="' + IntToStr(items[i].Para) + '" end="' + IntToStr(items[i].Para) + '"/></p:txEl></p:spTgt>'
         else tgt := '<p:spTgt spid="' + idStr + '"/>';
-        if isSp then grpAttr := ' grpId="0"' else grpAttr := '';
-        if seen.IndexOf(idStr) < 0 then
+        { each effect of one shape has a build number of its own (grpId) }
+        key := idStr + '/' + ClassName_(items[i].Cls);
+        if seen.Values[key] = '' then
         begin
-          seen.Add(idStr);
+          grpNo := StrToIntDef(seen.Values[idStr], 0);
+          seen.Values[idStr] := IntToStr(grpNo + 1);
+          seen.Values[key] := IntToStr(grpNo);
           if isSp then
-            bld := bld + '<p:bldP spid="' + idStr + '" grpId="0"' + IfThen(items[i].Para >= 0, ' build="p"', ' animBg="1"') + '/>';
+            bld := bld + '<p:bldP spid="' + idStr + '" grpId="' + IntToStr(grpNo) + '"' +
+              IfThen((items[i].Para >= 0) and (items[i].Cls = acEntrance), ' build="p"', ' animBg="1"') + '/>';
         end;
+        if isSp then grpAttr := ' grpId="' + seen.Values[key] + '"' else grpAttr := '';
         if (stepBase <> items[i].BaseMs) and (effs <> '') then
         begin
           steps := steps + '<p:par><p:cTn id="' + IntToStr(NextN) + '" fill="hold"><p:stCondLst><p:cond delay="' + IntToStr(stepBase) + '"/></p:stCondLst><p:childTnLst>' +
@@ -1243,31 +1251,85 @@ begin
           effs := '';
         end;
         stepBase := items[i].BaseMs;
+        cls := items[i].Cls;
+        dd := items[i].Dir and 3;
+        dms := items[i].DurMs;
+        preset := '1';
+        sub := 0;
+        node := '';
         case items[i].Effect of
-          aeAppear: begin preset := '1'; node := SetXml(tgt); end;
-          aeFade: begin preset := '10'; node := SetXml(tgt) + EffXml(tgt, 'fade', items[i].DurMs); end;
-          aeWipe: begin preset := '22'; node := SetXml(tgt) + EffXml(tgt, 'wipe(' + WipeDir[items[i].Dir and 3] + ')', items[i].DurMs); end;
+          aeAppear:
+            begin
+              preset := '1';
+              node := SetXml(tgt, IfThen(cls = acExit, 'hidden', 'visible'), 0);
+            end;
+          aeFade:
+            begin
+              preset := '10';
+              if cls = acExit then node := EffXml(tgt, 'fade', dms, 'out') + SetXml(tgt, 'hidden', Max(0, dms - 1))
+              else node := SetXml(tgt, 'visible', 0) + EffXml(tgt, 'fade', dms, 'in');
+            end;
+          aeWipe:
+            begin
+              preset := '22';
+              sub := Sub1[dd];
+              if cls = acExit then node := EffXml(tgt, 'wipe(' + WipeDir[dd] + ')', dms, 'out') + SetXml(tgt, 'hidden', Max(0, dms - 1))
+              else node := SetXml(tgt, 'visible', 0) + EffXml(tgt, 'wipe(' + WipeDir[dd] + ')', dms, 'in');
+            end;
           aeZoom:
             begin
               preset := '53';
-              node := SetXml(tgt) + AnimXml(tgt, 'ppt_w', '0', '#ppt_w', items[i].DurMs) + AnimXml(tgt, 'ppt_h', '0', '#ppt_h', items[i].DurMs) +
-                EffXml(tgt, 'fade', items[i].DurMs);
+              sub := 16;
+              if cls = acExit then
+                node := AnimXml(tgt, 'ppt_w', 'ppt_w', '0', dms, False) + AnimXml(tgt, 'ppt_h', 'ppt_h', '0', dms, False) + EffXml(tgt, 'fade', dms, 'out') +
+                  SetXml(tgt, 'hidden', Max(0, dms - 1))
+              else
+                node := SetXml(tgt, 'visible', 0) + AnimXml(tgt, 'ppt_w', '0', '#ppt_w', dms, True) + AnimXml(tgt, 'ppt_h', '0', '#ppt_h', dms, True) +
+                  EffXml(tgt, 'fade', dms, 'in');
             end;
-        else
-          begin
-            preset := '2';
-            xfrom := '#ppt_x'; yfrom := '#ppt_y';
-            case items[i].Dir and 3 of
-              0: xfrom := '0-#ppt_w/2';
-              1: yfrom := '0-#ppt_h/2';
-              2: xfrom := '1+#ppt_w/2';
-              3: yfrom := '1+#ppt_h/2';
+          aeFly:
+            begin
+              preset := '2';
+              sub := Sub1[dd];
+              if cls = acExit then
+              begin
+                xfrom := 'ppt_x'; yfrom := 'ppt_y';
+                case dd of
+                  0: xfrom := '0-ppt_w/2';
+                  1: yfrom := '0-ppt_h/2';
+                  2: xfrom := '1+ppt_w/2';
+                  3: yfrom := '1+ppt_h/2';
+                end;
+                node := AnimXml(tgt, 'ppt_x', 'ppt_x', xfrom, dms, False) + AnimXml(tgt, 'ppt_y', 'ppt_y', yfrom, dms, False) + SetXml(tgt, 'hidden', Max(0, dms - 1));
+              end
+              else
+              begin
+                xfrom := '#ppt_x'; yfrom := '#ppt_y';
+                case dd of
+                  0: xfrom := '0-#ppt_w/2';
+                  1: yfrom := '0-#ppt_h/2';
+                  2: xfrom := '1+#ppt_w/2';
+                  3: yfrom := '1+#ppt_h/2';
+                end;
+                node := SetXml(tgt, 'visible', 0) + AnimXml(tgt, 'ppt_x', xfrom, '#ppt_x', dms, True) + AnimXml(tgt, 'ppt_y', yfrom, '#ppt_y', dms, True);
+              end;
             end;
-            node := SetXml(tgt) + AnimXml(tgt, 'ppt_x', xfrom, '#ppt_x', items[i].DurMs) + AnimXml(tgt, 'ppt_y', yfrom, '#ppt_y', items[i].DurMs);
-          end;
+          aeSpin:
+            begin
+              preset := '8';
+              node := '<p:animRot by="21600000"><p:cBhvr><p:cTn id="' + IntToStr(NextN) + '" dur="' + IntToStr(dms) + '" fill="hold"/><p:tgtEl>' + tgt +
+                '</p:tgtEl><p:attrNameLst><p:attrName>r</p:attrName></p:attrNameLst></p:cBhvr></p:animRot>';
+            end;
+          aeGrow:
+            begin
+              { grows to 130 per cent and back again: half the time out, half back }
+              preset := '6';
+              node := '<p:animScale><p:cBhvr><p:cTn id="' + IntToStr(NextN) + '" dur="' + IntToStr(Max(1, dms div 2)) + '" autoRev="1" fill="hold"/><p:tgtEl>' + tgt +
+                '</p:tgtEl></p:cBhvr><p:by x="130000" y="130000"/></p:animScale>';
+            end;
         end;
-        effs := effs + '<p:par><p:cTn id="' + IntToStr(NextN) + '" presetID="' + preset + '" presetClass="entr" presetSubtype="' +
-          IntToStr(IfThen(items[i].Effect in [aeFly, aeWipe], Sub[items[i].Dir and 3], IfThen(items[i].Effect = aeZoom, 16, 0))) + '" fill="hold"' + grpAttr +
+        effs := effs + '<p:par><p:cTn id="' + IntToStr(NextN) + '" presetID="' + preset + '" presetClass="' + ClsAttr[cls] + '" presetSubtype="' +
+          IntToStr(sub) + '" fill="hold"' + grpAttr +
           ' nodeType="' + IfThen(items[i].Start = asClick, 'clickEffect', IfThen(items[i].Start = asWith, 'withEffect', 'afterEffect')) +
           '"><p:stCondLst><p:cond delay="' + IntToStr(items[i].StartMs - items[i].BaseMs) + '"/></p:stCondLst><p:childTnLst>' + node + '</p:childTnLst></p:cTn></p:par>';
       end;

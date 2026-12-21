@@ -8,7 +8,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, ExtCtrls, Math, Types, LCLType, LCLIntf, Clipbrd,
-  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw, uTable, uImage, uRotate;
+  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw, uTable, uImage, uRotate, uAnim, StrUtils;
 
 type
   TObjArray = array of TSlideObject;
@@ -364,6 +364,8 @@ var
   L: TLine;
   lo, hi, x1, x2: Integer;
   f96: Double;
+  badge: string;
+  ac: TAnimClass;
 begin
   B.Fill(Pix(Theme.Desk));
   if FEd = nil then Exit;
@@ -392,13 +394,19 @@ begin
   for i := 0 to s.Objects.Count - 1 do
   begin
     o := TSlideObject(s.Objects[i]);
-    if o.Anim.Effect = aeNone then Continue;
+    if not ObjectHasAnim(o) then Continue;
+    badge := '';
+    for ac := Low(TAnimClass) to High(TAnimClass) do
+      if o.Anims[ac].Effect <> aeNone then badge := badge + IfThen(badge <> '', ' ', '') + IntToStr(o.Anims[ac].Order);
     r := ScreenRect(FEd.Deck.RectOf(s, o));
-    B.FillRect(r.Left - S_(2), r.Top - S_(2), r.Left + S_(20), r.Top + S_(16), PixA(Theme.Accent, 230), dmDrawWithTransparency);
     B.FontName := Theme.SansName;
     B.FontHeight := S_(12);
     B.FontStyle := [];
-    B.TextOut(r.Left + S_(2), r.Top - S_(2), IntToStr(o.Anim.Order), BGRAWhite);
+    B.FillRect(r.Left - S_(2), r.Top - S_(2), r.Left + B.TextSize(badge).cx + S_(8), r.Top + S_(16), PixA(Theme.Accent, 230), dmDrawWithTransparency);
+    B.FontName := Theme.SansName;
+    B.FontHeight := S_(12);
+    B.FontStyle := [];
+    B.TextOut(r.Left + S_(2), r.Top - S_(2), badge, BGRAWhite);
   end;
   { text editing: selection, caret }
   if FEditObj <> nil then

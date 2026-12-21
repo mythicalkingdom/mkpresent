@@ -261,24 +261,36 @@ end;
 { is the object drawn yet, and how many of its paragraphs }
 function TShow.AnimGateFn(O: TSlideObject; out Lo, Hi: Integer): Boolean;
 var
-  i, seenp: Integer;
-  has: Boolean;
+  i: Integer;
+  has, hasIn, visible: Boolean;
+  h: Integer;
 begin
   Lo := 0;
   Hi := MaxInt;
   has := False;
-  seenp := -2;
+  hasIn := False;
   for i := 0 to High(AnimItems) do
     if AnimItems[i].Obj = O then
     begin
       has := True;
-      if AnimItems[i].Group < AnimDone then
-        if AnimItems[i].Para < 0 then seenp := MaxInt else if AnimItems[i].Para > seenp then seenp := AnimItems[i].Para;
+      if AnimItems[i].Cls = acEntrance then hasIn := True;
     end;
   if not has then Exit(True);
-  if seenp = -2 then Exit(False);
-  Hi := seenp;
-  Result := True;
+  { an object that comes in is not there before; the effects that are over then bring it and take it away in their order }
+  visible := not hasIn;
+  if visible then h := MaxInt else h := -2;
+  for i := 0 to High(AnimItems) do
+    if (AnimItems[i].Obj = O) and (AnimItems[i].Group < AnimDone) then
+      case AnimItems[i].Cls of
+        acEntrance:
+          begin
+            visible := True;
+            if AnimItems[i].Para < 0 then h := MaxInt else if AnimItems[i].Para > h then h := AnimItems[i].Para;
+          end;
+        acExit: visible := False;
+      end;
+  Hi := h;
+  Result := visible and (h <> -2);
 end;
 
 procedure TShow.AnimFreeRun;
@@ -347,8 +359,13 @@ begin
   begin
     Layers[k] := TBGRABitmap.Create(W, H, BGRAPixelTransparent);
     lo := 0; hi := MaxInt;
-    if AnimItems[RunIdx[k]].Para >= 0 then begin lo := AnimItems[RunIdx[k]].Para; hi := lo; end;
-    DrawObjectAlone(Layers[k], Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc, lo, hi);
+    if AnimItems[RunIdx[k]].Cls = acEntrance then
+    begin
+      if AnimItems[RunIdx[k]].Para >= 0 then begin lo := AnimItems[RunIdx[k]].Para; hi := lo; end;
+      DrawObjectAlone(Layers[k], Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc, lo, hi);
+    end
+    else if AnimGateFn(AnimItems[RunIdx[k]].Obj, lo, hi) then       { it leaves, or does something, as it is now }
+      DrawObjectAlone(Layers[k], Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc, lo, hi);
     Boxes[k] := ObjectPixelBox(Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc);
   end;
 end;
@@ -691,7 +708,14 @@ begin
     it := AnimItems[RunIdx[k]];
     if it.DurMs <= 0 then begin if el >= it.StartMs then p := 1 else p := 0; end
     else p := (el - it.StartMs) / it.DurMs;
-    ComposeEffect(B, Layers[k], it.Effect, it.Dir, p, Boxes[k], sr);
+    p := Max(0, Min(1, p));
+    case it.Cls of
+      acEntrance: ComposeEffect(B, Layers[k], it.Effect, it.Dir, p, Boxes[k], sr);
+      acExit:
+        if it.Effect = aeAppear then begin if p <= 0 then B.PutImage(0, 0, Layers[k], dmDrawWithTransparency); end
+        else ComposeEffect(B, Layers[k], it.Effect, it.Dir, 1 - p, Boxes[k], sr);
+      acEmphasis: ComposeEmphasis(B, Layers[k], it.Effect, p, Boxes[k]);
+    end;
     B.PutImage(0, 0, Segs[k + 1], dmDrawWithTransparency);
   end;
 end;

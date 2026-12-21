@@ -37,6 +37,8 @@ procedure DrawObjectAlone(B: TBGRABitmap; Deck: TDeck; S: TSlide; O: TSlideObjec
 function ObjectPixelBox(Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double): TRect;
 { the layer (an object drawn alone) laid over Dst as the effect has it at progress P (0..1); Slide: the slide's area in pixels }
 procedure ComposeEffect(Dst, Layer: TBGRABitmap; Effect: TAnimEffect; Dir: Integer; P: Double; const Box, Slide: TRect);
+{ an emphasis effect (spin, grow and shrink) at progress P (0..1): the object as it is at that moment }
+procedure ComposeEmphasis(Dst, Layer: TBGRABitmap; Effect: TAnimEffect; P: Double; const Box: TRect);
 { lay a frame's text out; the caller frees it }
 function LayoutFrame(Deck: TDeck; S: TSlide; O: TSlideObject): TFrameLayout;
 procedure FreeFrameLayout(var F: TFrameLayout);
@@ -671,6 +673,42 @@ begin
           part.Free;
         end;
       end;
+  end;
+end;
+
+procedure ComposeEmphasis(Dst, Layer: TBGRABitmap; Effect: TAnimEffect; P: Double; const Box: TRect);
+var
+  part, sc: TBGRABitmap;
+  w, h, nw, nh: Integer;
+  f: Double;
+begin
+  w := Box.Right - Box.Left;
+  h := Box.Bottom - Box.Top;
+  if (w < 1) or (h < 1) then Exit;
+  P := Max(0, Min(1, P));
+  if (P <= 0) or (P >= 1) or not (Effect in [aeSpin, aeGrow]) then
+  begin
+    Dst.PutImage(0, 0, Layer, dmDrawWithTransparency);
+    Exit;
+  end;
+  part := Layer.GetPart(Box) as TBGRABitmap;
+  try
+    if Effect = aeSpin then
+      Dst.PutImageAngle((Box.Left + Box.Right) / 2, (Box.Top + Box.Bottom) / 2, part, P * 360, w / 2, h / 2, 255, True)
+    else
+    begin
+      f := 1 + 0.3 * Sin(Pi * P);
+      nw := Max(1, Round(w * f));
+      nh := Max(1, Round(h * f));
+      sc := part.Resample(nw, nh, rmSimpleStretch) as TBGRABitmap;
+      try
+        Dst.PutImage(Box.Left + (w - nw) div 2, Box.Top + (h - nh) div 2, sc, dmDrawWithTransparency);
+      finally
+        sc.Free;
+      end;
+    end;
+  finally
+    part.Free;
   end;
 end;
 

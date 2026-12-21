@@ -1469,10 +1469,14 @@ var
     o: TSlideObject;
     k: Integer;
     a: TAnim;
+    ac: TAnimClass;
   begin
     cls := At(Ctn, 'presetClass');
     if cls = '' then Exit;
-    if cls <> 'entr' then begin Inc(lost); Exit; end;
+    if cls = 'entr' then ac := acEntrance
+    else if cls = 'exit' then ac := acExit
+    else if cls = 'emph' then ac := acEmphasis
+    else begin Inc(lost); Exit; end;
     tg := FindDesc(Ctn, 'p:spTgt');
     if tg = nil then Exit;
     sid := At(tg, 'spid');
@@ -1486,25 +1490,38 @@ var
       rg := El(tx, 'p:pRg');
       if rg <> nil then para := Round(AtInt(rg, 'st', 0));
     end;
-    if (para > 0) and (seen.IndexOf(sid) >= 0) then Exit;               { the later paragraphs follow the first }
-    if seen.IndexOf(sid) >= 0 then begin Inc(other); Exit; end;
-    seen.Add(sid);
+    if (para > 0) and (ac = acEntrance) and (seen.IndexOf(sid + 'in') >= 0) then Exit;               { the later paragraphs follow the first }
+    if seen.IndexOf(sid + ClassName_(ac)) >= 0 then begin Inc(other); Exit; end;
+    seen.Add(sid + ClassName_(ac));
     pid := Round(AtInt(Ctn, 'presetID', 0));
     sub := Round(AtInt(Ctn, 'presetSubtype', 0));
     nt := At(Ctn, 'nodeType');
     a := Default(TAnim);
-    case pid of
-      1: a.Effect := aeAppear;
-      10: a.Effect := aeFade;
-      22: a.Effect := aeWipe;
-      2: a.Effect := aeFly;
-      53: a.Effect := aeZoom;
-    else
-      begin
-        a.Effect := aeFade;
-        Inc(other);
+    if ac = acEmphasis then
+    begin
+      case pid of
+        8: a.Effect := aeSpin;
+        6: a.Effect := aeGrow;
+      else
+        begin
+          Inc(lost);
+          Exit;
+        end;
       end;
-    end;
+    end
+    else
+      case pid of
+        1: a.Effect := aeAppear;
+        10: a.Effect := aeFade;
+        22: a.Effect := aeWipe;
+        2: a.Effect := aeFly;
+        53: a.Effect := aeZoom;
+      else
+        begin
+          a.Effect := aeFade;
+          Inc(other);
+        end;
+      end;
     case sub of
       1: a.Dir := 1;
       2: a.Dir := 2;
@@ -1520,8 +1537,8 @@ var
     if a.Effect = aeAppear then a.DurMs := DefaultAnimMs;
     Inc(order);
     a.Order := order;
-    a.ByPara := (para >= 0) and (o.Kind = okText);
-    o.Anim := a;
+    a.ByPara := (para >= 0) and (o.Kind = okText) and (ac = acEntrance);
+    o.Anims[ac] := a;
   end;
 
   procedure Walk(N: TDOMNode);
@@ -1551,7 +1568,7 @@ begin
   finally
     seen.Free;
   end;
-  if lost > 0 then Warn('Exit, emphasis and motion path animations are not imported.');
+  if lost > 0 then Warn('Motion path animations and emphasis effects other than spin and grow/shrink are not imported.');
   if other > 0 then Warn('Some animations are replaced by a fade, and only one animation per object is kept; an animation of a group is not imported.');
 end;
 

@@ -15,6 +15,9 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
   $app = New-Object -ComObject PowerPoint.Application
   "PowerPoint $($app.Version) build $($app.Build)" | Out-File $log -Append -Encoding utf8
+  # a probe script put in the in folder runs with $app and $out (used to let PowerPoint write effects itself, to see its XML)
+  $probe = Join-Path $in "probe.ps1"
+  if (Test-Path $probe) { try { . $probe } catch { "probe failed: $_" | Out-File $log -Append -Encoding utf8 } }
   foreach ($f in Get-ChildItem $in -Filter *.pptx) {
     $work = Join-Path $tmp $f.BaseName
     New-Item -ItemType Directory -Force $work | Out-Null

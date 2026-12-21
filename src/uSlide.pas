@@ -59,7 +59,8 @@ type
   TLayoutArray = array of TLayoutDef;
 
   { how an object comes onto the slide in the show (entrance effects only) }
-  TAnimEffect = (aeNone, aeAppear, aeFade, aeFly, aeWipe, aeZoom);
+  TAnimClass = (acEntrance, acEmphasis, acExit);
+  TAnimEffect = (aeNone, aeAppear, aeFade, aeFly, aeWipe, aeZoom, aeSpin, aeGrow);   { spin and grow are emphasis; the others are entrance and exit }
   TAnimStart = (asClick, asWith, asAfter);      { on a click, together with the one before, after the one before }
 
   TAnim = record
@@ -70,6 +71,8 @@ type
     Order: Integer;                     { the place in the slide's animation; the objects of a slide are taken in this order }
     ByPara: Boolean;                    { text: one paragraph after the other, each on a click }
   end;
+
+  TAnimSet = array[TAnimClass] of TAnim;
 
   { a gradient fill: up to eight colour stops along a line (linear) or from the middle out (radial) }
   TGradStop = record
@@ -100,7 +103,7 @@ type
     Inset: Integer;
     HasFill, HasLine: Boolean;
     FillColor, LineColor: Cardinal;     { $RRGGBB: always the colour to draw }
-    Anim: TAnim;
+    Anims: TAnimSet;                    { how it comes in, what it does while it is there, how it goes: each may be aeNone }
     Grad: TGradient;                    { HasFill and Grad.Active: the fill is this gradient (FillColor keeps its first colour) }
     DecorLayout: string;                { an object of a master's Decor: '' = on every slide of the master, else only on slides of this layout }
     FillSlot, LineSlot: Integer;        { -1: the colour is its own; 0..7: it is that colour of the theme, and FillColor
@@ -1056,7 +1059,7 @@ begin
   Result.FillColor := O.FillColor;
   Result.FillSlot := O.FillSlot;
   Result.Grad := O.Grad;
-  Result.Anim := O.Anim;
+  Result.Anims := O.Anims;
   Result.CropL := O.CropL; Result.CropT := O.CropT; Result.CropR := O.CropR; Result.CropB := O.CropB;
   Result.DecorLayout := O.DecorLayout;
   Result.PlaceOptional := O.PlaceOptional;

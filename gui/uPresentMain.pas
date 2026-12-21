@@ -846,8 +846,9 @@ var
   mime, cur, url, ltext: string;
   ms0, ms1: Integer;
   cr: array[0..3] of Integer;
-  an: TAnim;
-  apos: Integer;
+  ans: TAnimSet;
+  apos: TAnimPos;
+  ac: TAnimClass;
   media: RawByteString;
   fs: TFileStream;
   m: TMaster;
@@ -1124,13 +1125,13 @@ begin
         ShowMessage('Select an object that is not in a group first (a group is animated by its objects one at a time).')
       else
       begin
-        an := ed.SelectedAnim;
-        apos := IfThen(ed.SelectedObject <> nil, Max(1, ed.SelectedObject.Anim.Order), ed.AnimCount + 1);
-        if (ed.SelectedObject <> nil) and (ed.SelectedObject.Anim.Effect = aeNone) then apos := ed.AnimCount + 1;
-        if AnimationDialog(Self, an, apos, ed.AnimCount, (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind = okText) and
+        ans := ed.SelectedAnims;
+        for ac := Low(TAnimClass) to High(TAnimClass) do
+          if ans[ac].Effect = aeNone then apos[ac] := ed.AnimCount + 1 else apos[ac] := Max(1, ans[ac].Order);
+        if AnimationDialog(Self, ans, apos, ed.AnimCount, (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind = okText) and
           (ed.SelectedObject.Text <> nil) and (ed.SelectedObject.Text.ParaCount > 1), ed.SelCount = 1) then
         begin
-          ed.SetAnim(an, apos);
+          ed.SetAnims(ans, [apos[acEntrance], apos[acEmphasis], apos[acExit]]);
           t.Modified := True;
           UpdateAll;
         end;

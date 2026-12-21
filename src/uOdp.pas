@@ -545,6 +545,57 @@ begin
     Mm(Round(R.Y + R.H / 2 - ty)) + ')"';
 end;
 
+{ the effects of an object as text: one part for each of entrance, emphasis, exit, "class,effect,dir,start,duration,delay,order,paragraphs" }
+function AnimAttr(O: TSlideObject): string;
+var
+  c: TAnimClass;
+begin
+  Result := '';
+  for c := Low(TAnimClass) to High(TAnimClass) do
+    with O.Anims[c] do
+      if Effect <> aeNone then
+      begin
+        if Result <> '' then Result := Result + ';';
+        Result := Result + ClassName_(c) + ',' + EffectName(Effect) + ',' + IntToStr(Dir) + ',' + StartName(Start) + ',' + IntToStr(DurMs) + ',' +
+          IntToStr(DelayMs) + ',' + IntToStr(Order) + ',' + IntToStr(Ord(ByPara));
+      end;
+end;
+
+procedure ReadAnimAttr(const S: string; O: TSlideObject);
+var
+  parts, f: TStringList;
+  i: Integer;
+  c: TAnimClass;
+begin
+  parts := TStringList.Create;
+  f := TStringList.Create;
+  try
+    parts.Delimiter := ';';
+    parts.StrictDelimiter := True;
+    parts.DelimitedText := S;
+    for i := 0 to parts.Count - 1 do
+    begin
+      f.CommaText := parts[i];
+      if f.Count <> 8 then Continue;
+      c := ClassFromName(f[0]);
+      with O.Anims[c] do
+      begin
+        Effect := EffectFromName(f[1]);
+        if not EffectFits(c, Effect) then Effect := aeNone;
+        Dir := StrToIntDef(f[2], 0) and 3;
+        Start := StartFromName(f[3]);
+        DurMs := StrToIntDef(f[4], DefaultAnimMs);
+        DelayMs := StrToIntDef(f[5], 0);
+        Order := StrToIntDef(f[6], 0);
+        ByPara := (f[7] = '1') and (c = acEntrance);
+      end;
+    end;
+  finally
+    f.Free;
+    parts.Free;
+  end;
+end;
+
 function TSaver.Geometry(const R: TRect100): string;
 begin
   Result := ' svg:x="' + Mm(R.X) + '" svg:y="' + Mm(R.Y) + '" svg:width="' + Mm(R.W) + '" svg:height="' + Mm(R.H) + '"';
@@ -561,8 +612,7 @@ begin
   if InMaster then layer := 'backgroundobjects' else layer := 'layout';
   x := ' draw:style-name="' + GraphicStyle(O) + '" draw:layer="' + layer + '"' + IfThen(O.Group <> 0, ' mkp:group="' + IntToStr(O.Group) + '"', '') +
     IfThen(O.GroupUp <> '', ' mkp:gup="' + O.GroupUp + '"', '') +
-    IfThen(O.Anim.Effect <> aeNone, ' mkp:anim="' + EffectName(O.Anim.Effect) + ',' + IntToStr(O.Anim.Dir) + ',' + StartName(O.Anim.Start) + ',' +
-      IntToStr(O.Anim.DurMs) + ',' + IntToStr(O.Anim.DelayMs) + ',' + IntToStr(O.Anim.Order) + ',' + IntToStr(Ord(O.Anim.ByPara)) + '"', '');
+    IfThen(ObjectHasAnim(O), ' mkp:anim="' + AnimAttr(O) + '"', '');
   case O.Kind of
     okText:
       begin
@@ -1747,25 +1797,7 @@ begin
             gi := sl.Objects.Count;
             ld.ReadObject(c, sl, nil, nil);
             if (sl.Objects.Count > gi) and (Attr(c, 'mkp:anim') <> '') then
-            begin
-              al := TStringList.Create;
-              try
-                al.CommaText := Attr(c, 'mkp:anim');
-                if al.Count = 7 then
-                  with TSlideObject(sl.Objects[sl.Objects.Count - 1]).Anim do
-                  begin
-                    Effect := EffectFromName(al[0]);
-                    Dir := StrToIntDef(al[1], 0) and 3;
-                    Start := StartFromName(al[2]);
-                    DurMs := StrToIntDef(al[3], DefaultAnimMs);
-                    DelayMs := StrToIntDef(al[4], 0);
-                    Order := StrToIntDef(al[5], 0);
-                    ByPara := al[6] = '1';
-                  end;
-              finally
-                al.Free;
-              end;
-            end;
+              ReadAnimAttr(Attr(c, 'mkp:anim'), TSlideObject(sl.Objects[sl.Objects.Count - 1]));
             if (sl.Objects.Count > gi) and (Attr(c, 'mkp:group') <> '') then
             begin
               TSlideObject(sl.Objects[sl.Objects.Count - 1]).Group := StrToIntDef(Attr(c, 'mkp:group'), 0);
