@@ -96,11 +96,13 @@ end;
 
 function TSlideWriter.PdfImage(O: TSlideObject): Integer;
 var
+  data: RawByteString;
+  isPng: Boolean;
   ms: TMemoryStream;
   key: string;
   k: Integer;
 begin
-  key := IntToStr(PtrUInt(O));
+  key := IntToStr(PtrUInt(O)) + 'c' + IntToStr(O.CropL + O.CropT * 7 + O.CropR * 13 + O.CropB * 31);
   k := FImgCache.IndexOf(key);
   if k >= 0 then Exit(PtrInt(FImgCache.Objects[k]));
   Result := -1;
@@ -108,10 +110,18 @@ begin
   begin
     ms := TMemoryStream.Create;
     try
-      ms.WriteBuffer(O.ImageData[1], Length(O.ImageData));
+      data := O.ImageData;
+      isPng := O.ImageMime = 'image/png';
+      if (O.CropL or O.CropT or O.CropR or O.CropB) <> 0 then
+      begin
+        data := CropPicture(data, isPng, O.CropL, O.CropT, O.CropR, O.CropB);
+        isPng := True;
+      end;
+      if data = '' then Exit;
+      ms.WriteBuffer(data[1], Length(data));
       ms.Position := 0;
       try
-        if O.ImageMime = 'image/png' then Result := FPdf.Images.AddFromStream(ms, TFPReaderPNG, False)
+        if isPng then Result := FPdf.Images.AddFromStream(ms, TFPReaderPNG, False)
         else Result := FPdf.Images.AddFromStream(ms, TFPReaderJPEG, False);
       except
         Result := -1;        { a picture that cannot be read is left out }
@@ -401,12 +411,20 @@ function TSlideWriter.RotatedPdfImage(O: TSlideObject; const R: TRect100; out BW
 var
   key: string;
   k: Integer;
-  png: RawByteString;
+  png, data: RawByteString;
+  isPng: Boolean;
   ms: TMemoryStream;
 begin
-  key := 'r' + IntToStr(PtrUInt(O)) + '/' + IntToStr(O.Rotation) + '/' + IntToStr(R.W) + 'x' + IntToStr(R.H);
+  key := 'r' + IntToStr(PtrUInt(O)) + 'c' + IntToStr(O.CropL + O.CropT * 7 + O.CropR * 13 + O.CropB * 31) + '/' + IntToStr(O.Rotation) + '/' + IntToStr(R.W) + 'x' + IntToStr(R.H);
   BW := R.W; BH := R.H;
-  png := RotatePicture(O.ImageData, O.ImageMime = 'image/png', R.W, R.H, O.Rotation, BW, BH);
+  data := O.ImageData;
+  isPng := O.ImageMime = 'image/png';
+  if (O.CropL or O.CropT or O.CropR or O.CropB) <> 0 then
+  begin
+    data := CropPicture(data, isPng, O.CropL, O.CropT, O.CropR, O.CropB);
+    isPng := True;
+  end;
+  png := RotatePicture(data, isPng, R.W, R.H, O.Rotation, BW, BH);
   k := FImgCache.IndexOf(key);
   if k >= 0 then Exit(PtrInt(FImgCache.Objects[k]));
   Result := -1;

@@ -97,6 +97,7 @@ type
     ImageMime: string;
     ImagePxW, ImagePxH: Integer;
     Alt: string;
+    CropL, CropT, CropR, CropB: Integer;  { okPicture: the part of the picture cut away on each side, 1/100000 of its width/height }
     MediaStart, MediaEnd: Integer;      { video or sound: play from / to this time in milliseconds; MediaEnd 0 = to the end }
     { okTable: a grid of cells, each a text frame of its own (a TSlideObject of kind okText with Owner = the table) whose place on
       the slide is kept up to date by uTable.LayoutTable. The table's Geom has the width and the top left; its height follows the
@@ -1041,6 +1042,7 @@ begin
   Result.FillColor := O.FillColor;
   Result.FillSlot := O.FillSlot;
   Result.Grad := O.Grad;
+  Result.CropL := O.CropL; Result.CropT := O.CropT; Result.CropR := O.CropR; Result.CropB := O.CropB;
   Result.DecorLayout := O.DecorLayout;
   Result.PlaceOptional := O.PlaceOptional;
   Result.LineSlot := O.LineSlot;

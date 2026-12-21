@@ -329,7 +329,7 @@ var
   r: TRect100;
   x1, y1, x2, y2, lw: Integer;
   fl: TFrameLayout;
-  pic, sc: TBGRABitmap;
+  pic, sc, part: TBGRABitmap;
   rad, ang, hl: Double;
   pts: array of TPointF;
   poly: TPoly;
@@ -422,7 +422,15 @@ begin
         pic := PictureOf(O);
         if pic <> nil then
         begin
-          sc := pic.Resample(Max(1, x2 - x1), Max(1, y2 - y1), rmFineResample) as TBGRABitmap;
+          if (O.CropL or O.CropT or O.CropR or O.CropB) <> 0 then
+          begin
+            part := pic.GetPart(Rect(Round(pic.Width * O.CropL / 100000), Round(pic.Height * O.CropT / 100000),
+              Max(Round(pic.Width * O.CropL / 100000) + 1, pic.Width - Round(pic.Width * O.CropR / 100000)),
+              Max(Round(pic.Height * O.CropT / 100000) + 1, pic.Height - Round(pic.Height * O.CropB / 100000)))) as TBGRABitmap;
+            sc := part.Resample(Max(1, x2 - x1), Max(1, y2 - y1), rmFineResample) as TBGRABitmap;
+            part.Free;
+          end
+          else sc := pic.Resample(Max(1, x2 - x1), Max(1, y2 - y1), rmFineResample) as TBGRABitmap;
           try
             B.PutImage(x1, y1, sc, dmDrawWithTransparency);
           finally

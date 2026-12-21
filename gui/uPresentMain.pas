@@ -8,7 +8,7 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp, uPptxIn,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg, uMediaDlg;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg, uMediaDlg, uCropDlg, uImageConv;
 
 const
   NoCharStyle = '(no character style)';
@@ -21,7 +21,7 @@ type
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
     cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol, cmMergeRight, cmMergeDown, cmSplitCell,
-    cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmRotR, cmRotL, cmRotReset, cmMediaTimes, cmGroup, cmUngroup, cmResetPlace,
+    cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmRotR, cmRotL, cmRotReset, cmMediaTimes, cmCrop, cmGroup, cmUngroup, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmLink, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
 
@@ -442,6 +442,7 @@ begin
   Item('Flip Line Vertically', cmFlipV);
   FMenu.AddSep;
   Item('Video and Sound Times...', cmMediaTimes);
+  Item('Crop Picture...', cmCrop);
   FMenu.AddSep;
   Item('Align Left', cmAlignL);
   Item('Align Center', cmAlignC);
@@ -796,13 +797,14 @@ end;
 procedure TMainForm.InsertPicture;
 var
   d: TOpenDialog;
-  data, mime: string;
+  data: RawByteString;
+  mime: string;
   w, h: Integer;
   fs: TFileStream;
 begin
   d := TOpenDialog.Create(Self);
   try
-    d.Filter := 'Pictures (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg';
+    d.Filter := 'Pictures|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tif;*.tiff;*.svg;*.emf;*.wmf|All files|*';
     if not d.Execute then Exit;
     fs := TFileStream.Create(d.FileName, fmOpenRead or fmShareDenyWrite);
     try
@@ -811,9 +813,9 @@ begin
     finally
       fs.Free;
     end;
-    if not ImageInfo(data, mime, w, h) then
+    if not (NormalizeImage(data, mime) and ImageInfo(data, mime, w, h)) then
     begin
-      MessageDlg('Insert Picture', 'That is not a PNG or JPEG picture.', mtError, [mbOK], 0);
+      MessageDlg('Insert Picture', 'That picture cannot be read (PNG, JPEG, GIF, BMP and TIFF are; SVG, EMF and WMF need rsvg-convert, Inkscape or ImageMagick).', mtError, [mbOK], 0);
       Exit;
     end;
     Tab.Ed.AddPicture(data, w, h, ExtractFileName(d.FileName));
@@ -842,6 +844,7 @@ var
   i, j, k: Integer;
   mime, cur, url, ltext: string;
   ms0, ms1: Integer;
+  cr: array[0..3] of Integer;
   media: RawByteString;
   fs: TFileStream;
   m: TMaster;
@@ -1113,6 +1116,14 @@ begin
         if MediaTimesDialog(Self, ms0, ms1) then begin ed.SetMediaTimes(ms0, ms1); t.Modified := True; UpdateAll; end;
       end
       else ShowMessage('Select a video or sound first.');
+    cmCrop:
+      if ed.SelectedPicture <> nil then
+      begin
+        cr[0] := ed.SelectedPicture.CropL; cr[1] := ed.SelectedPicture.CropT;
+        cr[2] := ed.SelectedPicture.CropR; cr[3] := ed.SelectedPicture.CropB;
+        if CropDialog(Self, cr) then begin ed.SetCrop(cr[0], cr[1], cr[2], cr[3]); t.Modified := True; UpdateAll; end;
+      end
+      else ShowMessage('Select a picture first.');
     cmRotReset: begin ed.RotateSelected(0, False); t.Modified := True; UpdateAll; end;
     cmFlipH, cmFlipV: begin ed.FlipSelected(Cmd = cmFlipH); t.Modified := True; UpdateAll; end;
     cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;

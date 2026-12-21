@@ -19,7 +19,7 @@ procedure LoadPptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia, uShapes, uRotate, uGradient;
+uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia, uShapes, uRotate, uGradient, uImageConv;
 
 const
   NoVal = -2147483647;
@@ -574,8 +574,7 @@ begin
   begin
     blip := El(bf, 'a:blip');
     data := BlobOf(RelTarget(Part, At(blip, 'r:embed')));
-    if (Length(data) > 8) and (Copy(data, 2, 3) = 'PNG') then Result.Mime := 'image/png'
-    else if (Length(data) > 8) and (Byte(data[1]) = $FF) and (Byte(data[2]) = $D8) then Result.Mime := 'image/jpeg';
+    if not NormalizeImage(data, Result.Mime) then Result.Mime := '';
     if Result.Mime <> '' then
     begin
       Result.Has := True;
@@ -1091,7 +1090,7 @@ end;
 
 procedure TImporter.ReadShapes(Tree: TDOMNode; S: TSlide; M: TMaster; Decor: TList; Dx, Dy: Int64; const Part: string);
 var
-  n, ph, tx, bp, sppr, fillN, gradN, lnN, blip, off, ext, choff, chext, grp, tbl: TDOMNode;
+  n, ph, tx, bp, sppr, fillN, gradN, lnN, crop, blip, off, ext, choff, chext, grp, tbl: TDOMNode;
   o: TSlideObject;
   r: TRect100;
   phType, phIdx, rid, target, mime, prst, anc: string;
@@ -1100,6 +1099,8 @@ var
   chainN: TNodes;
   c: TCol;
   gr: TGradient;
+  kindOk: Boolean;
+  kind0: string;
   isPh, hasText, fill: Boolean;
   tn: TDOMNode;
   pk: TObjKind;
@@ -1206,19 +1207,34 @@ begin
       rid := At(blip, 'r:embed');
       target := RelTarget(Part, rid);
       data := BlobOf(target);
-      if (Length(data) > 8) and ((Copy(data, 2, 3) = 'PNG') or ((Byte(data[1]) = $FF) and (Byte(data[2]) = $D8))) and GeomOf(n, nil, nil, Dx, Dy, r) then
+      kind0 := ImageKindOf(data);
+      kindOk := NormalizeImage(data, mime);
+      if kindOk and (kind0 <> 'png') and (kind0 <> 'jpeg') then
+        Warn('Pictures of another kind (GIF, BMP, TIFF, SVG, EMF, WMF) were turned into PNG.')
+      else if (not kindOk) and (Length(data) > 8) then
+        Warn('A picture that cannot be converted here (' + IfThen(kind0 = '', 'unknown kind', kind0) + ') was left out.');
+      if kindOk and GeomOf(n, nil, nil, Dx, Dy, r) then
       begin
         if S <> nil then o := FDeck.AddPicture(S, data, r, At(El(El(n, 'p:nvPicPr'), 'p:cNvPr'), 'descr'))
         else
         begin
           o := TSlideObject.Create(okPicture);
           o.HasGeom := True; o.Geom := r; o.ImageData := data;
-          if Copy(data, 2, 3) = 'PNG' then o.ImageMime := 'image/png' else o.ImageMime := 'image/jpeg';
+          o.ImageMime := mime;
           Decor.Add(o);
+        end;
+        o.ImageMime := mime;
+        crop := El(El(n, 'p:blipFill'), 'a:srcRect');
+        if crop <> nil then
+        begin
+          o.CropL := Max(0, Min(90000, AtInt(crop, 'l', 0)));
+          o.CropT := Max(0, Min(90000, AtInt(crop, 't', 0)));
+          o.CropR := Max(0, Min(90000, AtInt(crop, 'r', 0)));
+          o.CropB := Max(0, Min(90000, AtInt(crop, 'b', 0)));
+          if (o.CropL + o.CropR >= 100000) or (o.CropT + o.CropB >= 100000) then begin o.CropL := 0; o.CropT := 0; o.CropR := 0; o.CropB := 0; end;
         end;
         o.Rotation := NormAngle(Round(AtInt(El(El(n, 'p:spPr'), 'a:xfrm'), 'rot', 0) / 60000));
       end
-      else Warn('A picture that is not a PNG or a JPEG file was left out.');
     end
     else if n.NodeName = 'p:sp' then
     begin

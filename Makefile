@@ -48,6 +48,8 @@ test:
 	build/test/rotate_text_test
 	$(FPC) -obuild/test/gradient_test tests/gradient_test.pas
 	build/test/gradient_test
+	$(FPC) -obuild/test/picture_test tests/picture_test.pas
+	build/test/picture_test
 	$(FPC) -obuild/test/mediatime_test tests/mediatime_test.pas
 	build/test/mediatime_test
 	$(FPC) -obuild/test/group_test tests/group_test.pas

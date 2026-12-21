@@ -234,6 +234,18 @@ begin
   Result := FNextId;
 end;
 
+{ the part of a picture that is cut away: a:srcRect, in 1/1000 of a per cent }
+function CropXml(O: TSlideObject): string;
+begin
+  if (O.CropL or O.CropT or O.CropR or O.CropB) = 0 then Exit('');
+  Result := '<a:srcRect';
+  if O.CropL <> 0 then Result := Result + ' l="' + IntToStr(O.CropL) + '"';
+  if O.CropT <> 0 then Result := Result + ' t="' + IntToStr(O.CropT) + '"';
+  if O.CropR <> 0 then Result := Result + ' r="' + IntToStr(O.CropR) + '"';
+  if O.CropB <> 0 then Result := Result + ' b="' + IntToStr(O.CropB) + '"';
+  Result := Result + '/>';
+end;
+
 function TPptx.MediaFor(O: TSlideObject): string;
 var
   i: Integer;
@@ -745,7 +757,7 @@ begin
         rid := FRels.Add('image', '../media/' + media);
         Result := '<p:pic><p:nvPicPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '" descr="' + EscA(O.Alt) + '"/>' +
           '<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>' +
-          '<p:blipFill><a:blip r:embed="' + rid + '"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
+          '<p:blipFill><a:blip r:embed="' + rid + '"/>' + CropXml(O) + '<a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
           '<p:spPr>' + XfrmXml(r, O.Rotation) + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
         if O.HasLine then Result := Result + LineXml(O);
         Result := Result + '</p:spPr></p:pic>';

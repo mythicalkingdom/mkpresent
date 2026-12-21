@@ -105,6 +105,8 @@ type
     procedure SetRotation(Deg: Integer);
     function SelectedMedia: TSlideObject;                   { the selected object when it is a video or sound }
     procedure SetMediaTimes(StartMs, EndMs: Integer);
+    function SelectedPicture: TSlideObject;                 { the selected object when it is a picture }
+    procedure SetCrop(L, T, R, B: Integer);                 { 1/100000 of the picture cut away on each side }
     { the rectangle a drag gives: Start moved or resized by (DX, DY); Snap uses the slide and the other objects }
     function MoveResize(const Start: TRect100; H: THandle; DX, DY: Integer; Snap: Boolean): TRect100;
     procedure SetRect(O: TSlideObject; const R: TRect100);
@@ -881,6 +883,27 @@ begin
   Push;
   o.MediaStart := Max(0, StartMs);
   if (EndMs > 0) and (EndMs > o.MediaStart) then o.MediaEnd := EndMs else o.MediaEnd := 0;
+  Changed;
+end;
+
+function TDeckEditor.SelectedPicture: TSlideObject;
+begin
+  Result := nil;
+  if (Length(FMulti) = 1) and (TSlideObject(CurrentSlide.Objects[FMulti[0]]).Kind = okPicture) then
+    Result := TSlideObject(CurrentSlide.Objects[FMulti[0]]);
+end;
+
+procedure TDeckEditor.SetCrop(L, T, R, B: Integer);
+var
+  o: TSlideObject;
+begin
+  o := SelectedPicture;
+  if o = nil then Exit;
+  L := Max(0, Min(95000, L)); T := Max(0, Min(95000, T));
+  R := Max(0, Min(95000, R)); B := Max(0, Min(95000, B));
+  if (L + R > 95000) or (T + B > 95000) then Exit;
+  Push;
+  o.CropL := L; o.CropT := T; o.CropR := R; o.CropB := B;
   Changed;
 end;
 

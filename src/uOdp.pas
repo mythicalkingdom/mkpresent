@@ -25,7 +25,7 @@ procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil)
 
 implementation
 
-uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia, uShapes, uRotate, uGradient;
+uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia, uShapes, uRotate, uGradient, uImageConv, uImage;
 
 const
   MIME = 'application/vnd.oasis.opendocument.presentation';
@@ -436,12 +436,15 @@ end;
 
 function TSaver.GraphicStyle(O: TSlideObject): string;
 var
-  key, x: string;
-  k: Integer;
+  key, x, imime: string;
+  k, iw, ih: Integer;
+  nw, nh: Double;
 begin
   key := Format('%d|%d|%d|%d|%d|%d|%d|%d|%d|%d', [Ord(O.Kind = okText), Ord(O.Anchor), O.Inset, Ord(O.HasFill), Integer(O.FillColor),
     Ord(O.HasLine), Integer(O.LineColor), O.LineWidth, O.FillSlot, O.LineSlot]);
   if O.Grad.Active then key := key + '|' + GradientToStr(O.Grad);
+  if (O.Kind = okPicture) and ((O.CropL or O.CropT or O.CropR or O.CropB) <> 0) then
+    key := key + Format('|c%d,%d,%d,%d,%d', [O.CropL, O.CropT, O.CropR, O.CropB, Length(O.ImageData)]);
   k := GrNames.IndexOf(key);
   if k >= 0 then Exit(GrNames.ValueFromIndex[k]);
   Result := 'mkpgr' + IntToStr(GrNames.Count + 1);
@@ -449,6 +452,14 @@ begin
   x := '<style:style style:name="' + Result + '" style:family="graphic"><style:graphic-properties';
   if O.HasFill then x := x + ' draw:fill="solid" draw:fill-color="' + ColorStr(IfThen(O.Grad.Active, GradientAverage(O.Grad), O.FillColor)) + '"' else x := x + ' draw:fill="none"';
   if O.HasFill and O.Grad.Active then x := x + ' mkp:grad="' + GradientToStr(O.Grad) + '"';
+  if (O.Kind = okPicture) and ((O.CropL or O.CropT or O.CropR or O.CropB) <> 0) and ImageInfo(O.ImageData, imime, iw, ih) then
+  begin
+    { the cut in the size the picture has by itself (96 dpi): what LibreOffice reads }
+    nw := iw * 25.4 / 96;
+    nh := ih * 25.4 / 96;
+    x := x + ' fo:clip="rect(' + FormatFloat('0.###', nh * O.CropT / 100000, FS) + 'mm, ' + FormatFloat('0.###', nw * O.CropR / 100000, FS) + 'mm, ' +
+      FormatFloat('0.###', nh * O.CropB / 100000, FS) + 'mm, ' + FormatFloat('0.###', nw * O.CropL / 100000, FS) + 'mm)"';
+  end;
   if O.HasFill and (O.FillSlot >= 0) then x := x + ' mkp:fillslot="' + IntToStr(O.FillSlot) + '"';
   if O.HasLine and (O.LineSlot >= 0) then x := x + ' mkp:lineslot="' + IntToStr(O.LineSlot) + '"';
   if O.HasLine then
@@ -595,7 +606,9 @@ begin
         '" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="' + O.ImageMime + '"/>' +
         '<svg:desc>' + XmlEsc(O.Alt, False) + '</svg:desc></draw:frame>';
     okPicture:
-      Result := '<draw:frame' + x + GeometryRot(r, O) + '><draw:image xlink:href="' + PicName(O) +
+      Result := '<draw:frame' + x + GeometryRot(r, O) + IfThen((O.CropL or O.CropT or O.CropR or O.CropB) <> 0,
+        ' mkp:crop="' + IntToStr(O.CropL) + ',' + IntToStr(O.CropT) + ',' + IntToStr(O.CropR) + ',' + IntToStr(O.CropB) + '"', '') +
+        '><draw:image xlink:href="' + PicName(O) +
         '" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>' +
         '<svg:desc>' + XmlEsc(O.Alt, False) + '</svg:desc></draw:frame>';
     okRect:
@@ -1199,6 +1212,7 @@ var
   img, href: string;
   ims: TMemoryStream;
   desc: TDOMNode;
+  cl: TStringList;
   fh, fv: Boolean;
   pk: TObjKind;
   rotdeg: Integer;
@@ -1356,7 +1370,26 @@ begin
       begin
         SetLength(o.ImageData, ims.Size);
         if ims.Size > 0 then ims.ReadBuffer(o.ImageData[1], ims.Size);
-        if LowerCase(ExtractFileExt(href)) = '.png' then o.ImageMime := 'image/png' else o.ImageMime := 'image/jpeg';
+        if not NormalizeImage(o.ImageData, o.ImageMime) then
+        begin
+          Warn('A picture of a kind that cannot be converted here was left out.');
+          o.Free;
+          Exit;
+        end;
+        if HasAttr(el, 'mkp:crop') then
+        begin
+          cl := TStringList.Create;
+          try
+            cl.CommaText := Attr(el, 'mkp:crop');
+            if cl.Count = 4 then
+            begin
+              o.CropL := StrToIntDef(cl[0], 0); o.CropT := StrToIntDef(cl[1], 0);
+              o.CropR := StrToIntDef(cl[2], 0); o.CropB := StrToIntDef(cl[3], 0);
+            end;
+          finally
+            cl.Free;
+          end;
+        end;
       end
       else Warn('A picture is missing from the file: ' + href);
       desc := ChildEl(el, 'svg:desc');
