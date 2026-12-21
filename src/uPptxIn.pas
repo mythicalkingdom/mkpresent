@@ -150,6 +150,38 @@ begin
   Result := StrToInt64Def(At(N, Name), Def);
 end;
 
+{ the adjust values in an <a:avLst> }
+procedure ReadAdj(O: TSlideObject; Av: TDOMNode);
+var
+  g: TDOMNode;
+  i: Integer;
+  nm, f: string;
+begin
+  if (Av = nil) or (ShapeAdjCount(O.Kind) = 0) then Exit;
+  g := Av.FirstChild;
+  while g <> nil do
+  begin
+    if g.NodeName = 'a:gd' then
+    begin
+      nm := At(g, 'name');
+      f := At(g, 'fmla');
+      if Copy(f, 1, 4) = 'val ' then
+        for i := 0 to ShapeAdjCount(O.Kind) - 1 do
+          if nm = ShapeAdjName(O.Kind, i) then
+          begin
+            if not O.HasAdj then
+            begin
+              O.HasAdj := True;
+              O.Adj[0] := ShapeAdjDefault(O.Kind, 0);
+              O.Adj[1] := ShapeAdjDefault(O.Kind, 1);
+            end;
+            O.Adj[i] := StrToIntDef(Copy(f, 5, 20), O.Adj[i]);
+          end;
+    end;
+    g := g.NextSibling;
+  end;
+end;
+
 { the dash of an <a:ln> }
 function DashOf(Ln: TDOMNode): TLineDash;
 var
@@ -1339,6 +1371,7 @@ begin
           if (prst <> '') and (prst <> 'rect') then Warn('Shapes other than rectangles, rounded rectangles, ellipses, triangles, diamonds, block arrows, stars and crosses are drawn as rectangles.');
         end;
         o.HasGeom := True; o.Geom := r;
+        ReadAdj(o, El(El(El(n, 'p:spPr'), 'a:prstGeom'), 'a:avLst'));
         o.Rotation := NormAngle(Round(AtInt(El(El(n, 'p:spPr'), 'a:xfrm'), 'rot', 0) / 60000));
       end
       else

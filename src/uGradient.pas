@@ -26,9 +26,9 @@ function GradientAverage(const G: TGradient): Cardinal;
 function GradientToStr(const G: TGradient): string;
 function GradientFromStr(const S: string): TGradient;
 { the box W x H pixels filled with the gradient, only inside the shape (Kind: okRect for all of the box); alpha 0 outside }
-function GradientPng(const G: TGradient; W, H: Integer; Kind: TObjKind): RawByteString;
+function GradientPng(const G: TGradient; W, H: Integer; Kind: TObjKind; A1: Integer = NoAdj; A2: Integer = NoAdj): RawByteString;
 { the same as pixels, row by row, each $AARRGGBB (not premultiplied) }
-function GradientPixels(const G: TGradient; W, H: Integer; Kind: TObjKind): TCardinalArray;
+function GradientPixels(const G: TGradient; W, H: Integer; Kind: TObjKind; A1: Integer = NoAdj; A2: Integer = NoAdj): TCardinalArray;
 
 implementation
 
@@ -187,7 +187,7 @@ begin
   end;
 end;
 
-function GradientPixels(const G: TGradient; W, H: Integer; Kind: TObjKind): TCardinalArray;
+function GradientPixels(const G: TGradient; W, H: Integer; Kind: TObjKind; A1: Integer; A2: Integer): TCardinalArray;
 var
   poly: TPoly;
   lut: array[0..255] of Cardinal;
@@ -199,7 +199,7 @@ begin
   for i := 0 to 255 do lut[i] := GradientColor(G, i / 255);
   full := Kind in [okRect, okText, okPicture, okTable];
   poly := nil;
-  if not full then poly := ShapeOutline(Kind, W, H);
+  if not full then poly := ShapeOutline(Kind, W, H, A1, A2);
   SetLength(Result, W * H);
   for y := 0 to H - 1 do
     for x := 0 to W - 1 do
@@ -219,7 +219,7 @@ begin
     end;
 end;
 
-function GradientPng(const G: TGradient; W, H: Integer; Kind: TObjKind): RawByteString;
+function GradientPng(const G: TGradient; W, H: Integer; Kind: TObjKind; A1: Integer; A2: Integer): RawByteString;
 var
   img: TFPMemoryImage;
   wr: TFPWriterPNG;
@@ -230,7 +230,7 @@ var
   col: TFPColor;
 begin
   Result := '';
-  px := GradientPixels(G, W, H, Kind);
+  px := GradientPixels(G, W, H, Kind, A1, A2);
   if px = nil then Exit;
   img := TFPMemoryImage.Create(W, H);
   try

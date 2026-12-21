@@ -48,7 +48,7 @@ type
     procedure Lines(const Arr: TLineArray; ox, oy: Integer);
     procedure Frame(O: TSlideObject; const R: TRect100; Deck: TDeck);
     procedure Shape(O: TSlideObject; const R: TRect100);
-    procedure GradFill(const G: TGradient; Kind: TObjKind; const R: TRect100);
+    procedure GradFill(const G: TGradient; Kind: TObjKind; const R: TRect100; A1: Integer = NoAdj; A2: Integer = NoAdj);
     procedure DrawData(const Data: RawByteString; const Mime: string; const R: TRect100);
     function RotatedPdfImage(O: TSlideObject; const R: TRect100; out BW, BH: Double): Integer;
     procedure Pic(O: TSlideObject; const R: TRect100);
@@ -265,7 +265,7 @@ begin
 end;
 
 { the gradient fill of an object as a picture laid over its box, inside its shape; the picture number or -1 }
-procedure TSlideWriter.GradFill(const G: TGradient; Kind: TObjKind; const R: TRect100);
+procedure TSlideWriter.GradFill(const G: TGradient; Kind: TObjKind; const R: TRect100; A1: Integer; A2: Integer);
 var
   pw, ph, k: Integer;
   png: RawByteString;
@@ -273,7 +273,7 @@ var
 begin
   pw := Max(2, Min(900, Round(Mm100ToPt(R.W) * 1.5)));
   ph := Max(2, Min(900, Round(Mm100ToPt(R.H) * 1.5)));
-  png := GradientPng(G, pw, ph, Kind);
+  png := GradientPng(G, pw, ph, Kind, A1, A2);
   if png = '' then Exit;
   ms := TMemoryStream.Create;
   try
@@ -368,7 +368,7 @@ begin
   fc := O.FillColor;
   if O.HasFill and O.Grad.Active then
   begin
-    if O.Rotation = 0 then begin GradFill(O.Grad, O.Kind, R); gfill := True; end
+    if O.Rotation = 0 then begin GradFill(O.Grad, O.Kind, R, AdjOf(O, 0), AdjOf(O, 1)); gfill := True; end
     else fc := GradientAverage(O.Grad);
   end;
   if (O.HasFill and not gfill) then FPage.SetColor(fc and $FFFFFF, False);
@@ -378,7 +378,7 @@ begin
   if (O.Rotation <> 0) and Rotatable(O) then
   begin
     { a turned shape: its outline as corners, turned around the middle }
-    poly := ShapeOutline(O.Kind, w, h);
+    poly := ShapeOutline(O.Kind, w, h, AdjOf(O, 0), AdjOf(O, 1));
     SetLength(pc, Length(poly));
     for k := 0 to High(poly) do
     begin
@@ -395,10 +395,10 @@ begin
   end;
   case O.Kind of
     okRect: FPage.DrawRect(x, y + h, w, h, lw, (O.HasFill and not gfill), O.HasLine);
-    okRoundRect: FPage.DrawRoundedRect(x, y + h, w, h, Min(w, h) * 0.16667, lw, (O.HasFill and not gfill), O.HasLine);
+    okRoundRect: FPage.DrawRoundedRect(x, y + h, w, h, ShapeRadius(w, h, AdjOf(O, 0)), lw, (O.HasFill and not gfill), O.HasLine);
     okTriangle, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout:
       begin
-        poly := ShapePoly(O.Kind, w, h);
+        poly := ShapePoly(O.Kind, w, h, AdjOf(O, 0), AdjOf(O, 1));
         SetLength(pc, Length(poly));
         for k := 0 to High(poly) do begin pc[k].X := x + poly[k].X; pc[k].Y := y + poly[k].Y; end;
         FPage.ResetPath;

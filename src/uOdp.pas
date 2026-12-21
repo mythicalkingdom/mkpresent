@@ -207,6 +207,14 @@ begin
   Result := True;
 end;
 
+{ the adjust values of a shape (corner size, arrow head ...) }
+function AdjAttr(O: TSlideObject): string;
+begin
+  Result := '';
+  if O.HasAdj and (ShapeAdjCount(O.Kind) > 0) then
+    Result := ' mkp:adj="' + IntToStr(O.Adj[0]) + ' ' + IntToStr(O.Adj[1]) + '"';
+end;
+
 { the dash styles of an outline: ours are named mkp-dash-N (N = the dash), so they read back; LibreOffice draws them from the definitions }
 function DashStyles: string;
 begin
@@ -703,10 +711,10 @@ begin
       Result := '<draw:ellipse' + x + GeometryRot(r, O) + '/>';
     okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout:
       if O.Kind = okRoundRect then
-        Result := '<draw:custom-shape' + x + GeometryRot(r, O) + ' mkp:shape="roundrect"><draw:enhanced-geometry draw:type="round-rectangle" ' +
+        Result := '<draw:custom-shape' + x + GeometryRot(r, O) + AdjAttr(O) + ' mkp:shape="roundrect"><draw:enhanced-geometry draw:type="round-rectangle" ' +
           'svg:viewBox="0 0 21600 21600"/></draw:custom-shape>'
       else
-        Result := '<draw:custom-shape' + x + GeometryRot(r, O) + ' mkp:shape="' + ShapeName(O.Kind) + '"><draw:enhanced-geometry draw:type="' +
+        Result := '<draw:custom-shape' + x + GeometryRot(r, O) + AdjAttr(O) + ' mkp:shape="' + ShapeName(O.Kind) + '"><draw:enhanced-geometry draw:type="' +
           ShapeOdpType(O.Kind) + '" svg:viewBox="0 0 21600 21600"/></draw:custom-shape>';
     okLine, okArrow:
       Result := '<draw:line' + x + ' svg:x1="' + Mm(IfThen(O.FlipH, r.X + r.W, r.X)) + '" svg:y1="' + Mm(IfThen(O.FlipV, r.Y + r.H, r.Y)) +
@@ -1507,6 +1515,12 @@ begin
     Look(o);
     o.HasGeom := True;
     o.Geom := r;
+    if HasAttr(el, 'mkp:adj') and (ShapeAdjCount(o.Kind) > 0) then
+    begin
+      o.HasAdj := True;
+      o.Adj[0] := StrToIntDef(ExtractWord(1, Attr(el, 'mkp:adj'), [' ']), ShapeAdjDefault(o.Kind, 0));
+      o.Adj[1] := StrToIntDef(ExtractWord(2, Attr(el, 'mkp:adj'), [' ']), ShapeAdjDefault(o.Kind, 1));
+    end;
     if Slide <> nil then Slide.Objects.Add(o) else Decor.Add(o);
   end
   else if tag = 'draw:line' then

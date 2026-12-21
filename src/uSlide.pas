@@ -122,6 +122,8 @@ type
                                           (LineColor) is kept equal to it when the theme changes }
     LineWidth: Integer;                 { 1/100 mm }
     LineDash: TLineDash;
+    HasAdj: Boolean;                    { the shape's adjust values (corner size, arrow head, pointer ...) are set; else the defaults }
+    Adj: array[0..1] of Integer;        { in 1/100000, as PowerPoint's adj1 and adj2 }
     Text: TRichDoc;                     { okText }
     ImageData: RawByteString;           { okPicture: the bytes of a PNG or JPEG file }
     ImageMime: string;
@@ -314,8 +316,14 @@ function Rect100(X, Y, W, H: Integer): TRect100;
   Footer, Note; and, for helpers, the sample styles of MKWrite (Bible Quote, Bible Reference ...) }
 procedure DefineSlideStyles(Doc: TRichDoc);
 
+const
+  NoAdj = Low(Integer);                { an adjust value that is not given: the default }
+
 type
   TGroupChain = array of Integer;
+
+{ the adjust values of a shape as given to the drawing: NoAdj where they are the defaults }
+function AdjOf(O: TSlideObject; I: Integer): Integer;
 
 { the pattern of a dashed line }
 function DashPattern(D: TLineDash): TDashPattern;
@@ -330,6 +338,11 @@ procedure GroupDropOuter(O: TSlideObject);              { leaves the outermost g
 implementation
 
 uses Math;
+
+function AdjOf(O: TSlideObject; I: Integer): Integer;
+begin
+  if O.HasAdj then Result := O.Adj[I] else Result := NoAdj;
+end;
 
 function DashPattern(D: TLineDash): TDashPattern;
 begin
@@ -1095,6 +1108,9 @@ begin
   Result.LineColor := O.LineColor;
   Result.LineWidth := O.LineWidth;
   Result.LineDash := O.LineDash;
+  Result.HasAdj := O.HasAdj;
+  Result.Adj[0] := O.Adj[0];
+  Result.Adj[1] := O.Adj[1];
   Result.ImageData := O.ImageData;
   Result.ImageMime := O.ImageMime;
   Result.ImagePxW := O.ImagePxW;

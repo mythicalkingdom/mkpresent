@@ -161,7 +161,7 @@ begin
 end;
 
 { the gradient laid over the box (x1, y1)-(x2, y2), inside the shape of Kind }
-procedure PaintGradient(B: TBGRABitmap; x1, y1, x2, y2: Integer; Kind: TObjKind; const G: TGradient);
+procedure PaintGradient(B: TBGRABitmap; x1, y1, x2, y2: Integer; Kind: TObjKind; const G: TGradient; A1: Integer = NoAdj; A2: Integer = NoAdj);
 var
   px: TCardinalArray;
   tmp: TBGRABitmap;
@@ -172,7 +172,7 @@ begin
   w := x2 - x1;
   h := y2 - y1;
   if (w < 1) or (h < 1) then Exit;
-  px := GradientPixels(G, w, h, Kind);
+  px := GradientPixels(G, w, h, Kind, A1, A2);
   if px = nil then Exit;
   tmp := TBGRABitmap.Create(w, h, BGRAPixelTransparent);
   try
@@ -453,7 +453,7 @@ begin
       end;
     okRoundRect:
       begin
-        rad := Min(X2 - X1, Y2 - Y1) * 0.16667;
+        rad := ShapeRadius(X2 - X1, Y2 - Y1, AdjOf(O, 0));
         SetLength(Result, 4 * 11);
         for q := 0 to 3 do
         begin
@@ -472,7 +472,7 @@ begin
       end;
   else
     begin
-      poly := ShapePoly(O.Kind, X2 - X1, Y2 - Y1);
+      poly := ShapePoly(O.Kind, X2 - X1, Y2 - Y1, AdjOf(O, 0), AdjOf(O, 1));
       SetLength(Result, Length(poly));
       for k := 0 to High(poly) do Result[k] := PointF(X1 + poly[k].X, Y1 + poly[k].Y);
     end;
@@ -607,16 +607,16 @@ begin
               else if O.HasFill then B.FillEllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.FillColor));
             okRoundRect:
               begin
-                rad := Min(x2 - x1, y2 - y1) * 0.16667;
-                if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, okRoundRect, O.Grad)
+                rad := ShapeRadius(x2 - x1, y2 - y1, AdjOf(O, 0));
+                if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, okRoundRect, O.Grad, AdjOf(O, 0), AdjOf(O, 1))
                 else if O.HasFill then B.FillRoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.FillColor));
               end;
           else
             begin
-              poly := ShapePoly(O.Kind, x2 - x1, y2 - y1);
+              poly := ShapePoly(O.Kind, x2 - x1, y2 - y1, AdjOf(O, 0), AdjOf(O, 1));
               SetLength(pts, Length(poly));
               for k := 0 to High(poly) do pts[k] := PointF(x1 + poly[k].X, y1 + poly[k].Y);
-              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, O.Kind, O.Grad)
+              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, O.Kind, O.Grad, AdjOf(O, 0), AdjOf(O, 1))
               else if O.HasFill then B.FillPolyAntialias(pts, Pix(O.FillColor));
             end;
           end;
@@ -641,17 +641,17 @@ begin
             end;
           okRoundRect:
             begin
-              rad := Min(x2 - x1, y2 - y1) * 0.16667;
-              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, okRoundRect, O.Grad)
+              rad := ShapeRadius(x2 - x1, y2 - y1, AdjOf(O, 0));
+              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, okRoundRect, O.Grad, AdjOf(O, 0), AdjOf(O, 1))
               else if O.HasFill then B.FillRoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.FillColor));
               if O.HasLine then B.RoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.LineColor), lw);
             end;
           okTriangle, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout:
             begin
-              poly := ShapePoly(O.Kind, x2 - x1, y2 - y1);
+              poly := ShapePoly(O.Kind, x2 - x1, y2 - y1, AdjOf(O, 0), AdjOf(O, 1));
               SetLength(pts, Length(poly));
               for k := 0 to High(poly) do pts[k] := PointF(x1 + poly[k].X, y1 + poly[k].Y);
-              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, O.Kind, O.Grad)
+              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, O.Kind, O.Grad, AdjOf(O, 0), AdjOf(O, 1))
               else if O.HasFill then B.FillPolyAntialias(pts, Pix(O.FillColor));
               if O.HasLine then B.DrawPolygonAntialias(pts, Pix(O.LineColor), lw);
             end;

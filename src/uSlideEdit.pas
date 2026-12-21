@@ -95,6 +95,11 @@ type
     function HandleAt(X, Y, Tol: Integer; RotDist: Integer = 0): THandle;
     { the single selected object when it can be rotated }
     function RotatableSelected: TSlideObject;
+    { the yellow handles of a shape with adjust values (one object selected) }
+    function AdjObject: TSlideObject;
+    function AdjHandlePos(I: Integer; out X, Y: Double): Boolean;      { in the slide, turned with the shape }
+    function AdjHandleAt(X, Y, Tol: Integer): Integer;                 { the number of the handle at the point, -1 = none }
+    procedure SetAdjAt(I, X, Y: Integer);                              { moves handle I to the point }
     function GroupRotatable: Boolean;               { several objects are selected and every one can turn: they turn together }
     procedure BeginTurn;                            { the start of turning the selected objects together (a drag) }
     procedure TurnBy(Deg: Integer);                 { from the start: the selection turned by Deg about its middle }
@@ -170,7 +175,7 @@ type
 
 implementation
 
-uses Math, uRich, uTable, uAnim;
+uses Math, uRich, uTable, uAnim, uShapes;
 
 var
   ObjClip: TObjectList = nil;       { the copied objects, owned here }
@@ -550,6 +555,60 @@ function TDeckEditor.RotatableSelected: TSlideObject;
 begin
   Result := SelectedObject;
   if (Result <> nil) and not Rotatable(Result) then Result := nil;
+end;
+
+function TDeckEditor.AdjObject: TSlideObject;
+begin
+  Result := SelectedObject;
+  if (Result <> nil) and ((Result.Kind in [okLine, okArrow]) or (ShapeAdjCount(Result.Kind) = 0)) then Result := nil;
+end;
+
+function TDeckEditor.AdjHandlePos(I: Integer; out X, Y: Double): Boolean;
+var
+  o: TSlideObject;
+  r: TRect100;
+  hx, hy: Double;
+begin
+  X := 0; Y := 0;
+  o := AdjObject;
+  Result := False;
+  if (o = nil) or ((o.Kind = okCallout) and (I = 1)) then Exit;       { the pointer has one handle for both values }
+  r := FDeck.RectOf(CurrentSlide, o);
+  if not ShapeAdjHandle(o.Kind, r.W, r.H, AdjOf(o, 0), AdjOf(o, 1), I, hx, hy) then Exit;
+  RotatePoint(r.X + r.W / 2, r.Y + r.H / 2, o.Rotation, r.X + hx, r.Y + hy, X, Y);
+  Result := True;
+end;
+
+function TDeckEditor.AdjHandleAt(X, Y, Tol: Integer): Integer;
+var
+  i: Integer;
+  hx, hy: Double;
+begin
+  Result := -1;
+  for i := 0 to 1 do
+    if AdjHandlePos(i, hx, hy) and (Abs(X - hx) <= Tol) and (Abs(Y - hy) <= Tol) then Exit(i);
+end;
+
+procedure TDeckEditor.SetAdjAt(I, X, Y: Integer);
+var
+  o: TSlideObject;
+  r: TRect100;
+  px, py: Double;
+begin
+  o := AdjObject;
+  if o = nil then Exit;
+  r := FDeck.RectOf(CurrentSlide, o);
+  RotatePoint(r.X + r.W / 2, r.Y + r.H / 2, -o.Rotation, X, Y, px, py);
+  if not o.HasAdj then
+  begin
+    o.HasAdj := True;
+    o.Adj[0] := ShapeAdjDefault(o.Kind, 0);
+    o.Adj[1] := ShapeAdjDefault(o.Kind, 1);
+  end;
+  if o.Kind = okCallout then
+    o.Adj[1] := ShapeAdjFromPoint(o.Kind, r.W, r.H, o.Adj[0], o.Adj[1], 1, px - r.X, py - r.Y);
+  o.Adj[I] := ShapeAdjFromPoint(o.Kind, r.W, r.H, o.Adj[0], o.Adj[1], I, px - r.X, py - r.Y);
+  Changed;
 end;
 
 function TDeckEditor.HandleAt(X, Y, Tol: Integer; RotDist: Integer): THandle;

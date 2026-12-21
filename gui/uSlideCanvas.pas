@@ -21,6 +21,7 @@ type
     FOnChanged, FOnSelection, FOnFormat: TNotifyEvent;
     { dragging an object }
     FDragH: THandle;
+    FAdjDrag: Integer;          { the adjust handle that is dragged, -1 = none }
     FDragStart: TRect100;
     FDragX, FDragY: Integer;
     FDragPushed: Boolean;
@@ -126,6 +127,7 @@ begin
   TabStop := True;
   Cursor := crDefault;
   FDragH := hdNone;
+  FAdjDrag := -1;
   FTimer := TTimer.Create(Self);
   FTimer.Interval := 530;
   FTimer.OnTimer := @Blink;
@@ -357,6 +359,8 @@ procedure TSlideCanvas.DoRedraw(Sender: TObject; B: TBGRABitmap);
 var
   s: TSlide;
   i, x, y, h: Integer;
+  ai: Integer;
+  hx, hy, ax, ay: Double;
   r: TRect;
   o: TSlideObject;
   g: TGuide;
@@ -456,6 +460,14 @@ begin
       if FEd.RotatableSelected <> nil then
         DrawHandles(B, ScreenRect(FEd.RectOfSelected), FEd.RotatableSelected.Rotation, True)
       else DrawHandles(B, ScreenRect(FEd.RectOfSelected), 0, FEd.GroupRotatable);
+      for ai := 0 to 1 do
+        if FEd.AdjHandlePos(ai, hx, hy) then
+        begin
+          ax := FOX + hx * FScale;
+          ay := FOY + hy * FScale;
+          B.FillPolyAntialias([PointF(ax, ay - S_(6)), PointF(ax + S_(6), ay), PointF(ax, ay + S_(6)), PointF(ax - S_(6), ay)], BGRA(255, 204, 0));
+          B.DrawPolygonAntialias([PointF(ax, ay - S_(6)), PointF(ax + S_(6), ay), PointF(ax, ay + S_(6)), PointF(ax - S_(6), ay)], BGRA(120, 90, 0), 1);
+        end;
     end;
   end;
   if FMarq then
@@ -1270,6 +1282,15 @@ begin
     EndEdit;
   end;
   tol := Round(S_(HandleSz + 2) / FScale);
+  i := FEd.AdjHandleAt(sx, sy, tol);
+  if i >= 0 then
+  begin
+    FAdjDrag := i;
+    FDragPushed := False;
+    FDragX := sx;
+    FDragY := sy;
+    Exit;
+  end;
   h := FEd.HandleAt(sx, sy, tol, Round(S_(RotHandleDist) / FScale));
   if h = hdBody then h := hdNone;                 { inside the selection: what is there decides }
   if h = hdNone then
@@ -1329,6 +1350,20 @@ begin
     DiscardBitmap;
     Exit;
   end;
+  if FAdjDrag >= 0 then
+  begin
+    if not FDragPushed then
+    begin
+      if (Abs(sx - FDragX) < 20) and (Abs(sy - FDragY) < 20) then Exit;
+      FEd.Push;
+      FDragPushed := True;
+    end;
+    FEd.SetAdjAt(FAdjDrag, sx, sy);
+    FFlValid := False;
+    DiscardBitmap;
+    Notify;
+    Exit;
+  end;
   if FDragH <> hdNone then
   begin
     if not FDragPushed then
@@ -1363,6 +1398,7 @@ begin
   { the cursor shows what a click would do }
   if FEditObj <> nil then begin Cursor := crIBeam; Exit; end;
   tol := Round(S_(HandleSz + 2) / FScale);
+  if FEd.AdjHandleAt(sx, sy, tol) >= 0 then begin Cursor := crHandPoint; Exit; end;
   h := FEd.HandleAt(sx, sy, tol, Round(S_(RotHandleDist) / FScale));
   case h of
     hdRotate: Cursor := crHandPoint;
@@ -1380,6 +1416,12 @@ var
   r: TRect100;
 begin
   FSelDrag := False;
+  if FAdjDrag >= 0 then
+  begin
+    FAdjDrag := -1;
+    DiscardBitmap;
+    Exit;
+  end;
   if FMarq then
   begin
     FMarq := False;

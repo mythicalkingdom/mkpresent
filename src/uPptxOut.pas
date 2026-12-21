@@ -631,6 +631,21 @@ begin
   else Result := '<a:noFill/>';
 end;
 
+{ the adjust values of a shape }
+function AvLstXml(O: TSlideObject): string;
+var
+  i: Integer;
+begin
+  Result := '';
+  if O.HasAdj then
+    for i := 0 to ShapeAdjCount(O.Kind) - 1 do
+      Result := Result + '<a:gd name="' + ShapeAdjName(O.Kind, i) + '" fmla="val ' + IntToStr(O.Adj[i]) + '"/>';
+  { these have a further guide that PowerPoint wants to see with the first }
+  if (Result <> '') and (O.Kind = okHexagon) then Result := Result + '<a:gd name="vf" fmla="val 115470"/>';
+  if (Result <> '') and (O.Kind = okStar6) then Result := Result + '<a:gd name="hf" fmla="val 115470"/>';
+  if Result = '' then Result := '<a:avLst/>' else Result := '<a:avLst>' + Result + '</a:avLst>';
+end;
+
 function DashXml(D: TLineDash): string;
 const
   N: array[TLineDash] of string = ('', 'dash', 'sysDot', 'dashDot', 'lgDash');
@@ -850,7 +865,7 @@ begin
         else ptag := 'rect';
         end;
         Result := '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>' + XfrmXml(r, O.Rotation) +
-          '<a:prstGeom prst="' + ptag + '"><a:avLst/></a:prstGeom>' + FillXml(O) + LineXml(O) + '</p:spPr>' +
+          '<a:prstGeom prst="' + ptag + '">' + AvLstXml(O) + '</a:prstGeom>' + FillXml(O) + LineXml(O) + '</p:spPr>' +
           '<p:txBody><a:bodyPr rtlCol="0" anchor="ctr"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>';
       end;
     okText:
