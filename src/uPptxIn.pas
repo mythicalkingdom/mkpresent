@@ -150,6 +150,20 @@ begin
   Result := StrToInt64Def(At(N, Name), Def);
 end;
 
+{ the dash of an <a:ln> }
+function DashOf(Ln: TDOMNode): TLineDash;
+var
+  v: string;
+begin
+  Result := ldSolid;
+  if Ln = nil then Exit;
+  v := At(El(Ln, 'a:prstDash'), 'val');
+  if (v = 'dash') or (v = 'sysDash') then Result := ldDash
+  else if (v = 'dot') or (v = 'sysDot') then Result := ldDot
+  else if (Pos('dashdot', LowerCase(v)) > 0) then Result := ldDashDot
+  else if (v = 'lgDash') then Result := ldLongDash;
+end;
+
 constructor TRelMap.Create;
 begin
   inherited Create;
@@ -1184,6 +1198,7 @@ begin
         o.HasFill := False;
         o.HasLine := True; o.LineColor := c.RGB; o.LineSlot := c.Slot;
         o.LineWidth := Max(10, EmuTo100(AtInt(lnN, 'w', 12700)));
+        o.LineDash := DashOf(lnN);
         o.FlipH := At(El(sppr, 'a:xfrm'), 'flipH') = '1';
         o.FlipV := At(El(sppr, 'a:xfrm'), 'flipV') = '1';
         if S <> nil then S.Objects.Add(o) else Decor.Add(o);
@@ -1390,6 +1405,7 @@ begin
         begin
           o.HasLine := True; o.LineColor := c.RGB; o.LineSlot := c.Slot;
           o.LineWidth := Max(10, EmuTo100(AtInt(lnN, 'w', 12700)));
+          o.LineDash := DashOf(lnN);
         end;
       end;
       if S <> nil then S.Objects.Add(o) else Decor.Add(o);

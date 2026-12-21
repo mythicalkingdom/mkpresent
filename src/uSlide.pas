@@ -81,6 +81,10 @@ type
 
   TAnimSet = array[TAnimClass] of TAnim;
 
+  { how an outline is drawn: solid, dashes, dots, dash and dot, long dashes }
+  TLineDash = (ldSolid, ldDash, ldDot, ldDashDot, ldLongDash);
+  TDashPattern = array of Double;      { on, off, on, off ... in line widths }
+
   { a gradient fill: up to eight colour stops along a line (linear) or from the middle out (radial) }
   TGradStop = record
     Pos: Integer;                       { 0 .. 100000 }
@@ -117,6 +121,7 @@ type
     FillSlot, LineSlot: Integer;        { -1: the colour is its own; 0..7: it is that colour of the theme, and FillColor
                                           (LineColor) is kept equal to it when the theme changes }
     LineWidth: Integer;                 { 1/100 mm }
+    LineDash: TLineDash;
     Text: TRichDoc;                     { okText }
     ImageData: RawByteString;           { okPicture: the bytes of a PNG or JPEG file }
     ImageMime: string;
@@ -312,6 +317,9 @@ procedure DefineSlideStyles(Doc: TRichDoc);
 type
   TGroupChain = array of Integer;
 
+{ the pattern of a dashed line }
+function DashPattern(D: TLineDash): TDashPattern;
+
 { the groups an object belongs to, the innermost first }
 function GroupChain(O: TSlideObject): TGroupChain;
 function TopGroup(O: TSlideObject): Integer;           { the outermost group, 0 = none }
@@ -322,6 +330,17 @@ procedure GroupDropOuter(O: TSlideObject);              { leaves the outermost g
 implementation
 
 uses Math;
+
+function DashPattern(D: TLineDash): TDashPattern;
+begin
+  Result := nil;
+  case D of
+    ldDash: Result := TDashPattern.Create(4, 3);
+    ldDot: Result := TDashPattern.Create(1, 2);
+    ldDashDot: Result := TDashPattern.Create(4, 3, 1, 3);
+    ldLongDash: Result := TDashPattern.Create(8, 3);
+  end;
+end;
 
 function GroupChain(O: TSlideObject): TGroupChain;
 var
@@ -1075,6 +1094,7 @@ begin
   Result.LineSlot := O.LineSlot;
   Result.LineColor := O.LineColor;
   Result.LineWidth := O.LineWidth;
+  Result.LineDash := O.LineDash;
   Result.ImageData := O.ImageData;
   Result.ImageMime := O.ImageMime;
   Result.ImagePxW := O.ImagePxW;

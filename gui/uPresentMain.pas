@@ -8,14 +8,14 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp, uPptxIn,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg, uMediaDlg, uCropDlg, uImageConv, uAnimDlg, uAnim;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg, uMediaDlg, uCropDlg, uImageConv, uAnimDlg, uAnim, uLineDlg;
 
 const
   NoCharStyle = '(no character style)';
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmTransition, cmSecAdd, cmSecRename, cmSecRemove, cmShowStart, cmShowCurrent, cmAnimPreview, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmTransition, cmSecAdd, cmSecRename, cmSecRemove, cmShowStart, cmShowCurrent, cmAnimPreview, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmLineStyle, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
@@ -394,6 +394,7 @@ begin
   Item('Link...', cmLink, VK_K, [ssCtrl]);
   Item('Shape Fill...', cmShapeFill);
   Item('Shape Outline...', cmShapeLine);
+  Item('Outline Style...', cmLineStyle);
   FMenu.AddCheck('Shrink Text on Overflow', Ord(cmAutofit));
   FMenu.AddMenu('Table', 'T');
   Item('Row Above', cmRowAbove);
@@ -848,6 +849,8 @@ var
   mime, cur, url, ltext: string;
   ms0, ms1: Integer;
   cr: array[0..3] of Integer;
+  lwpt: Double;
+  ldash: TLineDash;
   ans: TAnimSet;
   apos, ptrig: TAnimPos;
   cand: TStringList;
@@ -1319,6 +1322,25 @@ begin
         if ColorChoiceDialog(Self, 'Shape Fill or Outline', t.Deck.Theme, True, cc, cc2) then
         begin
           ed.SetShapeColor(Cmd = cmShapeFill, cc2.Slot, cc2.Color, cc2.None);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
+    cmLineStyle:
+      begin
+        FCanvas.EndEdit;
+        CloseFlatPopups;
+        lwpt := 2;
+        ldash := ldSolid;
+        if (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind in ShapeKinds) then
+        begin
+          lwpt := ed.SelectedObject.LineWidth * 72 / 2540;
+          ldash := ed.SelectedObject.LineDash;
+        end;
+        if ed.SelCount = 0 then FNotice := 'Select a shape or line first'
+        else if LineStyleDialog(Self, lwpt, ldash) then
+        begin
+          ed.SetLineStyle(Round(lwpt * 2540 / 72), ldash);
           t.Modified := True;
           UpdateAll;
         end;

@@ -207,6 +207,27 @@ begin
   Result := True;
 end;
 
+{ the dash styles of an outline: ours are named mkp-dash-N (N = the dash), so they read back; LibreOffice draws them from the definitions }
+function DashStyles: string;
+begin
+  Result := '<draw:stroke-dash draw:name="mkp-dash-1" draw:display-name="Dash" draw:style="rect" draw:dots1="1" draw:dots1-length="400%" draw:distance="300%"/>' +
+    '<draw:stroke-dash draw:name="mkp-dash-2" draw:display-name="Dot" draw:style="rect" draw:dots1="1" draw:dots1-length="100%" draw:distance="200%"/>' +
+    '<draw:stroke-dash draw:name="mkp-dash-3" draw:display-name="Dash Dot" draw:style="rect" draw:dots1="1" draw:dots1-length="400%" draw:dots2="1" draw:dots2-length="100%" draw:distance="300%"/>' +
+    '<draw:stroke-dash draw:name="mkp-dash-4" draw:display-name="Long Dash" draw:style="rect" draw:dots1="1" draw:dots1-length="800%" draw:distance="300%"/>';
+end;
+
+function DashFromName(const N: string): TLineDash;
+var
+  k: Integer;
+begin
+  Result := ldDash;
+  if Copy(N, 1, 9) = 'mkp-dash-' then
+  begin
+    k := StrToIntDef(Copy(N, 10, 3), 1);
+    if (k >= 1) and (k <= Ord(High(TLineDash))) then Result := TLineDash(k);
+  end;
+end;
+
 function Mm(v: Integer): string;
 begin
   Result := FormatFloat('0.##', v / 100, FS) + 'mm';
@@ -441,7 +462,7 @@ var
   nw, nh: Double;
 begin
   key := Format('%d|%d|%d|%d|%d|%d|%d|%d|%d|%d', [Ord(O.Kind = okText), Ord(O.Anchor), O.Inset, Ord(O.HasFill), Integer(O.FillColor),
-    Ord(O.HasLine), Integer(O.LineColor), O.LineWidth, O.FillSlot, O.LineSlot]);
+    Ord(O.HasLine), Integer(O.LineColor), O.LineWidth, O.FillSlot, O.LineSlot]) + '|d' + IntToStr(Ord(O.LineDash));
   if O.Grad.Active then key := key + '|' + GradientToStr(O.Grad);
   if (O.Kind = okPicture) and ((O.CropL or O.CropT or O.CropR or O.CropB) <> 0) then
     key := key + Format('|c%d,%d,%d,%d,%d', [O.CropL, O.CropT, O.CropR, O.CropB, Length(O.ImageData)]);
@@ -463,7 +484,7 @@ begin
   if O.HasFill and (O.FillSlot >= 0) then x := x + ' mkp:fillslot="' + IntToStr(O.FillSlot) + '"';
   if O.HasLine and (O.LineSlot >= 0) then x := x + ' mkp:lineslot="' + IntToStr(O.LineSlot) + '"';
   if O.HasLine then
-    x := x + ' draw:stroke="solid" svg:stroke-width="' + Mm(O.LineWidth) + '" svg:stroke-color="' + ColorStr(O.LineColor) + '"'
+    x := x + IfThen(O.LineDash = ldSolid, ' draw:stroke="solid"', ' draw:stroke="dash" draw:stroke-dash="mkp-dash-' + IntToStr(Ord(O.LineDash)) + '"') + ' svg:stroke-width="' + Mm(O.LineWidth) + '" svg:stroke-color="' + ColorStr(O.LineColor) + '"'
   else x := x + ' draw:stroke="none"';
   if O.Kind = okText then
     x := x + ' draw:textarea-vertical-align="' + AnchorStr(O.Anchor) + '" draw:auto-grow-height="false" draw:auto-grow-width="false"' +
@@ -924,7 +945,7 @@ begin
     stylesX := '<?xml version="1.0" encoding="UTF-8"?>'#10 +
       '<office:document-styles' + ns + ' office:version="1.2">' +
       '<office:font-face-decls>' + fonts + '</office:font-face-decls>' +
-      '<office:styles>' + InnerStr(ChildEl(sdoc.DocumentElement, 'office:styles')) + '</office:styles>' +
+      '<office:styles>' + InnerStr(ChildEl(sdoc.DocumentElement, 'office:styles')) + DashStyles + '</office:styles>' +
       '<office:automatic-styles><style:page-layout style:name="mkpPM1"><style:page-layout-properties' +
       ' fo:page-width="' + Mm(Deck.Width) + '" fo:page-height="' + Mm(Deck.Height) + '" fo:margin-top="0mm" fo:margin-bottom="0mm"' +
       ' fo:margin-left="0mm" fo:margin-right="0mm" style:print-orientation="' + IfThen(Deck.Width >= Deck.Height, 'landscape', 'portrait') +
@@ -1349,7 +1370,9 @@ var
     if gp = nil then Exit;
     O.HasFill := Attr(gp, 'draw:fill') = 'solid';
     if ParseColor(Attr(gp, 'draw:fill-color'), c) then O.FillColor := c;
-    O.HasLine := Attr(gp, 'draw:stroke') = 'solid';
+    O.HasLine := (Attr(gp, 'draw:stroke') = 'solid') or (Attr(gp, 'draw:stroke') = 'dash');
+    O.LineDash := ldSolid;
+    if Attr(gp, 'draw:stroke') = 'dash' then O.LineDash := DashFromName(Attr(gp, 'draw:stroke-dash'));
     if ParseColor(Attr(gp, 'svg:stroke-color'), c) then O.LineColor := c;
     if ParseMm100(Attr(gp, 'svg:stroke-width'), v) then O.LineWidth := v;
     if HasAttr(gp, 'mkp:fillslot') then O.FillSlot := StrToIntDef(Attr(gp, 'mkp:fillslot'), -1);

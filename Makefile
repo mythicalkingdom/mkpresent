@@ -52,6 +52,8 @@ test:
 	build/test/picture_test
 	$(FPC) -obuild/test/anim_test tests/anim_test.pas
 	build/test/anim_test
+	$(FPC) -obuild/test/dash_test tests/dash_test.pas
+	build/test/dash_test
 	$(FPC) -obuild/test/mediatime_test tests/mediatime_test.pas
 	build/test/mediatime_test
 	$(FPC) -obuild/test/group_test tests/group_test.pas

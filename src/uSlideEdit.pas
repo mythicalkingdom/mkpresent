@@ -143,6 +143,7 @@ type
     procedure TableOp(Op: TTableOp; Row, Col: Integer);
     function AddShape(Kind: TObjKind; const R: TRect100): TSlideObject;
     { fill or outline of the selected shapes: a colour of the theme (Slot 0..7), or its own (Slot -1, Color), or none }
+    procedure SetLineStyle(Width: Integer; Dash: TLineDash);
     procedure SetShapeColor(Fill: Boolean; Slot: Integer; Color: Cardinal; None: Boolean);
     function AddPicture(const Data: RawByteString; PxW, PxH: Integer; const Alt: string): TSlideObject;
 
@@ -1415,6 +1416,22 @@ begin
           HasLine := not None;
           if not None then begin LineColor := Color; LineSlot := Slot; end;
         end;
+      end;
+  Changed;
+end;
+
+procedure TDeckEditor.SetLineStyle(Width: Integer; Dash: TLineDash);
+var
+  k: Integer;
+begin
+  Push;
+  for k := 0 to High(FMulti) do
+    with TSlideObject(CurrentSlide.Objects[FMulti[k]]) do
+      if Kind in ShapeKinds then
+      begin
+        LineWidth := Max(10, Width);
+        LineDash := Dash;
+        if not HasLine then begin HasLine := True; if LineColor = 0 then LineColor := $000000; end;
       end;
   Changed;
 end;

@@ -631,10 +631,17 @@ begin
   else Result := '<a:noFill/>';
 end;
 
+function DashXml(D: TLineDash): string;
+const
+  N: array[TLineDash] of string = ('', 'dash', 'sysDot', 'dashDot', 'lgDash');
+begin
+  if D = ldSolid then Result := '' else Result := '<a:prstDash val="' + N[D] + '"/>';
+end;
+
 function TPptx.LineXml(O: TSlideObject): string;
 begin
   if O.HasLine then
-    Result := '<a:ln w="' + IntToStr(Max(1, Emu(O.LineWidth))) + '">' + ColorXml(O.LineColor, O.LineSlot) + '</a:ln>'
+    Result := '<a:ln w="' + IntToStr(Max(1, Emu(O.LineWidth))) + '">' + ColorXml(O.LineColor, O.LineSlot) + DashXml(O.LineDash) + '</a:ln>'
   else Result := '<a:ln><a:noFill/></a:ln>';
 end;
 
@@ -829,7 +836,7 @@ begin
           StringReplace(XfrmXml(r), '<a:xfrm>', '<a:xfrm' + IfThen(O.FlipH, ' flipH="1"', '') + IfThen(O.FlipV, ' flipV="1"', '') + '>', []) +
           '<a:prstGeom prst="line"><a:avLst/></a:prstGeom>';
         if O.HasLine then
-          Result := Result + '<a:ln w="' + IntToStr(Max(1, Emu(O.LineWidth))) + '">' + ColorXml(O.LineColor, O.LineSlot) +
+          Result := Result + '<a:ln w="' + IntToStr(Max(1, Emu(O.LineWidth))) + '">' + ColorXml(O.LineColor, O.LineSlot) + DashXml(O.LineDash) +
             IfThen(O.Kind = okArrow, '<a:tailEnd type="triangle"/>', '') + '</a:ln>'
         else Result := Result + '<a:ln><a:noFill/></a:ln>';
         Result := Result + '</p:spPr></p:cxnSp>';

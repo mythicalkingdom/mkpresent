@@ -338,6 +338,12 @@ var
 begin
   x := Mm100ToPt(R.X); y := Mm100ToPt(R.Y); w := Mm100ToPt(R.W); h := Mm100ToPt(R.H);
   lw := Mm100ToPt(O.LineWidth);
+  if O.HasLine and (O.LineDash <> ldSolid) then
+    case O.LineDash of
+      ldDot: FPage.SetPenStyle(ppsDot, lw);
+      ldDashDot: FPage.SetPenStyle(ppsDashDot, lw);
+    else FPage.SetPenStyle(ppsDash, lw);
+    end;
   if O.Kind in [okLine, okArrow] then
   begin
     if not O.HasLine then Exit;
@@ -402,7 +408,7 @@ begin
         if (O.HasFill and not gfill) and O.HasLine then FPage.FillStrokePath else if (O.HasFill and not gfill) then FPage.FillStrokePath else FPage.StrokePath;
       end;
   else
-    FPage.DrawEllipse(x + w / 2, y + h / 2, w, h, lw, (O.HasFill and not gfill), O.HasLine);
+    FPage.DrawEllipse(x, y + h, w, h, lw, (O.HasFill and not gfill), O.HasLine);
   end;
 end;
 
@@ -539,7 +545,11 @@ begin
             Mm100ToPt(cell.LineWidth), False, True);
         end;
       end;
-    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross: Shape(O, r);
+    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross:
+      begin
+        Shape(O, r);
+        if O.HasLine and (O.LineDash <> ldSolid) then FPage.SetPenStyle(ppsSolid, 1);
+      end;
   end;
 end;
 

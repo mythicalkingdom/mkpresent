@@ -389,6 +389,96 @@ begin
   end;
 end;
 
+type
+  TPtsF = array of TPointF;
+
+{ a line along corners in pieces: the pattern is in line widths, starting at the first corner }
+procedure DashStroke(B: TBGRABitmap; const P: TPtsF; Closed: Boolean; Col: TBGRAPixel; LW: Integer; Dash: TLineDash);
+var
+  pat: TDashPattern;
+  i, n, pi_: Integer;
+  segLen, pos, left, step, x1, y1, x2, y2, dx, dy: Double;
+  on_: Boolean;
+begin
+  pat := DashPattern(Dash);
+  n := Length(P);
+  if (Length(pat) = 0) or (n < 2) then Exit;
+  pi_ := 0;
+  on_ := True;
+  left := Max(1.0, pat[0] * LW);
+  for i := 0 to IfThen(Closed, n - 1, n - 2) do
+  begin
+    x1 := P[i].X; y1 := P[i].Y;
+    x2 := P[(i + 1) mod n].X; y2 := P[(i + 1) mod n].Y;
+    segLen := Sqrt(Sqr(x2 - x1) + Sqr(y2 - y1));
+    if segLen <= 0 then Continue;
+    dx := (x2 - x1) / segLen;
+    dy := (y2 - y1) / segLen;
+    pos := 0;
+    while pos < segLen do
+    begin
+      step := Min(left, segLen - pos);
+      if on_ then B.DrawLineAntialias(x1 + dx * pos, y1 + dy * pos, x1 + dx * (pos + step), y1 + dy * (pos + step), Col, LW);
+      pos := pos + step;
+      left := left - step;
+      if left <= 0.0001 then
+      begin
+        pi_ := (pi_ + 1) mod Length(pat);
+        on_ := not on_;
+        left := Max(1.0, pat[pi_] * LW);
+      end;
+    end;
+  end;
+end;
+
+{ the outline of a shape as corners (curves cut into short pieces) in pixels }
+function ShapeOutlinePx(O: TSlideObject; X1, Y1, X2, Y2: Integer): TPtsF;
+var
+  k, m, q: Integer;
+  poly: TPoly;
+  cx, cy, rx, ry, rad, a, ox, oy: Double;
+begin
+  Result := nil;
+  case O.Kind of
+    okRect: begin
+      SetLength(Result, 4);
+      Result[0] := PointF(X1, Y1); Result[1] := PointF(X2, Y1); Result[2] := PointF(X2, Y2); Result[3] := PointF(X1, Y2);
+    end;
+    okEllipse:
+      begin
+        m := 120;
+        SetLength(Result, m);
+        cx := (X1 + X2) / 2; cy := (Y1 + Y2) / 2; rx := (X2 - X1) / 2; ry := (Y2 - Y1) / 2;
+        for k := 0 to m - 1 do Result[k] := PointF(cx + rx * Cos(2 * Pi * k / m), cy + ry * Sin(2 * Pi * k / m));
+      end;
+    okRoundRect:
+      begin
+        rad := Min(X2 - X1, Y2 - Y1) * 0.16667;
+        SetLength(Result, 4 * 11);
+        for q := 0 to 3 do
+        begin
+          case q of
+            0: begin ox := X2 - rad; oy := Y1 + rad; end;
+            1: begin ox := X2 - rad; oy := Y2 - rad; end;
+            2: begin ox := X1 + rad; oy := Y2 - rad; end;
+          else begin ox := X1 + rad; oy := Y1 + rad; end;
+          end;
+          for k := 0 to 10 do
+          begin
+            a := (q * 90 - 90 + k * 9) * Pi / 180;
+            Result[q * 11 + k] := PointF(ox + rad * Cos(a), oy + rad * Sin(a));
+          end;
+        end;
+      end;
+  else
+    begin
+      poly := ShapePoly(O.Kind, X2 - X1, Y2 - Y1);
+      SetLength(Result, Length(poly));
+      for k := 0 to High(poly) do Result[k] := PointF(X1 + poly[k].X, Y1 + poly[k].Y);
+    end;
+  end;
+end;
+
 procedure DrawObj(B: TBGRABitmap; Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double; SkipText: Boolean);
 var
   r: TRect100;
@@ -403,6 +493,7 @@ var
   cell: TSlideObject;
   i: Integer;
   lx1, ly1, lx2, ly2: Integer;
+  outl, ln2: TPtsF;
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   if (O.Rotation <> 0) and Rotatable(O) then
@@ -506,6 +597,36 @@ begin
     okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross:
       begin
         lw := Max(1, Round(O.LineWidth * Scale));
+        if (O.LineDash <> ldSolid) and (O.Kind in [okRect, okEllipse, okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross]) then
+        begin
+          { fill as usual, the outline in pieces }
+          case O.Kind of
+            okRect: if O.HasFill then FillObj(B, O, x1, y1, x2, y2);
+            okEllipse:
+              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, okEllipse, O.Grad)
+              else if O.HasFill then B.FillEllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.FillColor));
+            okRoundRect:
+              begin
+                rad := Min(x2 - x1, y2 - y1) * 0.16667;
+                if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, okRoundRect, O.Grad)
+                else if O.HasFill then B.FillRoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.FillColor));
+              end;
+          else
+            begin
+              poly := ShapePoly(O.Kind, x2 - x1, y2 - y1);
+              SetLength(pts, Length(poly));
+              for k := 0 to High(poly) do pts[k] := PointF(x1 + poly[k].X, y1 + poly[k].Y);
+              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, O.Kind, O.Grad)
+              else if O.HasFill then B.FillPolyAntialias(pts, Pix(O.FillColor));
+            end;
+          end;
+          if O.HasLine then
+          begin
+            outl := ShapeOutlinePx(O, x1, y1, x2, y2);
+            DashStroke(B, outl, True, Pix(O.LineColor), lw, O.LineDash);
+          end;
+          Exit;
+        end;
         case O.Kind of
           okRect:
             begin
@@ -551,6 +672,7 @@ begin
                 pts[2] := PointF(lx2 - Cos(ang) * hl - Sin(ang) * hl * 0.45, ly2 - Sin(ang) * hl + Cos(ang) * hl * 0.45);
                 B.FillPolyAntialias(pts, Pix(O.LineColor));
               end
+              else if O.LineDash <> ldSolid then begin SetLength(ln2, 2); ln2[0] := PointF(lx1, ly1); ln2[1] := PointF(lx2, ly2); DashStroke(B, ln2, False, Pix(O.LineColor), lw, O.LineDash); end
               else B.DrawLineAntialias(lx1, ly1, lx2, ly2, Pix(O.LineColor), lw);
             end;
         end;
