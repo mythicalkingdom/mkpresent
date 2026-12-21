@@ -80,6 +80,7 @@ type
     ImageMime: string;
     ImagePxW, ImagePxH: Integer;
     Alt: string;
+    MediaStart, MediaEnd: Integer;      { video or sound: play from / to this time in milliseconds; MediaEnd 0 = to the end }
     { okTable: a grid of cells, each a text frame of its own (a TSlideObject of kind okText with Owner = the table) whose place on
       the slide is kept up to date by uTable.LayoutTable. The table's Geom has the width and the top left; its height follows the
       text. Fill, line and anchor of a cell are the cell's own. }
@@ -946,6 +947,8 @@ begin
   Result.ImagePxW := O.ImagePxW;
   Result.ImagePxH := O.ImagePxH;
   Result.Alt := O.Alt;
+  Result.MediaStart := O.MediaStart;
+  Result.MediaEnd := O.MediaEnd;
   Result.ColSpan := O.ColSpan;
   Result.RowSpan := O.RowSpan;
   Result.Covered := O.Covered;

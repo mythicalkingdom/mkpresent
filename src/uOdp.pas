@@ -567,7 +567,8 @@ begin
         Result := Result + '</table:table></draw:frame>';
       end;
     okMedia:
-      Result := '<draw:frame' + x + Geometry(r) + '><draw:plugin xlink:href="' + PicName(O) +
+      Result := '<draw:frame' + x + Geometry(r) + IfThen(O.MediaStart > 0, ' mkp:start="' + IntToStr(O.MediaStart) + '"', '') +
+        IfThen(O.MediaEnd > 0, ' mkp:end="' + IntToStr(O.MediaEnd) + '"', '') + '><draw:plugin xlink:href="' + PicName(O) +
         '" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="' + O.ImageMime + '"/>' +
         '<svg:desc>' + XmlEsc(O.Alt, False) + '</svg:desc></draw:frame>';
     okPicture:
@@ -1264,6 +1265,8 @@ begin
       o := TSlideObject.Create(okMedia);
       o.HasGeom := True;
       o.Geom := r;
+      o.MediaStart := StrToIntDef(Attr(el, 'mkp:start'), 0);
+      o.MediaEnd := StrToIntDef(Attr(el, 'mkp:end'), 0);
       href := Attr(ChildEl(el, 'draw:plugin'), 'xlink:href');
       o.ImageMime := Attr(ChildEl(el, 'draw:plugin'), 'draw:mime-type');
       ims := Zip.Get(href);

@@ -11,6 +11,9 @@ function MediaMimeOfFile(const FileName: string): string;
 function MediaExtOfMime(const Mime: string): string;
 function IsMediaMime(const Mime: string): Boolean;
 function IsVideoMime(const Mime: string): Boolean;
+{ times of a video or sound: seconds, or minutes:seconds, with a decimal part ('90', '1:30', '1:30.5'); '' = 0 }
+function ParseMediaTime(const S: string; out Ms: Integer): Boolean;
+function FormatMediaTime(Ms: Integer): string;
 { a PNG: dark box with a play triangle (video) or a note-like bar (audio) }
 function MediaPosterPng(Audio: Boolean): RawByteString;
 
@@ -20,6 +23,48 @@ const
 implementation
 
 uses FPImage, FPWritePNG;
+
+function ParseMediaTime(const S: string; out Ms: Integer): Boolean;
+var
+  t, a, b: string;
+  p: Integer;
+  m, sec: Double;
+  fs: TFormatSettings;
+begin
+  Result := False;
+  Ms := 0;
+  t := Trim(S);
+  if t = '' then Exit(True);
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  p := Pos(':', t);
+  if p > 0 then
+  begin
+    a := Copy(t, 1, p - 1);
+    b := Copy(t, p + 1, MaxInt);
+    if Pos(':', b) > 0 then Exit;
+    if not TryStrToFloat(a, m, fs) then Exit;
+    if not TryStrToFloat(b, sec, fs) then Exit;
+    if (m < 0) or (sec < 0) or (sec >= 60) or (Frac(m) <> 0) then Exit;
+    m := m * 60 + sec;
+  end
+  else if not TryStrToFloat(t, m, fs) then Exit;
+  if (m < 0) or (m > 86400) then Exit;
+  Ms := Round(m * 1000);
+  Result := True;
+end;
+
+function FormatMediaTime(Ms: Integer): string;
+var
+  s: Double;
+begin
+  if Ms <= 0 then Exit('');
+  s := (Ms mod 60000) / 1000;
+  Result := IntToStr(Ms div 60000) + ':';
+  if s < 10 then Result := Result + '0';
+  Result := Result + StringReplace(FormatFloat('0.###', s, DefaultFormatSettings), ',', '.', []);
+end;
+
 
 const
   Known: array[0..10, 0..1] of string = (

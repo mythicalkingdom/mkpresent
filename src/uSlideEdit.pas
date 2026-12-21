@@ -96,6 +96,8 @@ type
     { turn the selected shapes and pictures: by Deg more, or to Deg; the angle of a drag is set without an undo step of its own }
     procedure RotateSelected(Deg: Integer; Relative: Boolean);
     procedure SetRotation(Deg: Integer);
+    function SelectedMedia: TSlideObject;                   { the selected object when it is a video or sound }
+    procedure SetMediaTimes(StartMs, EndMs: Integer);
     { the rectangle a drag gives: Start moved or resized by (DX, DY); Snap uses the slide and the other objects }
     function MoveResize(const Start: TRect100; H: THandle; DX, DY: Integer; Snap: Boolean): TRect100;
     procedure SetRect(O: TSlideObject; const R: TRect100);
@@ -766,6 +768,24 @@ begin
   o := RotatableSelected;
   if o = nil then Exit;
   o.Rotation := NormAngle(Deg);
+  Changed;
+end;
+
+function TDeckEditor.SelectedMedia: TSlideObject;
+begin
+  Result := SelectedObject;
+  if (Result <> nil) and (Result.Kind <> okMedia) then Result := nil;
+end;
+
+procedure TDeckEditor.SetMediaTimes(StartMs, EndMs: Integer);
+var
+  o: TSlideObject;
+begin
+  o := SelectedMedia;
+  if o = nil then Exit;
+  Push;
+  o.MediaStart := Max(0, StartMs);
+  if (EndMs > 0) and (EndMs > o.MediaStart) then o.MediaEnd := EndMs else o.MediaEnd := 0;
   Changed;
 end;
 

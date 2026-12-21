@@ -1009,6 +1009,7 @@ var
   chainN: TNodes;
   c: TCol;
   isPh, hasText, fill: Boolean;
+  tn: TDOMNode;
   pk: TObjKind;
   gcount, gk: Integer;
   ch: TDOMNode;
@@ -1095,6 +1096,14 @@ begin
         o := TSlideObject.Create(okMedia);
         o.HasGeom := True; o.Geom := r; o.ImageData := data; o.ImageMime := mime;
         o.Alt := At(El(El(n, 'p:nvPicPr'), 'p:cNvPr'), 'name');
+        { a trim of the file: PowerPoint's p14:trim (milliseconds) in the media extension }
+        tn := El(El(El(El(El(n, 'p:nvPicPr'), 'p:nvPr'), 'p:extLst'), 'p:ext'), 'p14:media');
+        tn := El(tn, 'p14:trim');
+        if tn <> nil then
+        begin
+          o.MediaStart := Max(0, AtInt(tn, 'st', 0));
+          o.MediaEnd := Max(0, AtInt(tn, 'end', 0));
+        end;
         if S <> nil then S.Objects.Add(o) else Decor.Add(o);
       end
       else Warn('A video or sound that is not stored in the file (or of a kind not known here) was left out.');

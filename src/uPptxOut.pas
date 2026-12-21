@@ -757,7 +757,10 @@ begin
         Result := '<p:pic><p:nvPicPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '" descr="' + EscA(O.Alt) + '"/>' +
           '<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr><a:' + IfThen(IsVideoMime(O.ImageMime), 'videoFile', 'audioFile') +
           ' r:link="' + rid + '"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="' +
-          FRels.Add('http://schemas.microsoft.com/office/2007/relationships/media', '../media/' + media) + '"/></p:ext></p:extLst></p:nvPr></p:nvPicPr>' +
+          FRels.Add('http://schemas.microsoft.com/office/2007/relationships/media', '../media/' + media) + '"' +
+          IfThen((O.MediaStart > 0) or (O.MediaEnd > 0), '><p14:trim' + IfThen(O.MediaStart > 0, ' st="' + IntToStr(O.MediaStart) + '"', '') +
+            IfThen(O.MediaEnd > 0, ' end="' + IntToStr(O.MediaEnd) + '"', '') + '/></p14:media>', '/>') +
+          '</p:ext></p:extLst></p:nvPr></p:nvPicPr>' +
           '<p:blipFill><a:blip r:embed="' + FRels.Add('image', '../media/' + ptag) + '"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
           '<p:spPr>' + XfrmXml(r) + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>';
       end;

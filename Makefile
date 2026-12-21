@@ -46,6 +46,8 @@ test:
 	build/test/rotate_test
 	$(FPC) -obuild/test/rotate_text_test tests/rotate_text_test.pas
 	build/test/rotate_text_test
+	$(FPC) -obuild/test/mediatime_test tests/mediatime_test.pas
+	build/test/mediatime_test
 	$(FPC) -obuild/test/group_test tests/group_test.pas
 	build/test/group_test
 

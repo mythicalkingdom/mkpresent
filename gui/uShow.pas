@@ -8,7 +8,7 @@ unit uShow;
 interface
 
 uses Classes, SysUtils, Math, Forms, Controls, Graphics, ExtCtrls, LCLType, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
-  Process, LCLIntf, uSlide, uSlideDraw, uTransFx, uMedia, uRotate;
+  Process, LCLIntf,{$IFDEF LCLGTK2} Gtk2, Gdk2, Gdk2x,{$ENDIF} uSlide, uSlideDraw, uTransFx, uMedia, uRotate;
 
 { Start: the slide to begin with; Presenter: also open the presenter view }
 procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
@@ -39,6 +39,9 @@ type
     Mode: Integer;               { 0 slide, 1 black, 2 white }
     NumBuf: string;
     Aud, Pres: TShowForm;
+    Player: TProcess;            { the player of the video or sound that plays now, nil = none }
+    MediaForm: TForm;            { a window without frame over the place of a video: the player draws into it (a panel would share the window of the show) }
+    MediaFile: string;
     Timer: TTimer;
     { audience pictures }
     CurBmp, FromBmp, Frame: TBGRABitmap;
@@ -68,7 +71,9 @@ type
     procedure Click(Right: Boolean);
     { a click at X, Y of a W x H screen: plays the video or sound under it, else goes on }
     procedure ClickAt(X, Y, W, H: Integer; Right: Boolean);
-    procedure PlayMedia(O: TSlideObject);
+    procedure PlayMedia(O: TSlideObject; const ScreenR: TRect);
+    procedure StopMedia;
+    function ShowMediaForm(const ScreenR: TRect): TForm;
     function SlideAt(P: Integer): TSlide;
     procedure ArmAdvance;
     procedure DrawAudience(B: TBGRABitmap);
@@ -77,6 +82,7 @@ type
 
 destructor TShow.Destroy;
 begin
+  StopMedia;
   CurBmp.Free;
   FromBmp.Free;
   Frame.Free;
@@ -145,6 +151,7 @@ var
 begin
   NewPos := Max(0, Min(NewPos, Length(Vis)));
   if NewPos = Pos then Exit;
+  StopMedia;
   w := Aud.VS.Width;
   h := Aud.VS.Height;
   if (CurBmp = nil) or (CurBmp.Width <> w) or (CurBmp.Height <> h) then
@@ -187,6 +194,7 @@ end;
 
 procedure TShow.Quit;
 begin
+  StopMedia;
   Timer.Enabled := False;
   if Pres <> nil then Pres.Close;
   Aud.Close;
@@ -194,6 +202,7 @@ end;
 
 procedure TShow.Tick(Sender: TObject);
 begin
+  if (Player <> nil) and not Player.Running then StopMedia;
   if (Pres <> nil) and (not Pres.Visible) and (Aud.Visible) then begin Pres.Show; Pres.BringToFront; end;
   if Animating then
   begin
@@ -292,7 +301,9 @@ begin
       begin
         if o.Kind = okMedia then
         begin
-          PlayMedia(o);
+          { the box of the media object on the screen, as the slide is drawn }
+          PlayMedia(o, Rect(Round((W - Deck.Width * sc) / 2 + r.X * sc), Round((H - Deck.Height * sc) / 2 + r.Y * sc),
+            Round((W - Deck.Width * sc) / 2 + (r.X + r.W) * sc), Round((H - Deck.Height * sc) / 2 + (r.Y + r.H) * sc)));
           Exit;
         end;
         { a click on a link opens it (web and mail addresses only) }
@@ -313,40 +324,161 @@ begin
   Click(Right);
 end;
 
-{ the file goes to a temporary place and a player of the system shows it; mpv, vlc, ffplay and xdg-open are tried in this order }
-procedure TShow.PlayMedia(O: TSlideObject);
-const
-  Players: array[0..3] of string = ('mpv', 'vlc', 'ffplay', 'xdg-open');
-  Args: array[0..3] of string = ('--fs', '--fullscreen', '-autoexit', '');
+{ milliseconds as seconds for a player's command line }
+function SecStr(Ms: Integer): string;
+begin
+  Result := FormatFloat('0.###', Ms / 1000, DefaultFormatSettings);
+  Result := StringReplace(Result, ',', '.', []);
+end;
+
+{ the id of the native window of a control, which a player can draw into (--wid of mpv, --drawable-xid of vlc) }
+function NativeWindowId(C: TWinControl): PtrUInt;
+begin
+  C.HandleNeeded;
+  {$IFDEF LCLGTK2}
+  Result := PtrUInt(GDK_WINDOW_XID(PGtkWidget(C.Handle)^.window));
+  {$ELSE}
+  Result := PtrUInt(C.Handle);
+  {$ENDIF}
+end;
+
+{ the window over the place of the video, in screen coordinates; keys pressed in it go to the show }
+function TShow.ShowMediaForm(const ScreenR: TRect): TForm;
 var
-  fn: string;
+  tl: TPoint;
+begin
+  if MediaForm = nil then
+  begin
+    MediaForm := TForm.CreateNew(Aud);
+    MediaForm.BorderStyle := bsNone;
+    MediaForm.FormStyle := fsSystemStayOnTop;
+    MediaForm.ShowInTaskBar := stNever;
+    MediaForm.Color := clBlack;
+    MediaForm.KeyPreview := True;
+    MediaForm.OnKeyDown := @Aud.KeyDownH;
+    MediaForm.OnKeyPress := @Aud.KeyPressH;
+  end;
+  tl := Aud.ClientToScreen(ScreenR.TopLeft);
+  MediaForm.SetBounds(tl.X, tl.Y, ScreenR.Right - ScreenR.Left, ScreenR.Bottom - ScreenR.Top);
+  MediaForm.Show;
+  Application.ProcessMessages;
+  Result := MediaForm;
+end;
+
+procedure TShow.StopMedia;
+begin
+  if Player <> nil then
+  begin
+    if Player.Running then Player.Terminate(0);
+    FreeAndNil(Player);
+  end;
+  if MediaForm <> nil then MediaForm.Hide;
+  if MediaFile <> '' then
+  begin
+    DeleteFile(MediaFile);
+    MediaFile := '';
+  end;
+end;
+
+{ the file goes to a temporary place. A video plays inside the show window (mpv or vlc draw into a panel over the place of the
+  video), a sound plays without a window. When neither player is installed, ffplay or the system's player shows it on its own;
+  a click on a sound that plays stops it. }
+procedure TShow.PlayMedia(O: TSlideObject; const ScreenR: TRect);
+var
   fs: TFileStream;
   p: TProcess;
-  i: Integer;
   exe: string;
+  video, was: Boolean;
+  id: string;
 begin
-  fn := IncludeTrailingPathDelimiter(GetTempDir) + 'mkpresent-media-' + IntToStr(GetProcessID) + '.' + MediaExtOfMime(O.ImageMime);
-  fs := TFileStream.Create(fn, fmCreate);
+  was := Player <> nil;
+  StopMedia;
+  if was then Exit;                     { the second click stops what plays }
+  video := IsVideoMime(O.ImageMime);
+  MediaFile := IncludeTrailingPathDelimiter(GetTempDir) + 'mkpresent-media-' + IntToStr(GetProcessID) + '.' + MediaExtOfMime(O.ImageMime);
+  fs := TFileStream.Create(MediaFile, fmCreate);
   try
     if O.ImageData <> '' then fs.WriteBuffer(O.ImageData[1], Length(O.ImageData));
   finally
     fs.Free;
   end;
-  for i := 0 to High(Players) do
-  begin
-    exe := ExeSearch(Players[i], GetEnvironmentVariable('PATH'));
-    if exe = '' then Continue;
-    p := TProcess.Create(nil);
-    try
+  p := TProcess.Create(nil);
+  try
+    p.Options := [poNoConsole];
+    exe := ExeSearch('mpv', GetEnvironmentVariable('PATH'));
+    if exe <> '' then
+    begin
       p.Executable := exe;
-      if Args[i] <> '' then p.Parameters.Add(Args[i]);
-      p.Parameters.Add(fn);
-      p.Options := [poNoConsole];
-      p.Execute;
-    except
+      if video then
+      begin
+        id := IntToStr(NativeWindowId(ShowMediaForm(ScreenR)));
+        p.Parameters.Add('--wid=' + id);
+        p.Parameters.Add('--no-osc');
+        p.Parameters.Add('--no-input-default-bindings');
+        p.Parameters.Add('--no-input-cursor');
+      end
+      else p.Parameters.Add('--no-video');
+      if O.MediaStart > 0 then p.Parameters.Add('--start=' + SecStr(O.MediaStart));
+      if O.MediaEnd > 0 then p.Parameters.Add('--end=' + SecStr(O.MediaEnd));
+      p.Parameters.Add('--really-quiet');
+      p.Parameters.Add(MediaFile);
+    end
+    else
+    begin
+      exe := ExeSearch('vlc', GetEnvironmentVariable('PATH'));
+      if exe <> '' then
+      begin
+        p.Executable := exe;
+        p.Parameters.Add('-I'); p.Parameters.Add('dummy');
+        p.Parameters.Add('--play-and-exit');
+        if O.MediaStart > 0 then p.Parameters.Add('--start-time=' + SecStr(O.MediaStart));
+        if O.MediaEnd > 0 then p.Parameters.Add('--stop-time=' + SecStr(O.MediaEnd));
+        if video then
+        begin
+          id := IntToStr(NativeWindowId(ShowMediaForm(ScreenR)));
+          {$IFDEF MSWINDOWS}
+          p.Parameters.Add('--drawable-hwnd=' + id);
+          {$ELSE}
+          p.Parameters.Add('--drawable-xid=' + id);
+          {$ENDIF}
+          p.Parameters.Add('--no-video-title-show');
+          p.Parameters.Add('--no-mouse-events');
+          p.Parameters.Add('--no-keyboard-events');
+        end
+        else p.Parameters.Add('--no-video');
+        p.Parameters.Add(MediaFile);
+      end
+      else
+      begin
+        { nothing that can draw into the window: a player of its own (it leaves the file behind: it is still read) }
+        exe := ExeSearch('ffplay', GetEnvironmentVariable('PATH'));
+        if exe <> '' then
+        begin
+          p.Executable := exe;
+          p.Parameters.Add('-autoexit');
+          if O.MediaStart > 0 then begin p.Parameters.Add('-ss'); p.Parameters.Add(SecStr(O.MediaStart)); end;
+          if O.MediaEnd > 0 then begin p.Parameters.Add('-t'); p.Parameters.Add(SecStr(O.MediaEnd - O.MediaStart)); end;
+        end
+        else
+        begin
+          exe := ExeSearch('xdg-open', GetEnvironmentVariable('PATH'));
+          p.Executable := exe;
+        end;
+        p.Parameters.Add(MediaFile);
+        MediaFile := '';
+      end;
     end;
+    if p.Executable = '' then begin p.Free; StopMedia; Exit; end;
+    try
+      p.Execute;
+      if MediaFile <> '' then Player := p else p.Free;
+    except
+      p.Free;
+      StopMedia;
+    end;
+  except
     p.Free;
-    Exit;
+    StopMedia;
   end;
 end;
 
