@@ -385,3 +385,10 @@ place, master text styles, presentation defaults) and kept as direct formatting 
 Not read (reported): tables, charts, diagrams, connectors, scaled groups, other picture types, shapes other than rectangles and
 ellipses, layout-only shapes, picture/gradient backgrounds, animations. `tools/pptx2odp in.pptx out.odp|out.pdf` checks it.
 Checked with our own export (test round trip) and two real decks (a 36-slide PowerPoint file and a python-pptx deck).
+
+## Phase 7b: more shapes (built)
+Object kinds `okRoundRect`, `okTriangle`, `okLine`, `okArrow` beside rectangle and ellipse (`ShapeKinds`); Insert menu items for each.
+A line runs from the top left to the bottom right of its box (no flipping yet); an arrow has its head at the end; lines are picked
+within 2.5 mm. ODP: `draw:custom-shape` (round-rectangle, isosceles-triangle, plus `mkp:shape`) and `draw:line` (`mkp:arrow`); PPTX:
+`roundRect`, `triangle`, `<p:cxnSp>` with `prst="line"` and `tailEnd`; PPTX import reads them back (flipped lines are drawn unflipped and reported).
+Still to do in phase 7: tables, media, line flipping/rotation, more preset shapes.

@@ -499,6 +499,13 @@ begin
       Result := '<draw:rect' + x + Geometry(r) + '/>';
     okEllipse:
       Result := '<draw:ellipse' + x + Geometry(r) + '/>';
+    okRoundRect, okTriangle:
+      Result := '<draw:custom-shape' + x + Geometry(r) + ' mkp:shape="' + IfThen(O.Kind = okRoundRect, 'roundrect', 'triangle') +
+        '"><draw:enhanced-geometry draw:type="' + IfThen(O.Kind = okRoundRect, 'round-rectangle', 'isosceles-triangle') +
+        '" svg:viewBox="0 0 21600 21600"/></draw:custom-shape>';
+    okLine, okArrow:
+      Result := '<draw:line' + x + ' svg:x1="' + Mm(r.X) + '" svg:y1="' + Mm(r.Y) + '" svg:x2="' + Mm(r.X + r.W) + '" svg:y2="' + Mm(r.Y + r.H) + '"' +
+        IfThen(O.Kind = okArrow, ' mkp:arrow="1"', '') + '/>';
   end;
 end;
 
@@ -999,6 +1006,35 @@ begin
     Geom;
     if tag = 'draw:rect' then o := TSlideObject.Create(okRect) else o := TSlideObject.Create(okEllipse);
     Look(o);
+    o.HasGeom := True;
+    o.Geom := r;
+    if Slide <> nil then Slide.Objects.Add(o) else Decor.Add(o);
+  end
+  else if tag = 'draw:custom-shape' then
+  begin
+    Geom;
+    desc := ChildEl(el, 'draw:enhanced-geometry');
+    if (Attr(el, 'mkp:shape') = 'roundrect') or (Attr(desc, 'draw:type') = 'round-rectangle') then o := TSlideObject.Create(okRoundRect)
+    else if (Attr(el, 'mkp:shape') = 'triangle') or (Attr(desc, 'draw:type') = 'isosceles-triangle') then o := TSlideObject.Create(okTriangle)
+    else if Attr(desc, 'draw:type') = 'ellipse' then o := TSlideObject.Create(okEllipse)
+    else o := TSlideObject.Create(okRect);
+    Look(o);
+    o.HasGeom := True;
+    o.Geom := r;
+    if Slide <> nil then Slide.Objects.Add(o) else Decor.Add(o);
+  end
+  else if tag = 'draw:line' then
+  begin
+    r := Rect100(0, 0, 0, 0);
+    if ParseMm100(Attr(el, 'svg:x1'), v) then r.X := v;
+    if ParseMm100(Attr(el, 'svg:y1'), v) then r.Y := v;
+    if ParseMm100(Attr(el, 'svg:x2'), v) then r.W := v - r.X;
+    if ParseMm100(Attr(el, 'svg:y2'), v) then r.H := v - r.Y;
+    if r.W < 0 then begin r.X := r.X + r.W; r.W := -r.W; end;
+    if r.H < 0 then begin r.Y := r.Y + r.H; r.H := -r.H; end;
+    if Attr(el, 'mkp:arrow') = '1' then o := TSlideObject.Create(okArrow) else o := TSlideObject.Create(okLine);
+    Look(o);
+    o.HasFill := False;
     o.HasGeom := True;
     o.Geom := r;
     if Slide <> nil then Slide.Objects.Add(o) else Decor.Add(o);

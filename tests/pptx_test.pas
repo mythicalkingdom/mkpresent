@@ -171,6 +171,10 @@ begin
     d.SetText(s.FindPlaceholder('title', 0), 'Shapes', 'Title');
     o := d.AddShape(s, okRect, Rect100(1000, 5000, 5000, 3000));
     o := d.AddShape(s, okEllipse, Rect100(7000, 5000, 3000, 3000));
+    o := d.AddShape(s, okRoundRect, Rect100(1000, 9000, 3000, 1500));
+    o := d.AddShape(s, okTriangle, Rect100(5000, 9000, 3000, 1500));
+    o := d.AddShape(s, okArrow, Rect100(9000, 9000, 3000, 0));
+    o.HasLine := True; o.LineColor := $0000FF; o.LineSlot := -1; o.LineWidth := 100;
     o.HasLine := True; o.LineColor := $FF0000; o.LineSlot := -1; o.LineWidth := 100;
     png := ReadAll('icons/mkpresent-64.png');
     d.AddPicture(s, png, Rect100(12000, 5000, 2000, 2000), 'The icon');
@@ -276,6 +280,14 @@ begin
         Check(d2.Slides[1].Notes.PlainText = 'Say hello.'#10'Thank everyone.', 'import: notes ' + d2.Slides[1].Notes.PlainText);
         Check(d2.Slides[2].Hidden, 'import: hidden slide');
         Check(d2.Slides[2].Objects.Count >= 3, 'import: shapes');
+        k := 0;
+        for i := 0 to d2.Slides[2].Objects.Count - 1 do
+          case TSlideObject(d2.Slides[2].Objects[i]).Kind of
+            okRoundRect: k := k or 1;
+            okTriangle: k := k or 2;
+            okArrow: k := k or 4;
+          end;
+        Check(k = 7, 'import: rounded rectangle, triangle and arrow ' + IntToStr(k));
       end;
     finally
       w.Free;

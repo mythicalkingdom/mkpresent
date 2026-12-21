@@ -25,7 +25,12 @@ const
   DefaultFontName = 'Liberation Sans';
 
 type
-  TObjKind = (okText, okPicture, okRect, okEllipse);
+  TObjKind = (okText, okPicture, okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow);   { a line runs from the top left to the bottom right of its box }
+
+const
+  ShapeKinds = [okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow];
+
+type
   TVAnchor = (vaTop, vaMiddle, vaBottom);
 
   TRect100 = record

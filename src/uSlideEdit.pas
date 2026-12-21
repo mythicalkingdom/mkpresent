@@ -349,16 +349,39 @@ begin
   Result := (X >= R.X) and (X <= R.X + R.W) and (Y >= R.Y) and (Y <= R.Y + R.H);
 end;
 
+{ a point is on a line when it is within 2.5 mm of it }
+function NearLine(const R: TRect100; X, Y: Integer): Boolean;
+var
+  dx, dy, t, d2, px, py: Double;
+begin
+  dx := R.W;
+  dy := R.H;
+  d2 := dx * dx + dy * dy;
+  if d2 = 0 then t := 0 else t := ((X - R.X) * dx + (Y - R.Y) * dy) / d2;
+  t := Max(0, Min(1, t));
+  px := R.X + t * dx - X;
+  py := R.Y + t * dy - Y;
+  Result := px * px + py * py <= 250.0 * 250.0;
+end;
+
 function TDeckEditor.ObjectAt(X, Y: Integer): Integer;
 var
   i: Integer;
   s: TSlide;
+  o: TSlideObject;
 begin
   s := CurrentSlide;
   Result := -1;
   if s = nil then Exit;
   for i := s.Objects.Count - 1 downto 0 do
-    if InRect(FDeck.RectOf(s, TSlideObject(s.Objects[i])), X, Y) then Exit(i);
+  begin
+    o := TSlideObject(s.Objects[i]);
+    if o.Kind in [okLine, okArrow] then
+    begin
+      if NearLine(FDeck.RectOf(s, o), X, Y) then Exit(i);
+    end
+    else if InRect(FDeck.RectOf(s, o), X, Y) then Exit(i);
+  end;
 end;
 
 function TDeckEditor.HandleAt(X, Y, Tol: Integer): THandle;
@@ -770,7 +793,7 @@ begin
   Push;
   for k := 0 to High(FMulti) do
     with TSlideObject(CurrentSlide.Objects[FMulti[k]]) do
-      if Kind in [okRect, okEllipse] then
+      if Kind in ShapeKinds then
       begin
         if Slot >= 0 then Color := FDeck.Theme.Colors[Slot];
         if Fill then

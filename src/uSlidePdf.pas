@@ -190,17 +190,59 @@ end;
 
 procedure TSlideWriter.Shape(O: TSlideObject; const R: TRect100);
 var
-  x, y, w, h, lw: Single;
+  x, y, w, h, lw, ang, hl: Single;
+  p: array[0..2] of TPDFCoord;
+  procedure Pt(i: Integer; ax, ay: Single);
+  begin
+    p[i].X := ax;
+    p[i].Y := ay;
+  end;
+  procedure Tri(Fill, Stroke: Boolean);
+  begin
+    FPage.ResetPath;
+    FPage.MoveTo(p[0].X, p[0].Y);
+    FPage.DrawPolyLine([p[0], p[1], p[2]], lw);
+    FPage.ClosePath;
+    if Fill and Stroke then FPage.FillStrokePath else FPage.StrokePath;
+  end;
 begin
   x := Mm100ToPt(R.X); y := Mm100ToPt(R.Y); w := Mm100ToPt(R.W); h := Mm100ToPt(R.H);
   lw := Mm100ToPt(O.LineWidth);
+  if O.Kind in [okLine, okArrow] then
+  begin
+    if not O.HasLine then Exit;
+    FPage.SetColor(O.LineColor and $FFFFFF, True);
+    if O.Kind = okLine then FPage.DrawLine(x, y, x + w, y + h, lw)
+    else
+    begin
+      ang := ArcTan2(h, w);
+      hl := Max(lw * 5, 12.0);
+      FPage.DrawLine(x, y, x + w - Cos(ang) * hl * 0.8, y + h - Sin(ang) * hl * 0.8, lw);
+      FPage.SetColor(O.LineColor and $FFFFFF, False);
+      Pt(0, x + w, y + h);
+      Pt(1, x + w - Cos(ang) * hl + Sin(ang) * hl * 0.45, y + h - Sin(ang) * hl - Cos(ang) * hl * 0.45);
+      Pt(2, x + w - Cos(ang) * hl - Sin(ang) * hl * 0.45, y + h - Sin(ang) * hl + Cos(ang) * hl * 0.45);
+      Tri(True, True);
+    end;
+    Exit;
+  end;
   if O.HasFill then FPage.SetColor(O.FillColor and $FFFFFF, False);
-  if O.HasLine then FPage.SetColor(O.LineColor and $FFFFFF, True);
+  if O.HasLine then FPage.SetColor(O.LineColor and $FFFFFF, True)
+  else if O.HasFill then FPage.SetColor(O.FillColor and $FFFFFF, True);
   if not (O.HasFill or O.HasLine) then Exit;
-  if O.Kind = okRect then
-    FPage.DrawRect(x, y + h, w, h, lw, O.HasFill, O.HasLine)
+  case O.Kind of
+    okRect: FPage.DrawRect(x, y + h, w, h, lw, O.HasFill, O.HasLine);
+    okRoundRect: FPage.DrawRoundedRect(x, y + h, w, h, Min(w, h) * 0.16667, lw, O.HasFill, O.HasLine);
+    okTriangle:
+      begin
+        Pt(0, x + w / 2, y);
+        Pt(1, x + w, y + h);
+        Pt(2, x, y + h);
+        Tri(O.HasFill, True);
+      end;
   else
     FPage.DrawEllipse(x + w / 2, y + h / 2, w, h, lw, O.HasFill, O.HasLine);
+  end;
 end;
 
 procedure TSlideWriter.Pic(O: TSlideObject; const R: TRect100);
@@ -220,7 +262,7 @@ begin
   case O.Kind of
     okText: Frame(O, r, Deck);
     okPicture: Pic(O, r);
-    okRect, okEllipse: Shape(O, r);
+    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow: Shape(O, r);
   end;
 end;
 

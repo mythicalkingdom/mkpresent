@@ -886,7 +886,25 @@ begin
     else if n.NodeName = 'p:graphicFrame' then
       Warn('Tables, charts and diagrams are not imported.')
     else if n.NodeName = 'p:cxnSp' then
-      Warn('Connector lines are not imported.')
+    begin
+      sppr := El(n, 'p:spPr');
+      lnN := El(sppr, 'a:ln');
+      prst := At(El(sppr, 'a:prstGeom'), 'prst');
+      if ((prst = 'line') or (prst = 'straightConnector1')) and GeomOf(n, nil, nil, Dx, Dy, r) and (lnN <> nil) and (El(lnN, 'a:solidFill') <> nil) then
+      begin
+        if (El(lnN, 'a:tailEnd') <> nil) and (At(El(lnN, 'a:tailEnd'), 'type') <> 'none') then o := TSlideObject.Create(okArrow)
+        else o := TSlideObject.Create(okLine);
+        c := ReadColor(El(lnN, 'a:solidFill'));
+        o.HasGeom := True; o.Geom := r;
+        o.HasFill := False;
+        o.HasLine := True; o.LineColor := c.RGB; o.LineSlot := c.Slot;
+        o.LineWidth := Max(10, EmuTo100(AtInt(lnN, 'w', 12700)));
+        if (At(El(sppr, 'a:xfrm'), 'flipH') = '1') or (At(El(sppr, 'a:xfrm'), 'flipV') = '1') then
+          Warn('Lines that run from bottom left to top right are drawn from top left to bottom right.');
+        if S <> nil then S.Objects.Add(o) else Decor.Add(o);
+      end
+      else Warn('Connectors other than straight lines are not imported.');
+    end
     else if n.NodeName = 'p:pic' then
     begin
       blip := El(El(n, 'p:blipFill'), 'a:blip');
@@ -951,10 +969,13 @@ begin
       end;
       if (not isPh) and (not hasText) then
       begin
-        if prst = 'ellipse' then o := TSlideObject.Create(okEllipse) else
+        if prst = 'ellipse' then o := TSlideObject.Create(okEllipse)
+        else if prst = 'roundRect' then o := TSlideObject.Create(okRoundRect)
+        else if prst = 'triangle' then o := TSlideObject.Create(okTriangle)
+        else
         begin
           o := TSlideObject.Create(okRect);
-          if (prst <> '') and (prst <> 'rect') then Warn('Shapes other than rectangles and ellipses are drawn as rectangles.');
+          if (prst <> '') and (prst <> 'rect') then Warn('Shapes other than rectangles, rounded rectangles, ellipses and triangles are drawn as rectangles.');
         end;
         o.HasGeom := True; o.Geom := r;
       end

@@ -206,6 +206,8 @@ var
   x1, y1, x2, y2, lw: Integer;
   fl: TFrameLayout;
   pic, sc: TBGRABitmap;
+  rad, ang, hl: Double;
+  pts: array of TPointF;
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   x1 := OX + Round(r.X * Scale);
@@ -236,18 +238,52 @@ begin
           end;
         end;
       end;
-    okRect, okEllipse:
+    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow:
       begin
         lw := Max(1, Round(O.LineWidth * Scale));
-        if O.Kind = okRect then
-        begin
-          if O.HasFill then B.FillRect(x1, y1, x2, y2, Pix(O.FillColor), dmDrawWithTransparency);
-          if O.HasLine then B.RectangleAntialias(x1, y1, x2, y2, Pix(O.LineColor), lw);
-        end
-        else
-        begin
-          if O.HasFill then B.FillEllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.FillColor));
-          if O.HasLine then B.EllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.LineColor), lw);
+        case O.Kind of
+          okRect:
+            begin
+              if O.HasFill then B.FillRect(x1, y1, x2, y2, Pix(O.FillColor), dmDrawWithTransparency);
+              if O.HasLine then B.RectangleAntialias(x1, y1, x2, y2, Pix(O.LineColor), lw);
+            end;
+          okEllipse:
+            begin
+              if O.HasFill then B.FillEllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.FillColor));
+              if O.HasLine then B.EllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.LineColor), lw);
+            end;
+          okRoundRect:
+            begin
+              rad := Min(x2 - x1, y2 - y1) * 0.16667;
+              if O.HasFill then B.FillRoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.FillColor));
+              if O.HasLine then B.RoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.LineColor), lw);
+            end;
+          okTriangle:
+            begin
+              SetLength(pts, 3);
+              pts[0] := PointF((x1 + x2) / 2, y1);
+              pts[1] := PointF(x2, y2);
+              pts[2] := PointF(x1, y2);
+              if O.HasFill then B.FillPolyAntialias(pts, Pix(O.FillColor));
+              if O.HasLine then B.DrawPolygonAntialias(pts, Pix(O.LineColor), lw);
+            end;
+          okLine, okArrow:
+            if O.HasLine then
+            begin
+              if O.Kind = okArrow then
+              begin
+                { stop the shaft at the base of the head }
+                ang := ArcTan2(y2 - y1, x2 - x1);
+                hl := Max(lw * 5, 10.0);
+                B.DrawLineAntialias(x1, y1, x2 - Cos(ang) * hl * 0.8, y2 - Sin(ang) * hl * 0.8, Pix(O.LineColor), lw);
+                SetLength(pts, 3);
+                pts[0] := PointF(x2, y2);
+                pts[1] := PointF(x2 - Cos(ang) * hl + Sin(ang) * hl * 0.45, y2 - Sin(ang) * hl - Cos(ang) * hl * 0.45);
+                pts[2] := PointF(x2 - Cos(ang) * hl - Sin(ang) * hl * 0.45, y2 - Sin(ang) * hl + Cos(ang) * hl * 0.45);
+                B.FillPolyAntialias(pts, Pix(O.LineColor));
+              end
+              else B.DrawLineAntialias(x1, y1, x2, y2, Pix(O.LineColor), lw);
+            end;
         end;
       end;
   end;

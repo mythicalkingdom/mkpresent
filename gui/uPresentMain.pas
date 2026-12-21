@@ -18,7 +18,7 @@ type
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
-    cmTextBox, cmRect, cmEllipse, cmPicture,
+    cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow, cmPicture,
     cmFront, cmBack, cmForward, cmBackward, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
@@ -387,6 +387,10 @@ begin
   Item('Text Box', cmTextBox);
   Item('Rectangle', cmRect);
   Item('Ellipse', cmEllipse);
+  Item('Rounded Rectangle', cmRoundRect);
+  Item('Triangle', cmTriangle);
+  Item('Line', cmLine);
+  Item('Arrow', cmArrow);
   Item('Picture...', cmPicture);
   FMenu.AddSep;
   Item('Header and Footer...', cmHeaderFooter);
@@ -958,13 +962,20 @@ begin
         UpdateAll;
         FCanvas.BeginEdit(False);
       end;
-    cmRect, cmEllipse:
+    cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow:
       begin
         FCanvas.EndEdit;
-        if Cmd = cmRect then i := Ord(okRect) else i := Ord(okEllipse);
-        with ed.AddShape(TObjKind(i), Rect100(t.Deck.Width div 3, t.Deck.Height div 3, t.Deck.Width div 3, t.Deck.Height div 3)) do
+        case Cmd of
+          cmRect: i := Ord(okRect);
+          cmEllipse: i := Ord(okEllipse);
+          cmRoundRect: i := Ord(okRoundRect);
+          cmTriangle: i := Ord(okTriangle);
+          cmLine: i := Ord(okLine);
+        else i := Ord(okArrow);
+        end;
+        with ed.AddShape(TObjKind(i), Rect100(t.Deck.Width div 3, t.Deck.Height div 3, t.Deck.Width div 3, IfThen(Cmd in [cmLine, cmArrow], 0, t.Deck.Height div 3))) do
         begin
-          HasFill := True;
+          HasFill := not (TObjKind(i) in [okLine, okArrow]);
           FillColor := t.Deck.Theme.Colors[3];
           FillSlot := 3;
           HasLine := True;
@@ -1094,7 +1105,7 @@ begin
         cc.None := False;
         cc.Slot := -1;
         cc.Color := $FFFFFF;
-        if (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind in [okRect, okEllipse]) then
+        if (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind in ShapeKinds) then
           if Cmd = cmShapeFill then
           begin
             cc.Slot := ed.SelectedObject.FillSlot;

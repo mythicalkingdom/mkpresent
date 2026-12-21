@@ -637,8 +637,8 @@ end;
 function TPptx.ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObject; InMaster: Boolean): string;
 var
   r: TRect100;
-  id, nm, rid, media: string;
-  sp, sc: Double;
+  id, nm, rid, media, ptag: string;
+  sc: Double;
   isPh, hasPos: Boolean;
 begin
   if InMaster or (S = nil) then r := O.Geom else r := FDeck.RectOf(S, O);
@@ -661,11 +661,26 @@ begin
         if O.HasLine then Result := Result + LineXml(O);
         Result := Result + '</p:spPr></p:pic>';
       end;
-    okRect, okEllipse:
+    okLine, okArrow:
       begin
-        if O.Kind = okRect then sp := 0 else sp := 1;
+        Result := '<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>' + XfrmXml(r) +
+          '<a:prstGeom prst="line"><a:avLst/></a:prstGeom>';
+        if O.HasLine then
+          Result := Result + '<a:ln w="' + IntToStr(Max(1, Emu(O.LineWidth))) + '">' + ColorXml(O.LineColor, O.LineSlot) +
+            IfThen(O.Kind = okArrow, '<a:tailEnd type="triangle"/>', '') + '</a:ln>'
+        else Result := Result + '<a:ln><a:noFill/></a:ln>';
+        Result := Result + '</p:spPr></p:cxnSp>';
+      end;
+    okRect, okEllipse, okRoundRect, okTriangle:
+      begin
+        case O.Kind of
+          okEllipse: ptag := 'ellipse';
+          okRoundRect: ptag := 'roundRect';
+          okTriangle: ptag := 'triangle';
+        else ptag := 'rect';
+        end;
         Result := '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>' + XfrmXml(r) +
-          '<a:prstGeom prst="' + IfThen(sp = 1, 'ellipse', 'rect') + '"><a:avLst/></a:prstGeom>' + FillXml(O) + LineXml(O) + '</p:spPr>' +
+          '<a:prstGeom prst="' + ptag + '"><a:avLst/></a:prstGeom>' + FillXml(O) + LineXml(O) + '</p:spPr>' +
           '<p:txBody><a:bodyPr rtlCol="0" anchor="ctr"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>';
       end;
     okText:
