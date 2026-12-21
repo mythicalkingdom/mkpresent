@@ -21,7 +21,7 @@ procedure SavePptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia, uTable, uShapes;
+uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia, uTable, uShapes, uRotate;
 
 type
   TPart = record
@@ -80,7 +80,7 @@ type
     { shapes }
     function FillXml(O: TSlideObject): string;
     function LineXml(O: TSlideObject): string;
-    function XfrmXml(const R: TRect100): string;
+    function XfrmXml(const R: TRect100; Rot: Integer = 0): string;
     function CellXml(C: TSlideObject; M: TMaster; const TcAttrs: string): string;
     function SectionsXml: string;
     function ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObject; InMaster: Boolean): string;
@@ -609,9 +609,9 @@ begin
   else Result := '<a:ln><a:noFill/></a:ln>';
 end;
 
-function TPptx.XfrmXml(const R: TRect100): string;
+function TPptx.XfrmXml(const R: TRect100; Rot: Integer): string;
 begin
-  Result := '<a:xfrm><a:off x="' + IntToStr(Emu(R.X)) + '" y="' + IntToStr(Emu(R.Y)) + '"/><a:ext cx="' + IntToStr(Emu(Max(R.W, 1))) +
+  Result := '<a:xfrm' + IfThen(Rot <> 0, ' rot="' + IntToStr(NormAngle(Rot) * 60000) + '"', '') + '><a:off x="' + IntToStr(Emu(R.X)) + '" y="' + IntToStr(Emu(R.Y)) + '"/><a:ext cx="' + IntToStr(Emu(Max(R.W, 1))) +
     '" cy="' + IntToStr(Emu(Max(R.H, 1))) + '"/></a:xfrm>';
 end;
 
@@ -721,7 +721,7 @@ begin
         Result := '<p:pic><p:nvPicPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '" descr="' + EscA(O.Alt) + '"/>' +
           '<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>' +
           '<p:blipFill><a:blip r:embed="' + rid + '"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
-          '<p:spPr>' + XfrmXml(r) + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+          '<p:spPr>' + XfrmXml(r, O.Rotation) + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
         if O.HasLine then Result := Result + LineXml(O);
         Result := Result + '</p:spPr></p:pic>';
       end;
@@ -798,7 +798,7 @@ begin
           okTriangle, okDiamond, okRightArrow, okStar, okCross: ptag := ShapePrst(O.Kind);
         else ptag := 'rect';
         end;
-        Result := '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>' + XfrmXml(r) +
+        Result := '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>' + XfrmXml(r, O.Rotation) +
           '<a:prstGeom prst="' + ptag + '"><a:avLst/></a:prstGeom>' + FillXml(O) + LineXml(O) + '</p:spPr>' +
           '<p:txBody><a:bodyPr rtlCol="0" anchor="ctr"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>';
       end;

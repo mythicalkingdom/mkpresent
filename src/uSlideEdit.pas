@@ -11,13 +11,13 @@ unit uSlideEdit;
 
 interface
 
-uses Classes, SysUtils, Contnrs, uSlide;
+uses Classes, SysUtils, Contnrs, uSlide, uRotate;
 
 type
   TAlignMode = (amLeft, amCenter, amRight, amTop, amMiddle, amBottom);
   TTableOp = (toRowAbove, toRowBelow, toColLeft, toColRight, toDelRow, toDelCol, toMergeRight, toMergeDown, toSplit);
 
-  THandle = (hdNone, hdBody, hdNW, hdN, hdNE, hdE, hdSE, hdS, hdSW, hdW);
+  THandle = (hdNone, hdBody, hdNW, hdN, hdNE, hdE, hdSE, hdS, hdSW, hdW, hdRotate);
 
   TGuide = record
     Vertical: Boolean;         { a vertical line at X = Pos, else a horizontal line at Y = Pos }
@@ -79,7 +79,15 @@ type
 
     { points }
     function ObjectAt(X, Y: Integer): Integer;
-    function HandleAt(X, Y, Tol: Integer): THandle;
+    { RotDist: how far above the box the rotation handle of a single shape or picture is (0: no handle) }
+    function HandleAt(X, Y, Tol: Integer; RotDist: Integer = 0): THandle;
+    { the single selected object when it can be rotated }
+    function RotatableSelected: TSlideObject;
+    { a resize of a turned object: the handle's move is taken in the object's own axes and the opposite side stays where it is }
+    function ResizeTurned(const Start: TRect100; H: THandle; DX, DY, Rot: Integer): TRect100;
+    { turn the selected shapes and pictures: by Deg more, or to Deg; the angle of a drag is set without an undo step of its own }
+    procedure RotateSelected(Deg: Integer; Relative: Boolean);
+    procedure SetRotation(Deg: Integer);
     { the rectangle a drag gives: Start moved or resized by (DX, DY); Snap uses the slide and the other objects }
     function MoveResize(const Start: TRect100; H: THandle; DX, DY: Integer; Snap: Boolean): TRect100;
     procedure SetRect(O: TSlideObject; const R: TRect100);
@@ -384,6 +392,8 @@ end;
 
 function TDeckEditor.ObjectAt(X, Y: Integer): Integer;
 var
+  px, py: Double;
+  rr: TRect100;
   i: Integer;
   s: TSlide;
   o: TSlideObject;
@@ -398,14 +408,28 @@ begin
     begin
       if NearLine(FDeck.RectOf(s, o), X, Y) then Exit(i);
     end
+    else if (o.Rotation <> 0) and Rotatable(o) then
+    begin
+      rr := FDeck.RectOf(s, o);
+      RotatePoint(rr.X + rr.W / 2, rr.Y + rr.H / 2, -o.Rotation, X, Y, px, py);
+      if InRect(rr, Round(px), Round(py)) then Exit(i);
+    end
     else if InRect(FDeck.RectOf(s, o), X, Y) then Exit(i);
   end;
 end;
 
-function TDeckEditor.HandleAt(X, Y, Tol: Integer): THandle;
+function TDeckEditor.RotatableSelected: TSlideObject;
+begin
+  Result := SelectedObject;
+  if (Result <> nil) and not Rotatable(Result) then Result := nil;
+end;
+
+function TDeckEditor.HandleAt(X, Y, Tol: Integer; RotDist: Integer): THandle;
 var
   r: TRect100;
   l, c, rt, t, m, b: Boolean;
+  ro: TSlideObject;
+  px, py: Double;
 
   function Near(a, b: Integer): Boolean;
   begin
@@ -416,6 +440,15 @@ begin
   Result := hdNone;
   if SelCount = 0 then Exit;
   r := RectOfSelected;
+  ro := RotatableSelected;
+  if ro <> nil then
+  begin
+    { the handles lie on the turned box: the point is taken back into the box's own axes }
+    RotatePoint(r.X + r.W / 2, r.Y + r.H / 2, -ro.Rotation, X, Y, px, py);
+    X := Round(px);
+    Y := Round(py);
+    if (RotDist > 0) and Near(X, r.X + r.W div 2) and Near(Y, r.Y - RotDist) then Exit(hdRotate);
+  end;
   l := Near(X, r.X);
   rt := Near(X, r.X + r.W);
   c := Near(X, r.X + r.W div 2);
@@ -646,6 +679,49 @@ begin
     o.HasGeom := True;
     o.Geom := r;
   end;
+  Changed;
+end;
+
+function TDeckEditor.ResizeTurned(const Start: TRect100; H: THandle; DX, DY, Rot: Integer): TRect100;
+var
+  ldx, ldy, cx, cy, ncx, ncy, wx, wy: Double;
+  r: TRect100;
+begin
+  RotatePoint(0, 0, -Rot, DX, DY, ldx, ldy);
+  r := MoveResize(Start, H, Round(ldx), Round(ldy), False);
+  cx := Start.X + Start.W / 2;
+  cy := Start.Y + Start.H / 2;
+  ncx := r.X + r.W / 2;
+  ncy := r.Y + r.H / 2;
+  { the new middle, in the slide: the shift of the middle in the box's axes, turned }
+  RotatePoint(0, 0, Rot, ncx - cx, ncy - cy, wx, wy);
+  r.X := Round(cx + wx - r.W / 2);
+  r.Y := Round(cy + wy - r.H / 2);
+  Result := r;
+end;
+
+procedure TDeckEditor.RotateSelected(Deg: Integer; Relative: Boolean);
+var
+  k: Integer;
+  o: TSlideObject;
+begin
+  Push;
+  for k := 0 to High(FMulti) do
+  begin
+    o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+    if not Rotatable(o) then Continue;
+    if Relative then o.Rotation := NormAngle(o.Rotation + Deg) else o.Rotation := NormAngle(Deg);
+  end;
+  Changed;
+end;
+
+procedure TDeckEditor.SetRotation(Deg: Integer);
+var
+  o: TSlideObject;
+begin
+  o := RotatableSelected;
+  if o = nil then Exit;
+  o.Rotation := NormAngle(Deg);
   Changed;
 end;
 

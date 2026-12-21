@@ -42,6 +42,8 @@ test:
 	build/test/link_test
 	$(FPC) -obuild/test/shape_test tests/shape_test.pas
 	build/test/shape_test
+	$(FPC) -obuild/test/rotate_test tests/rotate_test.pas
+	build/test/rotate_test
 
 gui:
 	mkdir -p build

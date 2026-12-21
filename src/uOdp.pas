@@ -25,7 +25,7 @@ procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil)
 
 implementation
 
-uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia, uShapes;
+uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia, uShapes, uRotate;
 
 const
   MIME = 'application/vnd.oasis.opendocument.presentation';
@@ -415,6 +415,7 @@ type
     function CellStyle(C: TSlideObject): string;
     function PicName(O: TSlideObject): string;
     function Geometry(const R: TRect100): string;
+    function GeometryRot(const R: TRect100; O: TSlideObject): string;
     function ObjectXml(S: TSlide; O: TSlideObject; InMaster: Boolean): string;
     function MasterPages(Fonts: string): string;
     function PagesXml: string;
@@ -491,6 +492,26 @@ begin
   Result := 'Pictures/img' + IntToStr(k + 1) + '.' + ImageExt(O.ImageMime);
 end;
 
+function DotFs: TFormatSettings;
+begin
+  Result := DefaultFormatSettings;
+  Result.DecimalSeparator := '.';
+end;
+
+{ a turned shape or picture: size and draw:transform = rotate (the angle in radians, counter-clockwise as ODF has it) and translate
+  (the corner of the box, before it is turned about the origin of the slide) }
+function TSaver.GeometryRot(const R: TRect100; O: TSlideObject): string;
+var
+  tx, ty: Double;
+begin
+  if (O.Rotation = 0) or not Rotatable(O) then Exit(Geometry(R));
+  { the box turned about its own top left corner, then moved: the middle of the turned box is where it should be }
+  RotatePoint(0, 0, O.Rotation, R.W / 2, R.H / 2, tx, ty);
+  Result := ' svg:width="' + Mm(R.W) + '" svg:height="' + Mm(R.H) + '" draw:transform="rotate (' +
+    FormatFloat('0.#####', -O.Rotation * Pi / 180, DotFs) + ') translate (' + Mm(Round(R.X + R.W / 2 - tx)) + ' ' +
+    Mm(Round(R.Y + R.H / 2 - ty)) + ')"';
+end;
+
 function TSaver.Geometry(const R: TRect100): string;
 begin
   Result := ' svg:x="' + Mm(R.X) + '" svg:y="' + Mm(R.Y) + '" svg:width="' + Mm(R.W) + '" svg:height="' + Mm(R.H) + '"';
@@ -550,19 +571,19 @@ begin
         '" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="' + O.ImageMime + '"/>' +
         '<svg:desc>' + XmlEsc(O.Alt, False) + '</svg:desc></draw:frame>';
     okPicture:
-      Result := '<draw:frame' + x + Geometry(r) + '><draw:image xlink:href="' + PicName(O) +
+      Result := '<draw:frame' + x + GeometryRot(r, O) + '><draw:image xlink:href="' + PicName(O) +
         '" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>' +
         '<svg:desc>' + XmlEsc(O.Alt, False) + '</svg:desc></draw:frame>';
     okRect:
-      Result := '<draw:rect' + x + Geometry(r) + '/>';
+      Result := '<draw:rect' + x + GeometryRot(r, O) + '/>';
     okEllipse:
-      Result := '<draw:ellipse' + x + Geometry(r) + '/>';
+      Result := '<draw:ellipse' + x + GeometryRot(r, O) + '/>';
     okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross:
       if O.Kind = okRoundRect then
-        Result := '<draw:custom-shape' + x + Geometry(r) + ' mkp:shape="roundrect"><draw:enhanced-geometry draw:type="round-rectangle" ' +
+        Result := '<draw:custom-shape' + x + GeometryRot(r, O) + ' mkp:shape="roundrect"><draw:enhanced-geometry draw:type="round-rectangle" ' +
           'svg:viewBox="0 0 21600 21600"/></draw:custom-shape>'
       else
-        Result := '<draw:custom-shape' + x + Geometry(r) + ' mkp:shape="' + ShapeName(O.Kind) + '"><draw:enhanced-geometry draw:type="' +
+        Result := '<draw:custom-shape' + x + GeometryRot(r, O) + ' mkp:shape="' + ShapeName(O.Kind) + '"><draw:enhanced-geometry draw:type="' +
           ShapeOdpType(O.Kind) + '" svg:viewBox="0 0 21600 21600"/></draw:custom-shape>';
     okLine, okArrow:
       Result := '<draw:line' + x + ' svg:x1="' + Mm(IfThen(O.FlipH, r.X + r.W, r.X)) + '" svg:y1="' + Mm(IfThen(O.FlipV, r.Y + r.H, r.Y)) +
@@ -1124,6 +1145,55 @@ var
   desc: TDOMNode;
   fh, fv: Boolean;
   pk: TObjKind;
+  rotdeg: Integer;
+
+  { draw:transform: rotate (radians, counter-clockwise) and translate; r holds the size, and gets the place of the unturned box }
+  procedure ApplyTransform;
+  var
+    tr, num: string;
+    p, q, k: Integer;
+    a, tx, ty, cx, cy: Double;
+    parts: TStringList;
+    v: Integer;
+  begin
+    rotdeg := 0;
+    tr := Attr(el, 'draw:transform');
+    p := Pos('rotate', tr);
+    if (tr = '') or (p = 0) then Exit;
+    q := PosEx('(', tr, p);
+    k := PosEx(')', tr, q);
+    if (q = 0) or (k = 0) then Exit;
+    num := Trim(Copy(tr, q + 1, k - q - 1));
+    a := StrToFloatDef(num, 0, DotFs);
+    tx := 0; ty := 0;
+    p := Pos('translate', tr);
+    if p > 0 then
+    begin
+      q := PosEx('(', tr, p);
+      k := PosEx(')', tr, q);
+      parts := TStringList.Create;
+      try
+        parts.Delimiter := ' ';
+        parts.StrictDelimiter := True;
+        parts.DelimitedText := Trim(StringReplace(Copy(tr, q + 1, k - q - 1), ',', ' ', [rfReplaceAll]));
+        for k := parts.Count - 1 downto 0 do if parts[k] = '' then parts.Delete(k);
+        if (parts.Count >= 2) then
+        begin
+          if ParseMm100(parts[0], v) then tx := v;
+          if ParseMm100(parts[1], v) then ty := v;
+        end;
+      finally
+        parts.Free;
+      end;
+    end;
+    { the box is turned (clockwise by -a) about its own corner and then shifted by the translation: that is where its middle ends up }
+    RotatePoint(0, 0, -a * 180 / Pi, r.W / 2, r.H / 2, cx, cy);
+    cx := cx + tx;
+    cy := cy + ty;
+    rotdeg := NormAngle(Round(-a * 180 / Pi));
+    r.X := Round(cx - r.W / 2);
+    r.Y := Round(cy - r.H / 2);
+  end;
 
   procedure Geom;
   var
@@ -1134,10 +1204,12 @@ var
     if ParseMm100(Attr(el, 'svg:y'), t) then r.Y := t;
     if ParseMm100(Attr(el, 'svg:width'), t) then r.W := t;
     if ParseMm100(Attr(el, 'svg:height'), t) then r.H := t;
+    ApplyTransform;
   end;
 
   procedure Look(O: TSlideObject);
   begin
+    if Rotatable(O) then O.Rotation := rotdeg;
     gp := Props(Attr(el, 'draw:style-name'), 'style:graphic-properties');
     if gp = nil then Exit;
     O.HasFill := Attr(gp, 'draw:fill') = 'solid';
@@ -1152,6 +1224,7 @@ var
   end;
 
 begin
+  rotdeg := 0;
   tag := TagOf(el);
   st := Attr(el, 'draw:style-name');
   if tag = 'draw:frame' then

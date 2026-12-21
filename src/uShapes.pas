@@ -14,6 +14,8 @@ type
   TPoly = array of TPolyPt;
 
 function IsPolyKind(K: TObjKind): Boolean;
+{ the outline of any closed shape (a rectangle, an ellipse and a rounded rectangle too) as corners, in a box from (0, 0) to (W, H) }
+function ShapeOutline(K: TObjKind; W, H: Double): TPoly;
 function ShapePoly(K: TObjKind; W, H: Double): TPoly;       { corners, in a box from (0, 0) to (W, H) }
 function ShapeName(K: TObjKind): string;                    { the name in ODP (mkp:shape) }
 function ShapeKindOfName(const N: string; out K: TObjKind): Boolean;
@@ -78,6 +80,58 @@ end;
 function ShapeKindOfOdpType(const N: string; out K: TObjKind): Boolean;
 begin
   Result := Find(Types, N, K);
+end;
+
+function ShapeOutline(K: TObjKind; W, H: Double): TPoly;
+const
+  Steps = 10;
+var
+  i, c, n: Integer;
+  rad, a, cx, cy: Double;
+begin
+  case K of
+    okEllipse:
+      begin
+        SetLength(Result, 72);
+        for i := 0 to 71 do
+        begin
+          Result[i].X := W / 2 + W / 2 * Cos(i * Pi / 36);
+          Result[i].Y := H / 2 + H / 2 * Sin(i * Pi / 36);
+        end;
+      end;
+    okRoundRect:
+      begin
+        rad := Min(W, H) * 0.16667;
+        SetLength(Result, 4 * (Steps + 1));
+        n := 0;
+        for c := 0 to 3 do
+        begin
+          case c of
+            0: begin cx := W - rad; cy := rad; end;
+            1: begin cx := W - rad; cy := H - rad; end;
+            2: begin cx := rad; cy := H - rad; end;
+          else begin cx := rad; cy := rad; end;
+          end;
+          for i := 0 to Steps do
+          begin
+            a := (c * 90 - 90 + i * 90 / Steps) * Pi / 180;
+            Result[n].X := cx + rad * Cos(a);
+            Result[n].Y := cy + rad * Sin(a);
+            Inc(n);
+          end;
+        end;
+      end;
+    okRect:
+      begin
+        SetLength(Result, 4);
+        Result[0].X := 0; Result[0].Y := 0;
+        Result[1].X := W; Result[1].Y := 0;
+        Result[2].X := W; Result[2].Y := H;
+        Result[3].X := 0; Result[3].Y := H;
+      end;
+  else
+    Result := ShapePoly(K, W, H);
+  end;
 end;
 
 function ShapePoly(K: TObjKind; W, H: Double): TPoly;

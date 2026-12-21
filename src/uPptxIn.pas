@@ -19,7 +19,7 @@ procedure LoadPptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia, uShapes;
+uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia, uShapes, uRotate;
 
 const
   NoVal = -2147483647;
@@ -1099,6 +1099,7 @@ begin
           if Copy(data, 2, 3) = 'PNG' then o.ImageMime := 'image/png' else o.ImageMime := 'image/jpeg';
           Decor.Add(o);
         end;
+        o.Rotation := NormAngle(Round(AtInt(El(El(n, 'p:spPr'), 'a:xfrm'), 'rot', 0) / 60000));
       end
       else Warn('A picture that is not a PNG or a JPEG file was left out.');
     end
@@ -1167,6 +1168,7 @@ begin
           if (prst <> '') and (prst <> 'rect') then Warn('Shapes other than rectangles, rounded rectangles, ellipses, triangles, diamonds, block arrows, stars and crosses are drawn as rectangles.');
         end;
         o.HasGeom := True; o.Geom := r;
+        o.Rotation := NormAngle(Round(AtInt(El(El(n, 'p:spPr'), 'a:xfrm'), 'rot', 0) / 60000));
       end
       else
       begin

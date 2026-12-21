@@ -9,7 +9,7 @@ unit uSlidePdf;
 
 interface
 
-uses SysUtils, Classes, uRich, uLayout, uSlide, uFontMeasure, uMedia, uShapes;
+uses SysUtils, Classes, uRich, uLayout, uSlide, uFontMeasure, uMedia, uShapes, uRotate, uRotImage, FPReadPNG;
 
 type
   ESlidePdfError = EFontError;
@@ -23,7 +23,7 @@ procedure ExportDeckPdf(Deck: TDeck; const FileName: string; const Opt: TSlidePd
 
 implementation
 
-uses Math, fppdf, fpttf, FPImage, FPReadPNG, FPReadJPEG, uAutofit;
+uses Math, fppdf, fpttf, FPImage, FPReadJPEG, uAutofit;
 
 const
   PxToPt = 0.75;          { layout pixels are 1/96 inch, PDF points are 1/72 inch }
@@ -42,6 +42,7 @@ type
     procedure Lines(const Arr: TLineArray; ox, oy: Integer);
     procedure Frame(O: TSlideObject; const R: TRect100; Deck: TDeck);
     procedure Shape(O: TSlideObject; const R: TRect100);
+    function RotatedPdfImage(O: TSlideObject; const R: TRect100; out BW, BH: Double): Integer;
     procedure Pic(O: TSlideObject; const R: TRect100);
     procedure Obj(Deck: TDeck; S: TSlide; O: TSlideObject);
   public
@@ -195,6 +196,7 @@ var
   pc: array of TPDFCoord;
   poly: TPoly;
   k: Integer;
+  tx, ty: Double;
   procedure Pt(i: Integer; ax, ay: Single);
   begin
     p[i].X := ax;
@@ -235,6 +237,24 @@ begin
   if O.HasLine then FPage.SetColor(O.LineColor and $FFFFFF, True)
   else if O.HasFill then FPage.SetColor(O.FillColor and $FFFFFF, True);
   if not (O.HasFill or O.HasLine) then Exit;
+  if (O.Rotation <> 0) and Rotatable(O) then
+  begin
+    { a turned shape: its outline as corners, turned around the middle }
+    poly := ShapeOutline(O.Kind, w, h);
+    SetLength(pc, Length(poly));
+    for k := 0 to High(poly) do
+    begin
+      RotatePoint(w / 2, h / 2, O.Rotation, poly[k].X, poly[k].Y, tx, ty);
+      pc[k].X := x + tx;
+      pc[k].Y := y + ty;
+    end;
+    FPage.ResetPath;
+    FPage.MoveTo(pc[0].X, pc[0].Y);
+    FPage.DrawPolyLine(pc, lw);
+    FPage.ClosePath;
+    if O.HasFill then FPage.FillStrokePath else FPage.StrokePath;
+    Exit;
+  end;
   case O.Kind of
     okRect: FPage.DrawRect(x, y + h, w, h, lw, O.HasFill, O.HasLine);
     okRoundRect: FPage.DrawRoundedRect(x, y + h, w, h, Min(w, h) * 0.16667, lw, O.HasFill, O.HasLine);
@@ -254,10 +274,50 @@ begin
   end;
 end;
 
+{ the turned picture as a PDF picture of its own (the box that holds it is BW x BH) }
+function TSlideWriter.RotatedPdfImage(O: TSlideObject; const R: TRect100; out BW, BH: Double): Integer;
+var
+  key: string;
+  k: Integer;
+  png: RawByteString;
+  ms: TMemoryStream;
+begin
+  key := 'r' + IntToStr(PtrUInt(O)) + '/' + IntToStr(O.Rotation) + '/' + IntToStr(R.W) + 'x' + IntToStr(R.H);
+  BW := R.W; BH := R.H;
+  png := RotatePicture(O.ImageData, O.ImageMime = 'image/png', R.W, R.H, O.Rotation, BW, BH);
+  k := FImgCache.IndexOf(key);
+  if k >= 0 then Exit(PtrInt(FImgCache.Objects[k]));
+  Result := -1;
+  if png <> '' then
+  begin
+    ms := TMemoryStream.Create;
+    try
+      ms.WriteBuffer(png[1], Length(png));
+      ms.Position := 0;
+      try
+        Result := FPdf.Images.AddFromStream(ms, TFPReaderPNG, False);
+      except
+        Result := -1;
+      end;
+    finally
+      ms.Free;
+    end;
+  end;
+  FImgCache.AddObject(key, TObject(PtrInt(Result)));
+end;
+
 procedure TSlideWriter.Pic(O: TSlideObject; const R: TRect100);
 var
   k: Integer;
+  bw, bh: Double;
 begin
+  if O.Rotation <> 0 then
+  begin
+    k := RotatedPdfImage(O, R, bw, bh);
+    if k >= 0 then
+      FPage.DrawImage(Mm100ToPt(Round(R.X + R.W / 2 - bw / 2)), Mm100ToPt(Round(R.Y + R.H / 2 + bh / 2)), Mm100ToPt(Round(bw)), Mm100ToPt(Round(bh)), k);
+    Exit;
+  end;
   k := PdfImage(O);
   if k >= 0 then
     FPage.DrawImage(Mm100ToPt(R.X), Mm100ToPt(R.Y + R.H), Mm100ToPt(R.W), Mm100ToPt(R.H), k);

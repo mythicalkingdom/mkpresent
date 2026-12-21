@@ -20,7 +20,7 @@ type
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
     cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol, cmMergeRight, cmMergeDown, cmSplitCell,
-    cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmResetPlace,
+    cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmRotR, cmRotL, cmRotReset, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmLink, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
 
@@ -429,6 +429,9 @@ begin
   Item('Bring Forward', cmForward);
   Item('Send Backward', cmBackward);
   FMenu.AddSep;
+  Item('Rotate Right 90°', cmRotR);
+  Item('Rotate Left 90°', cmRotL);
+  Item('Reset Rotation', cmRotReset);
   Item('Flip Line Horizontally', cmFlipH);
   Item('Flip Line Vertically', cmFlipV);
   FMenu.AddSep;
@@ -1089,6 +1092,9 @@ begin
     cmBack: begin ed.SendToBack; t.Modified := True; UpdateAll; end;
     cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;
     cmBackward: begin ed.Backward; t.Modified := True; UpdateAll; end;
+    cmRotR: begin ed.RotateSelected(90, True); t.Modified := True; UpdateAll; end;
+    cmRotL: begin ed.RotateSelected(-90, True); t.Modified := True; UpdateAll; end;
+    cmRotReset: begin ed.RotateSelected(0, False); t.Modified := True; UpdateAll; end;
     cmFlipH, cmFlipV: begin ed.FlipSelected(Cmd = cmFlipH); t.Modified := True; UpdateAll; end;
     cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;
     cmMasterEnter..cmPhNumber, cmPhDate: MasterCommand(Cmd);

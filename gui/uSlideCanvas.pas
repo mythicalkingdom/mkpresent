@@ -8,7 +8,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, ExtCtrls, Math, Types, LCLType, LCLIntf, Clipbrd,
-  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw, uTable, uImage;
+  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw, uTable, uImage, uRotate;
 
 type
   TObjArray = array of TSlideObject;
@@ -60,7 +60,7 @@ type
     procedure MoveCaret(P: TDocPos; Extend, KeepGoal: Boolean);
     procedure Notify;
     procedure SelChanged;
-    function DrawHandles(B: TBGRABitmap; const R: TRect): Boolean;
+    function DrawHandles(B: TBGRABitmap; const R: TRect; Rot: Integer; ShowRot: Boolean): Boolean;
   protected
     procedure KeyDown(var Key: Word; Shift: TShiftState); override;
     procedure UTF8KeyPress(var UTF8Key: TUTF8Char); override;
@@ -110,6 +110,7 @@ implementation
 
 const
   HandleSz = 5;
+  RotHandleDist = 24;          { the rotation handle is this far (px) above the box }
 
 constructor TSlideCanvas.Create(AOwner: TComponent);
 begin
@@ -279,22 +280,47 @@ end;
 
 { ===================================================================== drawing }
 
-function TSlideCanvas.DrawHandles(B: TBGRABitmap; const R: TRect): Boolean;
+function TSlideCanvas.DrawHandles(B: TBGRABitmap; const R: TRect; Rot: Integer; ShowRot: Boolean): Boolean;
 var
   xs, ys: array[0..2] of Integer;
   i, j, h: Integer;
+  cx, cy, px, py, qx, qy: Double;
+  c: array[0..3] of TPointF;
+
+  procedure Turn(X, Y: Double; out RX, RY: Double);
+  begin
+    RotatePoint(cx, cy, Rot, X, Y, RX, RY);
+  end;
+
 begin
   Result := True;
   h := S_(HandleSz);
-  B.RectangleAntialias(R.Left, R.Top, R.Right, R.Bottom, Pix(Theme.Accent), 1.5);
+  cx := (R.Left + R.Right) / 2;
+  cy := (R.Top + R.Bottom) / 2;
+  { the outline, turned with the object }
+  Turn(R.Left, R.Top, px, py); c[0] := PointF(px, py);
+  Turn(R.Right, R.Top, px, py); c[1] := PointF(px, py);
+  Turn(R.Right, R.Bottom, px, py); c[2] := PointF(px, py);
+  Turn(R.Left, R.Bottom, px, py); c[3] := PointF(px, py);
+  if Rot = 0 then B.RectangleAntialias(R.Left, R.Top, R.Right, R.Bottom, Pix(Theme.Accent), 1.5)
+  else B.DrawPolygonAntialias(c, Pix(Theme.Accent), 1.5);
   xs[0] := R.Left; xs[1] := (R.Left + R.Right) div 2; xs[2] := R.Right;
   ys[0] := R.Top; ys[1] := (R.Top + R.Bottom) div 2; ys[2] := R.Bottom;
+  if ShowRot then
+  begin
+    Turn(cx, R.Top, px, py);
+    Turn(cx, R.Top - S_(RotHandleDist), qx, qy);
+    B.DrawLineAntialias(px, py, qx, qy, Pix(Theme.Accent), 1);
+    B.FillEllipseAntialias(qx, qy, h, h, BGRA(255, 255, 255));
+    B.EllipseAntialias(qx, qy, h, h, Pix(Theme.Accent), 1.5);
+  end;
   for i := 0 to 2 do
     for j := 0 to 2 do
       if not ((i = 1) and (j = 1)) then
       begin
-        B.FillRect(xs[i] - h, ys[j] - h, xs[i] + h + 1, ys[j] + h + 1, BGRA(255, 255, 255), dmSet);
-        B.Rectangle(xs[i] - h, ys[j] - h, xs[i] + h + 1, ys[j] + h + 1, Pix(Theme.Accent), dmSet);
+        Turn(xs[i], ys[j], px, py);
+        B.FillRect(Round(px) - h, Round(py) - h, Round(px) + h + 1, Round(py) + h + 1, BGRA(255, 255, 255), dmSet);
+        B.Rectangle(Round(px) - h, Round(py) - h, Round(px) + h + 1, Round(py) + h + 1, Pix(Theme.Accent), dmSet);
       end;
 end;
 
@@ -400,7 +426,12 @@ begin
           r := ScreenRect(FEd.Deck.RectOf(s, TSlideObject(s.Objects[i])));
           B.RectangleAntialias(r.Left + 0.5, r.Top + 0.5, r.Right - 0.5, r.Bottom - 0.5, PixA(Theme.Accent, 160), 1, BGRAPixelTransparent);
         end;
-    if FEd.SelCount > 0 then DrawHandles(B, ScreenRect(FEd.RectOfSelected));
+    if FEd.SelCount > 0 then
+    begin
+      if FEd.RotatableSelected <> nil then
+        DrawHandles(B, ScreenRect(FEd.RectOfSelected), FEd.RotatableSelected.Rotation, True)
+      else DrawHandles(B, ScreenRect(FEd.RectOfSelected), 0, False);
+    end;
   end;
   if FMarq then
   begin
@@ -1165,7 +1196,7 @@ begin
     EndEdit;
   end;
   tol := Round(S_(HandleSz + 2) / FScale);
-  h := FEd.HandleAt(sx, sy, tol);
+  h := FEd.HandleAt(sx, sy, tol, Round(S_(RotHandleDist) / FScale));
   if h = hdBody then h := hdNone;                 { inside the selection: what is there decides }
   if h = hdNone then
   begin
@@ -1206,6 +1237,8 @@ var
   sx, sy, tol: Integer;
   r: TRect100;
   h: THandle;
+  ang: Double;
+  ro: TSlideObject;
 begin
   if FEd = nil then Exit;
   Geometry;
@@ -1230,7 +1263,22 @@ begin
       FEd.Push;
       FDragPushed := True;
     end;
-    r := FEd.MoveResize(FDragStart, FDragH, sx - FDragX, sy - FDragY, FSnap and not (ssAlt in Shift));
+    if FDragH = hdRotate then
+    begin
+      { the angle of the line from the middle of the box to the pointer, 0 = straight up }
+      ang := RadToDeg(ArcTan2(sx - (FDragStart.X + FDragStart.W / 2), -(sy - (FDragStart.Y + FDragStart.H / 2))));
+      if ssShift in Shift then ang := Round(ang / 15) * 15;
+      FEd.SetRotation(Round(ang));
+      FFlValid := False;
+      DiscardBitmap;
+      Notify;
+      Exit;
+    end;
+    ro := FEd.RotatableSelected;
+    if (ro <> nil) and (ro.Rotation <> 0) and (FDragH <> hdBody) then
+      r := FEd.ResizeTurned(FDragStart, FDragH, sx - FDragX, sy - FDragY, ro.Rotation)
+    else
+      r := FEd.MoveResize(FDragStart, FDragH, sx - FDragX, sy - FDragY, FSnap and not (ssAlt in Shift));
     FEd.DragTo(r);
     FFlValid := False;
     DiscardBitmap;
@@ -1240,8 +1288,9 @@ begin
   { the cursor shows what a click would do }
   if FEditObj <> nil then begin Cursor := crIBeam; Exit; end;
   tol := Round(S_(HandleSz + 2) / FScale);
-  h := FEd.HandleAt(sx, sy, tol);
+  h := FEd.HandleAt(sx, sy, tol, Round(S_(RotHandleDist) / FScale));
   case h of
+    hdRotate: Cursor := crHandPoint;
     hdNW, hdSE: Cursor := crSizeNWSE;
     hdNE, hdSW: Cursor := crSizeNESW;
     hdN, hdS: Cursor := crSizeNS;

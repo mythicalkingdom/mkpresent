@@ -9,7 +9,7 @@ unit uSlideDraw;
 
 interface
 
-uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit, uMedia, uShapes;
+uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit, uMedia, uShapes, uRotate;
 
 type
   { the layout of one text frame, for drawing it and for the caret of the editor }
@@ -237,12 +237,32 @@ var
   rad, ang, hl: Double;
   pts: array of TPointF;
   poly: TPoly;
-  k: Integer;
+  k, rot: Integer;
+  tmp: TBGRABitmap;
   cell: TSlideObject;
   i: Integer;
   lx1, ly1, lx2, ly2: Integer;
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
+  if (O.Rotation <> 0) and Rotatable(O) then
+  begin
+    { drawn upright on a transparent bitmap, which is turned onto the slide }
+    k := Max(2, Round(O.LineWidth * Scale) + 2);
+    tmp := TBGRABitmap.Create(Max(1, Round(r.W * Scale)) + 2 * k, Max(1, Round(r.H * Scale)) + 2 * k, BGRAPixelTransparent);
+    try
+      rot := O.Rotation;
+      O.Rotation := 0;
+      try
+        DrawObj(tmp, Deck, S, O, k - Round(r.X * Scale), k - Round(r.Y * Scale), Scale, SkipText);
+      finally
+        O.Rotation := rot;
+      end;
+      B.PutImageAngle(OX + (r.X + r.W / 2) * Scale, OY + (r.Y + r.H / 2) * Scale, tmp, rot, tmp.Width / 2, tmp.Height / 2);
+    finally
+      tmp.Free;
+    end;
+    Exit;
+  end;
   x1 := OX + Round(r.X * Scale);
   y1 := OY + Round(r.Y * Scale);
   x2 := OX + Round((r.X + r.W) * Scale);
