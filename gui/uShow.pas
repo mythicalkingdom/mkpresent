@@ -7,11 +7,14 @@ unit uShow;
 
 interface
 
-uses Classes, SysUtils, Math, Forms, Controls, Graphics, ExtCtrls, LCLType, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
+uses Classes, SysUtils, Math, Forms, Controls, Graphics, Dialogs, ExtCtrls, LCLType, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
   Types, Process, LCLIntf,{$IFDEF LCLGTK2} Gtk2, Gdk2, Gdk2x,{$ENDIF} uSlide, uSlideDraw, uTransFx, uMedia, uRotate, uAnim;
 
 { Start: the slide to begin with; Presenter: also open the presenter view }
 procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean; OnlySlide: Boolean = False);
+
+{ Rehearse: the show without automatic advance; the time spent on each slide is offered at the end as its timing. True when the deck was changed. }
+function RehearseTimings(Owner: TComponent; Deck: TDeck; Presenter: Boolean): Boolean;
 
 implementation
 
@@ -69,6 +72,9 @@ type
     SegW, SegH: Integer;
     Deadline: QWord;             { when the show goes on by itself, 0 = never }
     Started: QWord;
+    Rehearse: Boolean;           { recording the time on each slide }
+    RehMs: array of Int64;       { by place in Vis: the last visit, -1 = not visited }
+    SlideT0: QWord;
     NextBmp: TBGRABitmap;        { presenter view caches }
     CurSmall: TBGRABitmap;
     CacheKey: string;
@@ -105,6 +111,7 @@ type
     procedure StopMedia;
     function ShowMediaForm(const ScreenR: TRect): TForm;
     function SlideAt(P: Integer): TSlide;
+    procedure RehearseLeave;
     procedure ArmAdvance;
     procedure DrawAudience(B: TBGRABitmap);
     procedure DrawAnimFrame(B: TBGRABitmap; W, H: Integer);
@@ -162,11 +169,18 @@ begin
   if Pres <> nil then Pres.VS.DiscardBitmap;
 end;
 
+procedure TShow.RehearseLeave;
+begin
+  if Rehearse and (Pos >= 0) and (Pos < Length(Vis)) then RehMs[Pos] := Int64(GetTickCount64 - SlideT0);
+  SlideT0 := GetTickCount64;
+end;
+
 procedure TShow.ArmAdvance;
 var
   s: TSlide;
 begin
   Deadline := 0;
+  if Rehearse then Exit;
   s := SlideAt(Pos);
   if (s <> nil) and (s.AdvanceSecs > 0) then Deadline := GetTickCount64 + QWord(s.AdvanceSecs) * 1000;
 end;
@@ -187,6 +201,7 @@ begin
   NewPos := Max(0, Min(NewPos, Length(Vis)));
   if NewPos = Pos then Exit;
   StopMedia;
+  RehearseLeave;
   oldPos := Pos;
   w := Aud.VS.Width;
   h := Aud.VS.Height;
@@ -536,6 +551,7 @@ end;
 
 procedure TShow.Quit;
 begin
+  RehearseLeave;
   StopMedia;
   Timer.Enabled := False;
   if Pres <> nil then Pres.Close;
@@ -1144,7 +1160,7 @@ begin
   Result.OnShow := @Result.ShowH;
 end;
 
-procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean; OnlySlide: Boolean);
+procedure RunShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean; OnlySlide: Boolean; Rehearsal: Boolean; Times: TStrings);
 var
   sh: TShow;
   i, j, am, pm: Integer;
@@ -1153,6 +1169,7 @@ begin
   try
     sh.Deck := Deck;
     sh.OnlySlide := OnlySlide;
+    sh.Rehearse := Rehearsal;
     for i := 0 to Deck.SlideCount - 1 do
       if (OnlySlide and (i = Start)) or (not OnlySlide and not Deck.Slides[i].Hidden) then
       begin
@@ -1163,6 +1180,9 @@ begin
     sh.Pos := 0;
     for i := 0 to High(sh.Vis) do if sh.Vis[i] >= Start then begin sh.Pos := i; Break; end;
     sh.Started := GetTickCount64;
+    sh.SlideT0 := sh.Started;
+    SetLength(sh.RehMs, Length(sh.Vis));
+    for i := 0 to High(sh.RehMs) do sh.RehMs[i] := -1;
     { which monitor shows what: with two, the audience gets the one that is not the main one }
     am := 0;
     pm := 0;
@@ -1204,6 +1224,8 @@ begin
     sh.Aud.Show;
     while sh.Aud.Visible and not Application.Terminated do Application.HandleMessage;
     if sh.Pres <> nil then sh.Pres.Close;
+    if Times <> nil then
+      for i := 0 to High(sh.Vis) do Times.Add(IntToStr(sh.Vis[i]) + '=' + IntToStr(sh.RehMs[i]));
   finally
     FieldSlide := nil;
     AnimGate := nil;
@@ -1213,6 +1235,44 @@ begin
     sh.Aud := nil;
     sh.Pres := nil;
     sh.Free;
+  end;
+end;
+
+procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean; OnlySlide: Boolean);
+begin
+  RunShow(Owner, Deck, Start, Presenter, OnlySlide, False, nil);
+end;
+
+function RehearseTimings(Owner: TComponent; Deck: TDeck; Presenter: Boolean): Boolean;
+var
+  t: TStringList;
+  i, n, total, secs: Integer;
+  ms: Int64;
+begin
+  Result := False;
+  t := TStringList.Create;
+  try
+    RunShow(Owner, Deck, 0, Presenter, False, True, t);
+    n := 0;
+    total := 0;
+    for i := 0 to t.Count - 1 do
+    begin
+      ms := StrToInt64Def(t.ValueFromIndex[i], -1);
+      if ms >= 0 then begin Inc(n); Inc(total, Max(1, (ms + 500) div 1000)); end;
+    end;
+    if n = 0 then Exit;
+    if MessageDlg('Rehearse Timings', Format('Keep these times? %d slides, %d:%.2d in all.' + LineEnding +
+      'Each slide then goes on by itself after its time.', [n, total div 60, total mod 60]), mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+    for i := 0 to t.Count - 1 do
+    begin
+      ms := StrToInt64Def(t.ValueFromIndex[i], -1);
+      if ms < 0 then Continue;
+      secs := Max(1, (ms + 500) div 1000);
+      Deck.Slides[StrToInt(t.Names[i])].AdvanceSecs := secs;
+      Result := True;
+    end;
+  finally
+    t.Free;
   end;
 end;
 

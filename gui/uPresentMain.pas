@@ -15,7 +15,7 @@ const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmTransition, cmSecAdd, cmSecRename, cmSecRemove, cmShowStart, cmShowCurrent, cmAnimPreview, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmLineStyle, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmTransition, cmSecAdd, cmSecRename, cmSecRemove, cmShowStart, cmShowCurrent, cmRehearse, cmAnimPreview, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmLineStyle, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
@@ -464,6 +464,7 @@ begin
   Item('From Beginning', cmShowStart, VK_F5);
   Item('From Current Slide', cmShowCurrent, VK_F5, [ssShift]);
   Item('Preview Animation of This Slide', cmAnimPreview);
+  Item('Rehearse Timings', cmRehearse);
   FMenu.AddCheck('Presenter View', Ord(cmShowPresenter));
   FMenu.AddMenu('Help', 'H');
   Item('About mkpresent', cmAbout);
@@ -1258,6 +1259,15 @@ begin
         FCanvas.EndEdit;
         CloseFlatPopups;
         RunSlideShow(Self, t.Deck, ed.SlideIndex, False, True);
+        UpdateAll;
+      end;
+    cmRehearse:
+      if t.Session <> nil then FNotice := 'Leave the master view first'
+      else
+      begin
+        FCanvas.EndEdit;
+        CloseFlatPopups;
+        if RehearseTimings(Self, t.Deck, FPresenterView) then t.Modified := True;
         UpdateAll;
       end;
     cmShowStart, cmShowCurrent:
