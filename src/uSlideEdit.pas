@@ -155,6 +155,10 @@ type
     { slides }
     function AddSlide(const LayoutName: string): TSlide;       { after the current one }
     procedure DuplicateSlide;
+    procedure CopySlide;
+    procedure CutSlide;                                        { the last slide of a deck is only copied }
+    procedure PasteSlide;                                      { after the current one; also from another deck }
+    function HasSlideClip: Boolean;
     { the section that starts at slide Index (empty name: no section starts there) }
     procedure SetSection(Index: Integer; const AName: string);
     procedure DeleteSlide;
@@ -180,6 +184,7 @@ uses Math, uRich, uTable, uAnim, uShapes;
 var
   ObjClip: TObjectList = nil;       { the copied objects, owned here }
   ClipDeckW, ClipDeckH: Integer;
+  SlideClip: TSlide = nil;          { the copied slide, owned here; it keeps the names of its master and layout }
   PasteCount: Integer = 0;
 
 constructor TDeckEditor.Create(ADeck: TDeck);
@@ -1667,6 +1672,48 @@ begin
   Changed;
 end;
 
+procedure TDeckEditor.CopySlide;
+begin
+  if CurrentSlide = nil then Exit;
+  FreeAndNil(SlideClip);
+  SlideClip := FDeck.CloneSlide(CurrentSlide);
+end;
+
+procedure TDeckEditor.CutSlide;
+begin
+  CopySlide;
+  if FDeck.SlideCount > 1 then DeleteSlide;
+end;
+
+function TDeckEditor.HasSlideClip: Boolean;
+begin
+  Result := SlideClip <> nil;
+end;
+
+procedure TDeckEditor.PasteSlide;
+var
+  s: TSlide;
+  m: TMaster;
+  li: Integer;
+begin
+  if SlideClip = nil then Exit;
+  Push;
+  s := FDeck.CloneSlide(SlideClip);
+  s.Section := '';
+  { another deck may not have the master or the layout: the first one it has }
+  m := FDeck.FindMaster(s.Master);
+  if m = nil then
+  begin
+    m := FDeck.Masters[0];
+    s.Master := m.Name;
+  end;
+  if not m.FindLayout(s.Layout, li) and (Length(m.Layouts) > 0) then s.Layout := m.Layouts[0].Name;
+  FDeck.InsertSlideAt(FSlide + 1, s);
+  if FDeck.SlideCount = 1 then FSlide := 0 else Inc(FSlide);
+  SetSel(-1);
+  Changed;
+end;
+
 procedure TDeckEditor.DeleteSlide;
 begin
   if CurrentSlide = nil then Exit;
@@ -1873,5 +1920,6 @@ initialization
 
 finalization
   ObjClip.Free;
+  SlideClip.Free;
 
 end.

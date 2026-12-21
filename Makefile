@@ -56,6 +56,8 @@ test:
 	build/test/dash_test
 	$(FPC) -obuild/test/shapes_test tests/shapes_test.pas
 	build/test/shapes_test
+	$(FPC) -obuild/test/slideclip_test tests/slideclip_test.pas
+	build/test/slideclip_test
 	$(FPC) -obuild/test/mediatime_test tests/mediatime_test.pas
 	build/test/mediatime_test
 	$(FPC) -obuild/test/group_test tests/group_test.pas

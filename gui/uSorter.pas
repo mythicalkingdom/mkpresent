@@ -6,7 +6,7 @@ unit uSorter;
 interface
 
 uses
-  Classes, SysUtils, Graphics, Controls, Math, Types, LCLType,
+  Classes, SysUtils, Graphics, Controls, Forms, Math, Types, LCLType,
   BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uSlide, uSlideEdit, uSlideDraw;
 
 type
@@ -66,6 +66,7 @@ begin
   OnDblClick := @DoDbl;
   FDownIdx := -1;
   FDropIdx := -1;
+  TabStop := True;
 end;
 
 destructor TSlideSorter.Destroy;
@@ -268,6 +269,8 @@ var
   i: Integer;
 begin
   if (FEd = nil) or not (Button in [mbLeft, mbRight]) then Exit;
+  if CanFocus then SetFocus;
+  if GetParentForm(Self) <> nil then GetParentForm(Self).ActiveControl := Self;                    { Ctrl+X, C and V are for slides while the strip has the focus }
   i := IndexAt(Y);
   if i < 0 then Exit;
   if Button = mbRight then

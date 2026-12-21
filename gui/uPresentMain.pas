@@ -18,12 +18,12 @@ type
   TCmd = (cmTransition, cmSecAdd, cmSecRename, cmSecRemove, cmShowStart, cmShowCurrent, cmRehearse, cmAnimPreview, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmLineStyle, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
-    cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
+    cmNewSlide, cmDupSlide, cmSlideCut, cmSlideCopy, cmSlidePaste, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmMoreShapes, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
     cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol, cmMergeRight, cmMergeDown, cmSplitCell,
     cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmRotR, cmRotL, cmRotReset, cmMediaTimes, cmCrop, cmAnim, cmGroup, cmUngroup, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmLink, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
-    cmLayoutBase = 100);
+    cmLayoutBase = 300);    { the layouts of a master follow: 300 + number; the enumeration above must stay below it (helper commands start at 1000) }
 
   TDeckTab = class
   public
@@ -365,6 +365,9 @@ begin
   Item('New Slide', cmNewSlide, VK_M, [ssCtrl]);
   Item('Duplicate Slide', cmDupSlide, VK_D, [ssCtrl, ssShift]);
   Item('Delete Slide', cmDelSlide);
+  Item('Cut Slide', cmSlideCut);
+  Item('Copy Slide', cmSlideCopy);
+  Item('Paste Slide', cmSlidePaste);
   Item('Hide / Show Slide', cmHide);
   Item('Transition...', cmTransition);
   FMenu.AddSep;
@@ -1017,6 +1020,17 @@ begin
         FCanvas.SetFocus;
       end;
     cmDupSlide: begin FCanvas.EndEdit; ed.DuplicateSlide; t.Modified := True; UpdateAll; end;
+    cmSlideCut:
+      begin
+        FCanvas.EndEdit;
+        ed.CutSlide;
+        t.Modified := True;
+        UpdateAll;
+      end;
+    cmSlideCopy: begin FCanvas.EndEdit; ed.CopySlide; end;
+    cmSlidePaste:
+      if not ed.HasSlideClip then FNotice := 'No slide has been cut or copied'
+      else begin FCanvas.EndEdit; ed.PasteSlide; t.Modified := True; UpdateAll; end;
     cmDelSlide:
       begin
         FCanvas.EndEdit;
@@ -1203,9 +1217,14 @@ begin
     cmAlignB: begin ed.AlignSelected(amBottom); t.Modified := True; UpdateAll; end;
     cmDistH: begin ed.DistributeSelected(True); t.Modified := True; UpdateAll; end;
     cmDistV: begin ed.DistributeSelected(False); t.Modified := True; UpdateAll; end;
-    cmCut: begin FCanvas.Clip('x'); t.Modified := True; UpdateAll; end;
-    cmCopy: FCanvas.Clip('c');
-    cmPaste: begin FCanvas.Clip('v'); t.Modified := True; UpdateAll; end;
+    cmCut:
+      if ActiveControl = FSorter then Run(cmSlideCut)
+      else begin FCanvas.Clip('x'); t.Modified := True; UpdateAll; end;
+    cmCopy:
+      if ActiveControl = FSorter then Run(cmSlideCopy) else FCanvas.Clip('c');
+    cmPaste:
+      if ActiveControl = FSorter then Run(cmSlidePaste)
+      else begin FCanvas.Clip('v'); t.Modified := True; UpdateAll; end;
     cmLeft: FCanvas.ApplyAlign(pgLeft);
     cmCenter: FCanvas.ApplyAlign(pgCenter);
     cmRight: FCanvas.ApplyAlign(pgRight);
@@ -1490,8 +1509,8 @@ end;
 { the menu of a right click on a slide: the same commands as the Slide menu }
 procedure TMainForm.SorterContext(Sender: TObject);
 const
-  Cmds: array[0..8] of TCmd = (cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown, cmSecAdd, cmTransition, cmShowCurrent);
-  Caps: array[0..8] of string = ('New Slide', 'Duplicate Slide', 'Delete Slide', 'Hide / Show Slide', 'Move Slide Up', 'Move Slide Down',
+  Cmds: array[0..11] of TCmd = (cmNewSlide, cmDupSlide, cmSlideCut, cmSlideCopy, cmSlidePaste, cmDelSlide, cmHide, cmSlideUp, cmSlideDown, cmSecAdd, cmTransition, cmShowCurrent);
+  Caps: array[0..11] of string = ('New Slide', 'Duplicate Slide', 'Cut Slide', 'Copy Slide', 'Paste Slide', 'Delete Slide', 'Hide / Show Slide', 'Move Slide Up', 'Move Slide Down',
     'Add Section Here...', 'Transition...', 'Play From This Slide');
 var
   i: Integer;
