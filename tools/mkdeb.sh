@@ -45,6 +45,7 @@ Section: graphics
 Priority: optional
 Architecture: $ARCH
 Depends: libc6, libgtk2.0-0t64 | libgtk2.0-0
+Suggests: fonts-crosextra-carlito, fonts-crosextra-caladea, fonts-liberation, fonts-noto-core, fonts-dejavu-core
 Installed-Size: $SIZE
 Maintainer: $MAINT
 Homepage: https://github.com/mythicalkingdom/mkpresent

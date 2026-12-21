@@ -8,7 +8,7 @@ unit uFontMeasure;
 
 interface
 
-uses SysUtils, Classes, uRich, uLayout, fpttf;
+uses SysUtils, Classes, uRich, uLayout, uFontSubst, fpttf;
 
 type
   EFontError = class(Exception);
@@ -79,6 +79,7 @@ var
   key: string;
   i, k: Integer;
   fam: string;
+  subs: TFontNames;
 begin
   key := Format('%s|%d|%d', [Name, Ord(Bold), Ord(Italic)]);
   k := FItems.IndexOf(key);
@@ -86,20 +87,14 @@ begin
   EnsureFontCache;
   Result := gTTFontCache.Find(Name, Bold, Italic);
   if Result = nil then Result := gTTFontCache.Find(Name, False, False);
-  { the metric-compatible free fonts of the common Microsoft ones, so imported decks lay out as they did }
-  if Result = nil then
+  { the free font that stands in for a Microsoft (or other) one that is missing }
+  subs := SubstituteFonts(Name);
+  i := 0;
+  while (Result = nil) and (i <= High(subs)) do
   begin
-    fam := '';
-    if SameText(Name, 'Calibri') then fam := 'Carlito'
-    else if SameText(Name, 'Cambria') then fam := 'Caladea'
-    else if SameText(Name, 'Arial') then fam := 'Liberation Sans'
-    else if SameText(Name, 'Times New Roman') then fam := 'Liberation Serif'
-    else if SameText(Name, 'Courier New') then fam := 'Liberation Mono';
-    if fam <> '' then
-    begin
-      Result := gTTFontCache.Find(fam, Bold, Italic);
-      if Result = nil then Result := gTTFontCache.Find(fam, False, False);
-    end;
+    Result := gTTFontCache.Find(subs[i], Bold, Italic);
+    if Result = nil then Result := gTTFontCache.Find(subs[i], False, False);
+    Inc(i);
   end;
   i := 0;
   while (Result = nil) and (i <= High(Fallbacks)) do
