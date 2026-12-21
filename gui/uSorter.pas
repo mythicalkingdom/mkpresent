@@ -19,6 +19,7 @@ type
     FDragging: Boolean;
     FOnSelect: TNotifyEvent;
     FOnMoved: TNotifyEvent;
+    FOnSection: TNotifyEvent;       { a double click on the name of a section }
     FCache: TList;                  { TBGRABitmap per slide, nil = redraw }
     procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
     procedure DoDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -29,6 +30,10 @@ type
     function ThumbH: Integer;
     function CellH: Integer;
     function IndexAt(Y: Integer): Integer;
+    function SecH: Integer;
+    function SlideY(I: Integer): Integer;        { top of the thumbnail of slide I, in the scrolled view }
+    function TotalH: Integer;
+    procedure DoDbl(Sender: TObject);
     procedure ClampTop;
     procedure ClearCache;
   public
@@ -40,6 +45,7 @@ type
     procedure ScrollToCurrent;
     property OnSelect: TNotifyEvent read FOnSelect write FOnSelect;
     property OnMoved: TNotifyEvent read FOnMoved write FOnMoved;
+    property OnSection: TNotifyEvent read FOnSection write FOnSection;
   end;
 
 implementation
@@ -53,6 +59,7 @@ begin
   OnMouseMove := @DoMove;
   OnMouseUp := @DoUp;
   OnMouseWheel := @DoWheel;
+  OnDblClick := @DoDbl;
   FDownIdx := -1;
   FDropIdx := -1;
 end;
@@ -107,6 +114,50 @@ begin
   Result := Max(8, ThumbW * FEd.Deck.Height div FEd.Deck.Width);
 end;
 
+function TSlideSorter.SecH: Integer;
+begin
+  Result := S_(24);
+end;
+
+{ the slides run down the strip; a slide that starts a section has the section's name band above it }
+function TSlideSorter.SlideY(I: Integer): Integer;
+var
+  k: Integer;
+begin
+  Result := S_(6) - FTop;
+  for k := 0 to I do
+  begin
+    if FEd.Deck.Slides[k].Section <> '' then Inc(Result, SecH);
+    if k < I then Inc(Result, CellH);
+  end;
+end;
+
+function TSlideSorter.TotalH: Integer;
+var
+  k: Integer;
+begin
+  Result := S_(10);
+  if FEd = nil then Exit;
+  for k := 0 to FEd.Deck.SlideCount - 1 do
+  begin
+    Inc(Result, CellH);
+    if FEd.Deck.Slides[k].Section <> '' then Inc(Result, SecH);
+  end;
+end;
+
+procedure TSlideSorter.DoDbl(Sender: TObject);
+var
+  p: TPoint;
+  i: Integer;
+begin
+  if FEd = nil then Exit;
+  p := ScreenToClient(Mouse.CursorPos);
+  i := IndexAt(p.Y);
+  { on the band of a section: rename it }
+  if (i >= 0) and (FEd.Deck.Slides[i].Section <> '') and (p.Y < SlideY(i) - S_(2)) then
+    if Assigned(FOnSection) then FOnSection(Self);
+end;
+
 function TSlideSorter.CellH: Integer;
 begin
   Result := ThumbH + S_(22);
@@ -117,15 +168,19 @@ var
   mx: Integer;
 begin
   if FEd = nil then begin FTop := 0; Exit; end;
-  mx := Max(0, FEd.Deck.SlideCount * CellH + S_(10) - Height);
+  mx := Max(0, TotalH - Height);
   FTop := Max(0, Min(FTop, mx));
 end;
 
 function TSlideSorter.IndexAt(Y: Integer): Integer;
+var
+  k: Integer;
 begin
-  if FEd = nil then Exit(-1);
-  Result := (Y + FTop - S_(6)) div CellH;
-  if (Result < 0) or (Result >= FEd.Deck.SlideCount) then Result := -1;
+  Result := -1;
+  if FEd = nil then Exit;
+  { the band of a section counts for the slide under it }
+  for k := 0 to FEd.Deck.SlideCount - 1 do
+    if (Y >= SlideY(k) - IfThen(FEd.Deck.Slides[k].Section <> '', SecH, 0)) and (Y < SlideY(k) + CellH) then Exit(k);
 end;
 
 procedure TSlideSorter.ScrollToCurrent;
@@ -133,7 +188,7 @@ var
   t: Integer;
 begin
   if FEd = nil then Exit;
-  t := S_(6) + FEd.SlideIndex * CellH;
+  t := SlideY(FEd.SlideIndex) + FTop - IfThen(FEd.CurrentSlide.Section <> '', SecH, 0);
   if t < FTop then FTop := t
   else if t + CellH > FTop + Height then FTop := t + CellH - Height;
   ClampTop;
@@ -155,8 +210,16 @@ begin
   sx := S_(32);
   for i := 0 to FEd.Deck.SlideCount - 1 do
   begin
-    y := S_(6) + i * CellH - FTop;
-    if (y + CellH < 0) or (y > Height) then Continue;
+    y := SlideY(i);
+    if (y + CellH < 0) or (y - SecH > Height) then Continue;
+    if FEd.Deck.Slides[i].Section <> '' then
+    begin
+      B.FillRect(S_(3), y - SecH + S_(2), Width - S_(3), y - S_(4), PixA(Theme.Accent, 28), dmDrawWithTransparency);
+      B.FontName := Theme.SansName;
+      B.FontHeight := S_(13);
+      B.FontStyle := [];
+      B.TextOut(S_(8), y - SecH + S_(4), FEd.Deck.Slides[i].Section, Pix(Theme.Accent));
+    end;
     if i = FEd.SlideIndex then
       B.FillRect(0, y - S_(3), Width, y + th + S_(19), PixA(Theme.Accent, 40), dmDrawWithTransparency);
     B.FontName := Theme.SansName;
@@ -182,7 +245,7 @@ begin
   end;
   if FDragging and (FDropIdx >= 0) then
   begin
-    y := S_(6) + FDropIdx * CellH - FTop - S_(4);
+    y := SlideY(FDropIdx) - S_(4);
     if FDropIdx > FDownIdx then Inc(y, CellH);
     B.FillRect(S_(4), y - 1, Width - S_(4), y + 2, Pix(Theme.Accent), dmSet);
   end;

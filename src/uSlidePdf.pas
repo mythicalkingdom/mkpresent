@@ -307,6 +307,7 @@ begin
       for i := 0 to O.Cells.Count - 1 do
       begin
         cell := TSlideObject(O.Cells[i]);
+        if cell.Covered then Continue;
         if cell.HasFill then
         begin
           FPage.SetColor(cell.FillColor and $FFFFFF, False);

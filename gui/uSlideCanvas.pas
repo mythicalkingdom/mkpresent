@@ -190,6 +190,8 @@ begin
   if (FEditObj = nil) or (FEditObj.Owner = nil) then Exit;
   t := FEditObj.Owner;
   k := t.Cells.IndexOf(FEditObj) + Step;
+  { the cells under a merged one are passed over }
+  while (k >= 0) and (k < t.Cells.Count) and TSlideObject(t.Cells[k]).Covered do Inc(k, Step);
   if k < 0 then k := t.Cells.Count - 1;
   if k >= t.Cells.Count then
   begin

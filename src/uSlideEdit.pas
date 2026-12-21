@@ -15,7 +15,7 @@ uses Classes, SysUtils, Contnrs, uSlide;
 
 type
   TAlignMode = (amLeft, amCenter, amRight, amTop, amMiddle, amBottom);
-  TTableOp = (toRowAbove, toRowBelow, toColLeft, toColRight, toDelRow, toDelCol);
+  TTableOp = (toRowAbove, toRowBelow, toColLeft, toColRight, toDelRow, toDelCol, toMergeRight, toMergeDown, toSplit);
 
   THandle = (hdNone, hdBody, hdNW, hdN, hdNE, hdE, hdSE, hdS, hdSW, hdW);
 
@@ -111,6 +111,8 @@ type
     { slides }
     function AddSlide(const LayoutName: string): TSlide;       { after the current one }
     procedure DuplicateSlide;
+    { the section that starts at slide Index (empty name: no section starts there) }
+    procedure SetSection(Index: Integer; const AName: string);
     procedure DeleteSlide;
     procedure MoveSlideTo(NewIndex: Integer);
     procedure ToggleHidden;
@@ -922,7 +924,8 @@ end;
 
 procedure TDeckEditor.TableOp(Op: TTableOp; Row, Col: Integer);
 var
-  t: TSlideObject;
+  t, cl: TSlideObject;
+  r0, c0: Integer;
 begin
   t := SelectedObject;
   if (t = nil) or (t.Kind <> okTable) then Exit;
@@ -934,6 +937,14 @@ begin
     toColRight: InsertColumn(FDeck, CurrentSlide, t, Col + 1);
     toDelRow: DeleteRow(t, Row);
     toDelCol: DeleteColumn(t, Col);
+    toMergeRight, toMergeDown:
+      begin
+        OwnerOf(t, Row, Col, r0, c0);
+        cl := t.CellAt(r0, c0);
+        if Op = toMergeRight then MergeCells(FDeck, t, r0, c0, r0 + cl.RowSpan - 1, c0 + cl.ColSpan)
+        else MergeCells(FDeck, t, r0, c0, r0 + cl.RowSpan, c0 + cl.ColSpan - 1);
+      end;
+    toSplit: UnmergeCell(FDeck, t, Row, Col);
   end;
   Changed;
 end;
@@ -992,6 +1003,7 @@ begin
   if CurrentSlide = nil then Exit;
   Push;
   FDeck.InsertSlideAt(FSlide + 1, FDeck.CloneSlide(CurrentSlide));
+  FDeck.Slides[FSlide + 1].Section := '';
   Inc(FSlide);
   SetSel(-1);
   Changed;
@@ -1001,6 +1013,9 @@ procedure TDeckEditor.DeleteSlide;
 begin
   if CurrentSlide = nil then Exit;
   Push;
+  { a section that began at this slide begins at the next one }
+  if (CurrentSlide.Section <> '') and (FSlide + 1 < FDeck.SlideCount) and (FDeck.Slides[FSlide + 1].Section = '') then
+    FDeck.Slides[FSlide + 1].Section := CurrentSlide.Section;
   FDeck.DeleteSlide(FSlide);
   if FSlide >= FDeck.SlideCount then FSlide := FDeck.SlideCount - 1;
   if FSlide < 0 then FSlide := 0;
@@ -1009,11 +1024,26 @@ begin
 end;
 
 procedure TDeckEditor.MoveSlideTo(NewIndex: Integer);
+var
+  names: array of string;
+  i: Integer;
 begin
   if (CurrentSlide = nil) or (NewIndex < 0) or (NewIndex >= FDeck.SlideCount) or (NewIndex = FSlide) then Exit;
   Push;
+  { the sections keep their places in the row: the slide moves between them }
+  SetLength(names, FDeck.SlideCount);
+  for i := 0 to High(names) do names[i] := FDeck.Slides[i].Section;
   FDeck.MoveSlide(FSlide, NewIndex);
+  for i := 0 to High(names) do FDeck.Slides[i].Section := names[i];
   FSlide := NewIndex;
+  Changed;
+end;
+
+procedure TDeckEditor.SetSection(Index: Integer; const AName: string);
+begin
+  if (Index < 0) or (Index >= FDeck.SlideCount) then Exit;
+  Push;
+  FDeck.Slides[Index].Section := Trim(AName);
   Changed;
 end;
 

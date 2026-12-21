@@ -18,6 +18,13 @@ procedure InsertColumn(Deck: TDeck; S: TSlide; T: TSlideObject; At: Integer);
 procedure DeleteColumn(T: TSlideObject; At: Integer);
 { the cell (index into Cells) under a point of the slide, or -1 }
 function CellIndexAt(T: TSlideObject; X, Y: Integer): Integer;
+{ merge the cells of a block of the grid into the one at its top left (the others lie under it); Unmerge undoes it for the cell
+  at (R, C), whichever cell of a merged block that is }
+procedure MergeCells(Deck: TDeck; T: TSlideObject; R1, C1, R2, C2: Integer);
+procedure UnmergeCell(Deck: TDeck; T: TSlideObject; R, C: Integer);
+function IsMerged(T: TSlideObject; R, C: Integer): Boolean;
+{ the top-left cell that shows the cell at (R, C), as its row and column }
+procedure OwnerOf(T: TSlideObject; R, C: Integer; out OR_, OC: Integer);
 { a new empty table of ARows x ACols that is not on a slide yet (the readers use it); cells are filled in by the caller }
 function NewTableShell(ARows, ACols: Integer; const R: TRect100): TSlideObject;
 function NewCell(Deck: TDeck; M: TMaster; T: TSlideObject): TSlideObject;
@@ -109,13 +116,38 @@ begin
   LayoutTable(Deck, Result);
 end;
 
-procedure LayoutTable(Deck: TDeck; T: TSlideObject);
+function SpanW(T: TSlideObject; C, N: Integer): Integer;
 var
-  r, c, i, w, h, y, x, totalW, sumW: Integer;
-  rowH: array of Integer;
-  cell: TSlideObject;
+  k: Integer;
+begin
+  Result := 0;
+  for k := C to Min(T.Cols - 1, C + N - 1) do Result := Result + T.ColW[k];
+end;
+
+{ the height the text of a cell asks for in a width, with the room around it }
+function NeedH(Cell: TSlideObject; W: Integer): Integer;
+var
   ps: TPageSetup;
   lay: TLayout;
+begin
+  ps := Cell.Text.PageSetup;
+  ps.Width := Mm100ToTwips(Max(W - 2 * Cell.Inset, 100));
+  Cell.Text.SetPageQuiet(ps);
+  lay := TLayout.Create(Cell.Text, TableMeasurer);
+  try
+    lay.Flat := True;
+    lay.Run;
+    Result := Round(lay.PageH * 2540 / 96) + 2 * Cell.Inset;
+  finally
+    lay.Free;
+  end;
+end;
+
+procedure LayoutTable(Deck: TDeck; T: TSlideObject);
+var
+  r, c, i, y, x, totalW, sumW, rs, cs, tot, need: Integer;
+  rowH: array of Integer;
+  cell: TSlideObject;
 begin
   if (T.Kind <> okTable) or (T.Rows = 0) or (T.Cols = 0) then Exit;
   { the columns keep their proportions, together as wide as the table }
@@ -131,27 +163,27 @@ begin
     T.ColW[T.Cols - 1] := Max(100, T.ColW[T.Cols - 1] + totalW - sumW);
   end;
   SetLength(rowH, T.Rows);
+  for r := 0 to T.Rows - 1 do rowH[r] := T.RowMin[r];
+  { cells of one row first, then those that run over several rows (the last row they cover takes up what is missing) }
   for r := 0 to T.Rows - 1 do
-  begin
-    h := T.RowMin[r];
     for c := 0 to T.Cols - 1 do
     begin
       cell := T.CellAt(r, c);
-      ps := cell.Text.PageSetup;
-      ps.Width := Mm100ToTwips(Max(T.ColW[c] - 2 * cell.Inset, 100));
-      cell.Text.SetPageQuiet(ps);
-      lay := TLayout.Create(cell.Text, TableMeasurer);
-      try
-        lay.Flat := True;
-        lay.Run;
-        i := Round(lay.PageH * 2540 / 96) + 2 * cell.Inset;
-      finally
-        lay.Free;
-      end;
-      if i > h then h := i;
+      if cell.Covered or (cell.RowSpan > 1) then Continue;
+      i := NeedH(cell, SpanW(T, c, cell.ColSpan));
+      if i > rowH[r] then rowH[r] := i;
     end;
-    rowH[r] := h;
-  end;
+  for r := 0 to T.Rows - 1 do
+    for c := 0 to T.Cols - 1 do
+    begin
+      cell := T.CellAt(r, c);
+      if cell.Covered or (cell.RowSpan <= 1) then Continue;
+      rs := Min(cell.RowSpan, T.Rows - r);
+      need := NeedH(cell, SpanW(T, c, cell.ColSpan));
+      tot := 0;
+      for i := r to r + rs - 1 do tot := tot + rowH[i];
+      if need > tot then rowH[r + rs - 1] := rowH[r + rs - 1] + need - tot;
+    end;
   y := T.Geom.Y;
   for r := 0 to T.Rows - 1 do
   begin
@@ -159,13 +191,21 @@ begin
     for c := 0 to T.Cols - 1 do
     begin
       cell := T.CellAt(r, c);
-      cell.Geom := Rect100(x, y, T.ColW[c], rowH[r]);
+      cs := 1;
+      rs := 1;
+      if not cell.Covered then
+      begin
+        cs := Max(1, cell.ColSpan);
+        rs := Max(1, cell.RowSpan);
+      end;
+      tot := 0;
+      for i := r to Min(T.Rows - 1, r + rs - 1) do tot := tot + rowH[i];
+      cell.Geom := Rect100(x, y, SpanW(T, c, cs), tot);
       x := x + T.ColW[c];
     end;
     y := y + rowH[r];
   end;
-  w := T.Geom.W;
-  T.Geom := Rect100(T.Geom.X, T.Geom.Y, w, y - T.Geom.Y);
+  T.Geom := Rect100(T.Geom.X, T.Geom.Y, T.Geom.W, y - T.Geom.Y);
 end;
 
 procedure LayoutTables(Deck: TDeck; S: TSlide);
@@ -183,6 +223,99 @@ begin
   for i := 0 to Deck.SlideCount - 1 do LayoutTables(Deck, Deck.Slides[i]);
 end;
 
+procedure OwnerOf(T: TSlideObject; R, C: Integer; out OR_, OC: Integer);
+var
+  rr, cc: Integer;
+  k: TSlideObject;
+begin
+  OR_ := R;
+  OC := C;
+  if not T.CellAt(R, C).Covered then Exit;
+  for rr := R downto 0 do
+    for cc := C downto 0 do
+    begin
+      k := T.CellAt(rr, cc);
+      if not k.Covered and (rr + k.RowSpan > R) and (cc + k.ColSpan > C) then begin OR_ := rr; OC := cc; Exit; end;
+    end;
+end;
+
+function IsMerged(T: TSlideObject; R, C: Integer): Boolean;
+var
+  k: TSlideObject;
+begin
+  k := T.CellAt(R, C);
+  Result := k.Covered or (k.ColSpan > 1) or (k.RowSpan > 1);
+end;
+
+procedure UnmergeCell(Deck: TDeck; T: TSlideObject; R, C: Integer);
+var
+  rr, cc, r0, c0: Integer;
+  k: TSlideObject;
+begin
+  OwnerOf(T, R, C, r0, c0);
+  k := T.CellAt(r0, c0);
+  for rr := r0 to Min(T.Rows - 1, r0 + k.RowSpan - 1) do
+    for cc := c0 to Min(T.Cols - 1, c0 + k.ColSpan - 1) do T.CellAt(rr, cc).Covered := False;
+  k.ColSpan := 1;
+  k.RowSpan := 1;
+  LayoutTable(Deck, T);
+end;
+
+procedure MergeCells(Deck: TDeck; T: TSlideObject; R1, C1, R2, C2: Integer);
+var
+  r, c, t_, orr, occ: Integer;
+  k: TSlideObject;
+begin
+  if R1 > R2 then begin t_ := R1; R1 := R2; R2 := t_; end;
+  if C1 > C2 then begin t_ := C1; C1 := C2; C2 := t_; end;
+  R1 := Max(0, R1); C1 := Max(0, C1); R2 := Min(T.Rows - 1, R2); C2 := Min(T.Cols - 1, C2);
+  { a block that cuts through merged cells grows until it holds them whole }
+  repeat
+    t_ := 0;
+    for r := R1 to R2 do
+      for c := C1 to C2 do
+      begin
+        OwnerOf(T, r, c, orr, occ);
+        k := T.CellAt(orr, occ);
+        if orr < R1 then begin R1 := orr; t_ := 1; end;
+        if occ < C1 then begin C1 := occ; t_ := 1; end;
+        if orr + k.RowSpan - 1 > R2 then begin R2 := Min(T.Rows - 1, orr + k.RowSpan - 1); t_ := 1; end;
+        if occ + k.ColSpan - 1 > C2 then begin C2 := Min(T.Cols - 1, occ + k.ColSpan - 1); t_ := 1; end;
+      end;
+  until t_ = 0;
+  if (R1 = R2) and (C1 = C2) then Exit;
+  for r := R1 to R2 do
+    for c := C1 to C2 do
+    begin
+      k := T.CellAt(r, c);
+      k.ColSpan := 1;
+      k.RowSpan := 1;
+      k.Covered := (r <> R1) or (c <> C1);
+    end;
+  T.CellAt(R1, C1).ColSpan := C2 - C1 + 1;
+  T.CellAt(R1, C1).RowSpan := R2 - R1 + 1;
+  LayoutTable(Deck, T);
+end;
+
+{ before a row or column is put in or taken out the merged cells it crosses are split up }
+procedure UnmergeCrossing(Deck: TDeck; T: TSlideObject; IsRow: Boolean; At, Count: Integer);
+var
+  r, c: Integer;
+  k: TSlideObject;
+begin
+  for r := 0 to T.Rows - 1 do
+    for c := 0 to T.Cols - 1 do
+    begin
+      k := T.CellAt(r, c);
+      if k.Covered or ((k.RowSpan <= 1) and (k.ColSpan <= 1)) then Continue;
+      if IsRow then
+      begin
+        if (r < At + Count) and (r + k.RowSpan > At) then UnmergeCell(Deck, T, r, c);
+      end
+      else if (c < At + Count) and (c + k.ColSpan > At) then UnmergeCell(Deck, T, r, c);
+    end;
+end;
+
 procedure InsertRow(Deck: TDeck; S: TSlide; T: TSlideObject; At: Integer);
 var
   c, i: Integer;
@@ -190,6 +323,7 @@ var
   src, cell: TSlideObject;
 begin
   At := Max(0, Min(T.Rows, At));
+  UnmergeCrossing(Deck, T, True, At, 1);
   m := Deck.FindMaster(S.Master);
   { the new row looks like the row it is made from (the one above, or the first) }
   for c := 0 to T.Cols - 1 do
@@ -219,6 +353,7 @@ var
   c, i: Integer;
 begin
   if (T.Rows <= 1) or (At < 0) or (At >= T.Rows) then Exit;
+  UnmergeCrossing(nil, T, True, At, 1);
   for c := T.Cols - 1 downto 0 do T.Cells.Delete(At * T.Cols + c);
   for i := At to T.Rows - 2 do T.RowMin[i] := T.RowMin[i + 1];
   Dec(T.Rows);
@@ -232,6 +367,7 @@ var
   src, cell: TSlideObject;
 begin
   At := Max(0, Min(T.Cols, At));
+  UnmergeCrossing(Deck, T, False, At, 1);
   m := Deck.FindMaster(S.Master);
   for r := T.Rows - 1 downto 0 do
   begin
@@ -256,6 +392,7 @@ var
   r, i: Integer;
 begin
   if (T.Cols <= 1) or (At < 0) or (At >= T.Cols) then Exit;
+  UnmergeCrossing(nil, T, False, At, 1);
   for r := T.Rows - 1 downto 0 do T.Cells.Delete(r * T.Cols + At);
   for i := At to T.Cols - 2 do T.ColW[i] := T.ColW[i + 1];
   Dec(T.Cols);
@@ -269,6 +406,7 @@ var
 begin
   for i := 0 to T.Cells.Count - 1 do
   begin
+    if TSlideObject(T.Cells[i]).Covered then Continue;
     g := TSlideObject(T.Cells[i]).Geom;
     if (X >= g.X) and (X < g.X + g.W) and (Y >= g.Y) and (Y < g.Y + g.H) then Exit(i);
   end;

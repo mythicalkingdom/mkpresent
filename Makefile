@@ -36,6 +36,8 @@ test:
 	build/test/pptx_test
 	$(FPC) -obuild/test/table_test tests/table_test.pas
 	build/test/table_test
+	$(FPC) -obuild/test/section_test tests/section_test.pas
+	build/test/section_test
 
 gui:
 	mkdir -p build

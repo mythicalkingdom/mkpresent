@@ -501,6 +501,7 @@ var
   r: TRect100;
   layer, cls, x: string;
   n, k, j: Integer;
+  cl: TSlideObject;
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   if InMaster then layer := 'backgroundobjects' else layer := 'layout';
@@ -531,8 +532,15 @@ begin
           Result := Result + '<table:table-row table:style-name="' +
             TableStyle('table-row', IntToStr(O.RowMin[k]), '<style:table-row-properties style:min-row-height="' + Mm(O.RowMin[k]) + '"/>') + '">';
           for j := 0 to O.Cols - 1 do
-            Result := Result + '<table:table-cell table:style-name="' + CellStyle(O.CellAt(k, j)) + '" office:value-type="string">@@SLOT' +
-              IntToStr(Slot(O.CellAt(k, j).Text)) + '@@</table:table-cell>';
+          begin
+            cl := O.CellAt(k, j);
+            Result := Result + IfThen(cl.Covered, '<table:covered-table-cell', '<table:table-cell') +
+              ' table:style-name="' + CellStyle(cl) + '"';
+            if not cl.Covered and (cl.ColSpan > 1) then Result := Result + ' table:number-columns-spanned="' + IntToStr(cl.ColSpan) + '"';
+            if not cl.Covered and (cl.RowSpan > 1) then Result := Result + ' table:number-rows-spanned="' + IntToStr(cl.RowSpan) + '"';
+            Result := Result + ' office:value-type="string">@@SLOT' + IntToStr(Slot(cl.Text)) + '@@' +
+              IfThen(cl.Covered, '</table:covered-table-cell>', '</table:table-cell>');
+          end;
           Result := Result + '</table:table-row>';
         end;
         Result := Result + '</table:table></draw:frame>';
@@ -637,6 +645,7 @@ begin
     end;
     pg := '<draw:page draw:name="page' + IntToStr(si + 1) + '"';
     if dp <> '' then pg := pg + ' draw:style-name="' + dp + '"';
+    if s.Section <> '' then pg := pg + ' mkp:section="' + XmlEsc(s.Section, True) + '"';
     pg := pg + ' draw:master-page-name="' + EncName(m.Name + '-' + m.Layouts[li].Name) + '"' +
       ' mkp:master="' + XmlEsc(m.Name, True) + '" mkp:layout="' + XmlEsc(m.Layouts[li].Name, True) + '">';
     Result := Result + pg;
@@ -1024,6 +1033,9 @@ begin
             cell.HasGeom := True;
             cell.Anchor := vaMiddle;
             cell.Inset := 150;
+            cell.Covered := TagOf(cellN) = 'table:covered-table-cell';
+            cell.ColSpan := Max(1, StrToIntDef(Attr(cellN, 'table:number-columns-spanned'), 1));
+            cell.RowSpan := Max(1, StrToIntDef(Attr(cellN, 'table:number-rows-spanned'), 1));
             gp := Props(Attr(cellN, 'table:style-name'), 'style:table-cell-properties');
             if gp <> nil then
             begin
@@ -1508,6 +1520,7 @@ begin
         sl := TSlide.Create;
         sl.Master := mname;
         sl.Layout := lname;
+        sl.Section := Attr(pg, 'mkp:section');
         gp := ld.Props(Attr(pg, 'draw:style-name'), 'style:drawing-page-properties');
         if gp <> nil then
         begin

@@ -152,6 +152,65 @@ begin
       d3.Free;
     end;
 
+    { merged cells }
+    d2 := TDeck.Create;
+    d3 := nil;
+    try
+      s := d2.AddSlide('Default', 'Title and Body');
+      t := AddTable(d2, s, 3, 3, Rect100(2000, 4000, 24000, 3000));
+      SetCell(t, 0, 0, 'Title across');
+      MergeCells(d2, t, 0, 0, 0, 2);
+      Check((t.CellAt(0, 0).ColSpan = 3) and t.CellAt(0, 1).Covered and t.CellAt(0, 2).Covered, 'merged across');
+      Check(t.CellAt(0, 0).Geom.W = t.ColW[0] + t.ColW[1] + t.ColW[2], 'the merged cell is as wide as the columns it covers');
+      Check(CellIndexAt(t, t.CellAt(0, 0).Geom.X + t.ColW[0] + 50, t.CellAt(0, 0).Geom.Y + 50) = 0, 'a click on the covered place finds the merged cell');
+      MergeCells(d2, t, 1, 0, 2, 0);
+      Check((t.CellAt(1, 0).RowSpan = 2) and t.CellAt(2, 0).Covered, 'merged down');
+      Check(t.CellAt(1, 0).Geom.H = t.CellAt(1, 1).Geom.H + t.CellAt(2, 1).Geom.H, 'the merged cell is as tall as its rows');
+      OwnerOf(t, 2, 0, i, k);
+      Check((i = 1) and (k = 0), 'owner of a covered cell');
+      { a block that cuts a merged cell takes it whole }
+      MergeCells(d2, t, 0, 2, 1, 2);
+      Check((t.CellAt(0, 0).ColSpan = 3) and (t.CellAt(0, 0).RowSpan = 3), 'the block grew over the merged cell: ' + IntToStr(t.CellAt(0, 0).ColSpan) + 'x' + IntToStr(t.CellAt(0, 0).RowSpan));
+      UnmergeCell(d2, t, 1, 2);
+      Check((t.CellAt(0, 0).ColSpan = 1) and not t.CellAt(0, 1).Covered and not t.CellAt(1, 0).Covered and not t.CellAt(2, 2).Covered, 'split');
+      MergeCells(d2, t, 0, 0, 0, 1);
+      MergeCells(d2, t, 2, 1, 2, 2);
+      InsertColumn(d2, s, t, 1);
+      Check(t.Cols = 4, 'column added');
+      Check((t.CellAt(0, 0).ColSpan = 1) and not t.CellAt(0, 1).Covered, 'a merged cell the new column cuts through is split');
+      ed := TDeckEditor.Create(d2);
+      try
+        ed.SlideIndex := 0;
+        ed.Selected := s.Objects.IndexOf(t);
+        ed.TableOp(toMergeRight, 1, 1);
+        Check(t.CellAt(1, 1).ColSpan = 2, 'merge right from the editor');
+        ed.Undo;
+        Check(Find(d2.Slides[0]).CellAt(1, 1).ColSpan = 1, 'undo of a merge');
+      finally
+        ed.Free;
+      end;
+      s := d2.Slides[0];
+      t := Find(s);
+      MergeCells(d2, t, 0, 0, 0, 3);
+      SetCell(t, 0, 0, 'Merged & kept');
+      SaveOdp(d2, 'build/test/merge.odp');
+      d3 := TDeck.Create;
+      w.Clear;
+      LoadOdp(d3, 'build/test/merge.odp', w);
+      t2 := Find(d3.Slides[0]);
+      Check((t2 <> nil) and (t2.CellAt(0, 0).ColSpan = 4) and t2.CellAt(0, 3).Covered, 'odp: merged cell comes back');
+      FreeAndNil(d3);
+      SavePptx(d2, 'build/test/merge.pptx', w);
+      d3 := TDeck.Create;
+      LoadPptx(d3, 'build/test/merge.pptx', w);
+      t2 := Find(d3.Slides[0]);
+      Check((t2 <> nil) and (t2.CellAt(0, 0).ColSpan = 4) and t2.CellAt(0, 2).Covered, 'pptx: merged cell comes back');
+      ExportDeckPdf(d2, 'build/test/merge.pdf');
+    finally
+      d3.Free;
+      d2.Free;
+    end;
+
     { PDF }
     ExportDeckPdf(d, 'build/test/table.pdf');
     Check(FileExists('build/test/table.pdf'), 'pdf written');

@@ -85,6 +85,8 @@ type
       text. Fill, line and anchor of a cell are the cell's own. }
     FlipH, FlipV: Boolean;              { a line or arrow: it starts at the right (FlipH) / at the bottom (FlipV) of its box }
     Owner: TSlideObject;                { a cell: its table }
+    ColSpan, RowSpan: Integer;          { a cell: how many columns and rows it covers (1 = just its own place) }
+    Covered: Boolean;                   { a cell: it lies under the merged cell to its left or above; it has no look of its own }
     Rows, Cols: Integer;
     ColW: array of Integer;             { 1/100 mm, they add up to Geom.W }
     RowMin: array of Integer;           { the least height of a row; a row grows with its text }
@@ -144,6 +146,7 @@ type
     Objects: TObjectList;               { in drawing order, the last one on top }
     Notes: TRichDoc;                    { speaker notes }
     Hidden: Boolean;
+    Section: string;            { not empty: a section of the deck starts at this slide and runs to the next one that has a name }
     HasBg: Boolean;
     Bg: Cardinal;
     BgSlot: Integer;                    { as FillSlot }
@@ -457,6 +460,8 @@ begin
   LineWidth := 25;
   FillSlot := -1;
   LineSlot := -1;
+  ColSpan := 1;
+  RowSpan := 1;
   if AKind = okText then Text := TRichDoc.Create;
   if AKind = okTable then Cells := TObjectList.Create(True);
 end;
@@ -939,6 +944,9 @@ begin
   Result.ImagePxW := O.ImagePxW;
   Result.ImagePxH := O.ImagePxH;
   Result.Alt := O.Alt;
+  Result.ColSpan := O.ColSpan;
+  Result.RowSpan := O.RowSpan;
+  Result.Covered := O.Covered;
   Result.FlipH := O.FlipH;
   Result.FlipV := O.FlipV;
   Result.Rows := O.Rows;
@@ -971,6 +979,7 @@ begin
   Result.Master := S.Master;
   Result.Layout := S.Layout;
   Result.Hidden := S.Hidden;
+  Result.Section := S.Section;
   Result.TransKind := S.TransKind;
   Result.TransDir := S.TransDir;
   Result.TransSpeed := S.TransSpeed;

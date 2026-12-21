@@ -854,7 +854,6 @@ var
   header: Boolean;
   c: TCol;
   paras: TParaArray;
-  merged: Boolean;
   props: TCharProps;
   p: Integer;
 begin
@@ -881,7 +880,6 @@ begin
   end;
   header := At(El(Tbl, 'a:tblPr'), 'firstRow') = '1';
   nr := 0;
-  merged := False;
   tr := Tbl.FirstChild;
   while tr <> nil do
   begin
@@ -901,7 +899,9 @@ begin
           cell.Anchor := vaTop;
           cell.Inset := 91;
           FDeck.PrepareFrame(cell, FCurMaster);
-          if HasAt(tc, 'gridSpan') or HasAt(tc, 'rowSpan') or HasAt(tc, 'hMerge') or HasAt(tc, 'vMerge') then merged := True;
+          cell.ColSpan := Max(1, AtInt(tc, 'gridSpan', 1));
+          cell.RowSpan := Max(1, AtInt(tc, 'rowSpan', 1));
+          cell.Covered := (At(tc, 'hMerge') = '1') or (At(tc, 'vMerge') = '1');
           tx := El(tc, 'a:txBody');
           paras := TextParas(tx, MakeChain([El(tx, 'a:lstStyle'), FPresDefault]), 'other', False);
           for p := 0 to High(paras) do paras[p].StyleName := 'Normal';
@@ -962,7 +962,13 @@ begin
   if (nr = 0) or (nc = 0) then begin t.Free; Exit; end;
   t.Rows := nr;
   t.Cols := nc;
-  if merged then Warn('Merged table cells are shown as separate cells.');
+  { spans that run off the grid are cut back }
+  for i := 0 to t.Cells.Count - 1 do
+    with TSlideObject(t.Cells[i]) do
+    begin
+      ColSpan := Min(ColSpan, nc - i mod nc);
+      RowSpan := Min(RowSpan, nr - i div nc);
+    end;
   Warn('The look of a table style is approximated.');
   if S <> nil then S.Objects.Add(t) else Decor.Add(t);
 end;
@@ -1422,8 +1428,10 @@ var
   root, n, sz: TDOMNode;
   pres: TXMLDocument;
   pname, thm: string;
-  mparts, sparts: TStringList;
+  mparts, sparts, sids: TStringList;
   th: TDeckTheme;
+  sec: TDOMNode;
+  k: Integer;
 begin
   sink := TZipSink.Create;
   sink.Names := FFiles;
@@ -1451,6 +1459,7 @@ begin
   FMinor := 'Liberation Sans';
   mparts := TStringList.Create;
   sparts := TStringList.Create;
+  sids := TStringList.Create;
   try
     n := El(root, 'p:sldMasterIdLst');
     if n <> nil then n := n.FirstChild;
@@ -1463,7 +1472,7 @@ begin
     if n <> nil then n := n.FirstChild;
     while n <> nil do
     begin
-      if n.NodeName = 'p:sldId' then sparts.Add(RelTarget(pname, At(n, 'r:id')));
+      if n.NodeName = 'p:sldId' then begin sparts.Add(RelTarget(pname, At(n, 'r:id'))); sids.Add(At(n, 'id')); end;
       n := n.NextSibling;
     end;
     if mparts.Count = 0 then raise Exception.Create('The file has no slide master');
@@ -1480,9 +1489,29 @@ begin
     for i := 0 to mparts.Count - 1 do ReadMaster(mparts[i], i);
     notes := 0;
     for i := 0 to sparts.Count - 1 do ReadSlide(sparts[i], i, notes);
+    { sections: the first slide of each names it }
+    n := El(El(El(root, 'p:extLst'), 'p:ext'), 'p14:sectionLst');
+    if n <> nil then
+    begin
+      sz := n.FirstChild;
+      while sz <> nil do
+      begin
+        if sz.NodeName = 'p14:section' then
+        begin
+          sec := El(El(sz, 'p14:sldIdLst'), 'p14:sldId');
+          if sec <> nil then
+          begin
+            k := sids.IndexOf(At(sec, 'id'));
+            if (k >= 0) and (k < FDeck.SlideCount) then FDeck.Slides[k].Section := At(sz, 'name');
+          end;
+        end;
+        sz := sz.NextSibling;
+      end;
+    end;
   finally
     mparts.Free;
     sparts.Free;
+    sids.Free;
   end;
   FDeck.SyncStyles;
   LayoutAllTables(FDeck);

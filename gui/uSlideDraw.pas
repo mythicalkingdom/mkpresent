@@ -245,6 +245,7 @@ begin
       for i := 0 to O.Cells.Count - 1 do
       begin
         cell := TSlideObject(O.Cells[i]);
+        if cell.Covered then Continue;
         x1 := OX + Round(cell.Geom.X * Scale);
         y1 := OY + Round(cell.Geom.Y * Scale);
         x2 := OX + Round((cell.Geom.X + cell.Geom.W) * Scale);

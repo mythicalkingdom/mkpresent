@@ -14,12 +14,12 @@ const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmTransition, cmShowStart, cmShowCurrent, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
+  TCmd = (cmTransition, cmSecAdd, cmSecRename, cmSecRemove, cmShowStart, cmShowCurrent, cmShowPresenter, cmAbout, cmHeaderFooter, cmMasterText, cmMasterDark, cmMasterUse, cmMasterNew, cmMasterRename, cmMasterDelete, cmFieldNumber, cmFieldDate, cmPhDate, cmShapeFill, cmShapeLine, cmTheme, cmMasterEnter, cmMasterApply, cmMasterCancel, cmLayoutNew, cmLayoutRename, cmLayoutDelete, cmMasterBg,
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
-    cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol,
+    cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol, cmMergeRight, cmMergeDown, cmSplitCell,
     cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
@@ -101,6 +101,8 @@ type
     procedure CanvasSelection(Sender: TObject);
     procedure SorterSelect(Sender: TObject);
     procedure SorterMoved(Sender: TObject);
+    procedure SorterSection(Sender: TObject);
+    procedure SectionCommand(Cmd: TCmd);
     procedure LayoutPicked(Sender: TObject);
     procedure EdChanged(Sender: TObject);
     procedure DoClose(Sender: TObject; var CanClose: Boolean);
@@ -194,6 +196,7 @@ begin
   FSorter.Width := S_(190);
   FSorter.OnSelect := @SorterSelect;
   FSorter.OnMoved := @SorterMoved;
+  FSorter.OnSection := @SorterSection;
   FSplit := TSplitter.Create(Self);
   FSplit.Parent := Self;
   FSplit.Align := alLeft;
@@ -354,6 +357,10 @@ begin
   Item('Hide / Show Slide', cmHide);
   Item('Transition...', cmTransition);
   FMenu.AddSep;
+  Item('Add Section Here...', cmSecAdd);
+  Item('Rename Section...', cmSecRename);
+  Item('Remove Section', cmSecRemove);
+  FMenu.AddSep;
   Item('Move Slide Up', cmSlideUp, VK_PRIOR, [ssCtrl, ssShift]);
   Item('Move Slide Down', cmSlideDown, VK_NEXT, [ssCtrl, ssShift]);
   FMenu.AddMenu('Master', 'M');
@@ -392,6 +399,10 @@ begin
   FMenu.AddSep;
   Item('Delete Row', cmDelRow);
   Item('Delete Column', cmDelCol);
+  FMenu.AddSep;
+  Item('Merge with Cell Right', cmMergeRight);
+  Item('Merge with Cell Below', cmMergeDown);
+  Item('Split Cell', cmSplitCell);
   FMenu.AddMenu('Insert', 'I');
   Item('Text Box', cmTextBox);
   Item('Rectangle', cmRect);
@@ -1045,7 +1056,7 @@ begin
           FCanvas.BeginEdit(False);
         end;
       end;
-    cmRowAbove..cmDelCol:
+    cmRowAbove..cmDelCol, cmMergeRight..cmSplitCell:
       begin
         if FCanvas.CellRC(i, j) then
         begin
@@ -1057,6 +1068,9 @@ begin
             cmColRight: ed.TableOp(toColRight, i, j);
             cmDelRow: ed.TableOp(toDelRow, i, j);
             cmDelCol: ed.TableOp(toDelCol, i, j);
+            cmMergeRight: ed.TableOp(toMergeRight, i, j);
+            cmMergeDown: ed.TableOp(toMergeDown, i, j);
+            cmSplitCell: ed.TableOp(toSplit, i, j);
           end;
           t.Modified := True;
           UpdateAll;
@@ -1112,6 +1126,7 @@ begin
           UpdateAll;
         end;
       end;
+    cmSecAdd..cmSecRemove: SectionCommand(Cmd);
     cmTransition:
       if (t.Session <> nil) or (ed.CurrentSlide = nil) then FNotice := 'Not in the master view'
       else
@@ -1314,6 +1329,45 @@ begin
   FCanvas.Refresh;
   UpdateStatus;
   CanvasSelection(nil);
+end;
+
+procedure TMainForm.SorterSection(Sender: TObject);
+begin
+  SectionCommand(cmSecRename);
+end;
+
+{ the section of the current slide is the one that began at or before it }
+procedure TMainForm.SectionCommand(Cmd: TCmd);
+var
+  t: TDeckTab;
+  i, start: Integer;
+  nm: string;
+begin
+  t := Tab;
+  if (t = nil) or (t.Session <> nil) or (t.Ed.CurrentSlide = nil) then Exit;
+  start := -1;
+  for i := t.Ed.SlideIndex downto 0 do
+    if t.Deck.Slides[i].Section <> '' then begin start := i; Break; end;
+  case Cmd of
+    cmSecAdd:
+      begin
+        nm := '';
+        if InputQuery('Add Section', 'Name of the section that starts at this slide', nm) and (Trim(nm) <> '') then
+          t.Ed.SetSection(t.Ed.SlideIndex, nm);
+      end;
+    cmSecRename:
+      if start < 0 then FNotice := 'This slide is not in a section'
+      else
+      begin
+        nm := t.Deck.Slides[start].Section;
+        if InputQuery('Rename Section', 'Name of the section', nm) and (Trim(nm) <> '') then t.Ed.SetSection(start, nm);
+      end;
+    cmSecRemove:
+      if start < 0 then FNotice := 'This slide is not in a section'
+      else t.Ed.SetSection(start, '');
+  end;
+  t.Modified := True;
+  UpdateAll;
 end;
 
 procedure TMainForm.SorterMoved(Sender: TObject);

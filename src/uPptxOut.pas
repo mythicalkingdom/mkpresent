@@ -21,7 +21,7 @@ procedure SavePptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia;
+uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia, uTable;
 
 type
   TPart = record
@@ -80,7 +80,8 @@ type
     function FillXml(O: TSlideObject): string;
     function LineXml(O: TSlideObject): string;
     function XfrmXml(const R: TRect100): string;
-    function CellXml(C: TSlideObject; M: TMaster): string;
+    function CellXml(C: TSlideObject; M: TMaster; const TcAttrs: string): string;
+    function SectionsXml: string;
     function ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObject; InMaster: Boolean): string;
     function PhXml(M: TMaster; LayoutIdx: Integer; const Kind: string; Index: Integer): string;
     function BgXml(RGB: Cardinal; Slot: Integer): string;
@@ -635,7 +636,38 @@ begin
   Result := Result + '/>';
 end;
 
-function TPptx.CellXml(C: TSlideObject; M: TMaster): string;
+{ the sections of the deck (PowerPoint 2010 extension): every slide belongs to one, so slides before the first named one go into a section of their own }
+function TPptx.SectionsXml: string;
+var
+  i, n: Integer;
+  open_: Boolean;
+  nm: string;
+  any: Boolean;
+begin
+  any := False;
+  for i := 0 to FDeck.SlideCount - 1 do if FDeck.Slides[i].Section <> '' then any := True;
+  if not any then Exit('');
+  Result := '<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">';
+  open_ := False;
+  n := 0;
+  for i := 0 to FDeck.SlideCount - 1 do
+  begin
+    nm := FDeck.Slides[i].Section;
+    if (nm <> '') or ((i = 0) and not open_) then
+    begin
+      if open_ then Result := Result + '</p14:sldIdLst></p14:section>';
+      if nm = '' then nm := 'Default Section';
+      Inc(n);
+      Result := Result + '<p14:section name="' + EscA(nm) + '" id="{6F8A1C00-0000-4000-8000-' + Format('%.12d', [n]) + '}"><p14:sldIdLst>';
+      open_ := True;
+    end;
+    Result := Result + '<p14:sldId id="' + IntToStr(256 + i) + '"/>';
+  end;
+  if open_ then Result := Result + '</p14:sldIdLst></p14:section>';
+  Result := Result + '</p14:sectionLst></p:ext></p:extLst>';
+end;
+
+function TPptx.CellXml(C: TSlideObject; M: TMaster; const TcAttrs: string): string;
   function Edge(const Tag: string): string;
   begin
     if C.HasLine then
@@ -645,7 +677,7 @@ function TPptx.CellXml(C: TSlideObject; M: TMaster): string;
 begin
   MeasureGeom(C.Text, Mm100ToTwips(Max(C.Geom.W - 2 * C.Inset, 100)));
   FSpace := 1.0;
-  Result := '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>' + ParasXml(C.Text, M) + '</a:txBody><a:tcPr marL="' + IntToStr(Emu(C.Inset)) +
+  Result := '<a:tc' + TcAttrs + '><a:txBody><a:bodyPr/><a:lstStyle/>' + ParasXml(C.Text, M) + '</a:txBody><a:tcPr marL="' + IntToStr(Emu(C.Inset)) +
     '" marR="' + IntToStr(Emu(C.Inset)) + '" marT="' + IntToStr(Emu(C.Inset)) + '" marB="' + IntToStr(Emu(C.Inset)) + '" anchor="' +
     IfThen(C.Anchor = vaMiddle, 'ctr', IfThen(C.Anchor = vaBottom, 'b', 't')) + '">' + Edge('lnL') + Edge('lnR') + Edge('lnT') + Edge('lnB');
   if C.HasFill then Result := Result + ColorXml(C.FillColor, C.FillSlot) else Result := Result + '<a:noFill/>';
@@ -658,7 +690,9 @@ function TPptx.ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObj
 var
   r: TRect100;
   id, nm, rid, media, ptag: string;
-  ri, ci: Integer;
+  ri, ci, rowh, orr, occ: Integer;
+  cl: TSlideObject;
+  tca: string;
   sc: Double;
   isPh, hasPos: Boolean;
 begin
@@ -707,9 +741,31 @@ begin
         Result := Result + '</a:tblGrid>';
         for ri := 0 to O.Rows - 1 do
         begin
-          Result := Result + '<a:tr h="' + IntToStr(Emu(O.CellAt(ri, 0).Geom.H)) + '">';
+          { the height of a row: that of a cell that lies in this row only, else a share of the merged cell }
+          rowh := 0;
           for ci := 0 to O.Cols - 1 do
-            Result := Result + CellXml(O.CellAt(ri, ci), M);
+            with O.CellAt(ri, ci) do
+              if not Covered then
+                if RowSpan <= 1 then rowh := Max(rowh, Geom.H)
+                else if rowh = 0 then rowh := Geom.H div RowSpan;
+          Result := Result + '<a:tr h="' + IntToStr(Emu(rowh)) + '">';
+          for ci := 0 to O.Cols - 1 do
+          begin
+            cl := O.CellAt(ri, ci);
+            tca := '';
+            if cl.Covered then
+            begin
+              OwnerOf(O, ri, ci, orr, occ);
+              if occ < ci then tca := tca + ' hMerge="1"';
+              if orr < ri then tca := tca + ' vMerge="1"';
+            end
+            else
+            begin
+              if cl.ColSpan > 1 then tca := tca + ' gridSpan="' + IntToStr(cl.ColSpan) + '"';
+              if cl.RowSpan > 1 then tca := tca + ' rowSpan="' + IntToStr(cl.RowSpan) + '"';
+            end;
+            Result := Result + CellXml(cl, M, tca);
+          end;
           Result := Result + '</a:tr>';
         end;
         Result := Result + '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>';
@@ -1019,7 +1075,7 @@ begin
   Result := Result + '<p:sldIdLst>';
   for i := 0 to High(SlideRIds) do Result := Result + '<p:sldId id="' + IntToStr(256 + i) + '" r:id="' + SlideRIds[i] + '"/>';
   Result := Result + '</p:sldIdLst><p:sldSz cx="' + IntToStr(Emu(FDeck.Width)) + '" cy="' + IntToStr(Emu(FDeck.Height)) + '"/>' +
-    '<p:notesSz cx="6858000" cy="9144000"/></p:presentation>';
+    '<p:notesSz cx="6858000" cy="9144000"/>' + SectionsXml + '</p:presentation>';
 end;
 
 { --------------------------------------------------------------------------------------------------- the file }
