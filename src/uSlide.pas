@@ -59,8 +59,9 @@ type
   TLayoutArray = array of TLayoutDef;
 
   { how an object comes onto the slide in the show (entrance effects only) }
-  TAnimClass = (acEntrance, acEmphasis, acExit);
-  TAnimEffect = (aeNone, aeAppear, aeFade, aeFly, aeWipe, aeZoom, aeSpin, aeGrow);   { spin and grow are emphasis; the others are entrance and exit }
+  TAnimClass = (acEntrance, acEmphasis, acExit, acPath);
+  { spin and grow are emphasis; line, circle and custom are motion paths; the others are entrance and exit }
+  TAnimEffect = (aeNone, aeAppear, aeFade, aeFly, aeWipe, aeZoom, aeSpin, aeGrow, aeLine, aeCircle, aeCustom);
   TAnimStart = (asClick, asWith, asAfter);      { on a click, together with the one before, after the one before }
 
   TAnim = record
@@ -70,6 +71,11 @@ type
     DurMs, DelayMs: Integer;
     Order: Integer;                     { the place in the slide's animation; the objects of a slide are taken in this order }
     ByPara: Boolean;                    { text: one paragraph after the other, each on a click }
+    Split: Integer;                     { text: 0 all at once, 1 word by word, 2 letter by letter (entrance and exit) }
+    SplitPct: Integer;                  { the next word or letter starts after this per cent of the duration }
+    Dist: Integer;                      { motion path line and circle: its size in per cent of the slide }
+    Path: string;                       { motion path custom: "M 0 0 L 0.2 0.1 C ... E", fractions of the slide size, relative to where the object is }
+    Trigger: Integer;                   { 0: part of the slide's order; else it plays when the object with this Uid is clicked in the show }
   end;
 
   TAnimSet = array[TAnimClass] of TAnim;
@@ -103,6 +109,7 @@ type
     Inset: Integer;
     HasFill, HasLine: Boolean;
     FillColor, LineColor: Cardinal;     { $RRGGBB: always the colour to draw }
+    Uid: Integer;                       { 0, or a number that is unique on the slide: the object is the trigger of an animation }
     Anims: TAnimSet;                    { how it comes in, what it does while it is there, how it goes: each may be aeNone }
     Grad: TGradient;                    { HasFill and Grad.Active: the fill is this gradient (FillColor keeps its first colour) }
     DecorLayout: string;                { an object of a master's Decor: '' = on every slide of the master, else only on slides of this layout }
@@ -1060,6 +1067,7 @@ begin
   Result.FillSlot := O.FillSlot;
   Result.Grad := O.Grad;
   Result.Anims := O.Anims;
+  Result.Uid := O.Uid;
   Result.CropL := O.CropL; Result.CropT := O.CropT; Result.CropR := O.CropR; Result.CropB := O.CropB;
   Result.DecorLayout := O.DecorLayout;
   Result.PlaceOptional := O.PlaceOptional;

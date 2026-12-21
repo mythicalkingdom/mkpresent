@@ -8,7 +8,7 @@ unit uShow;
 interface
 
 uses Classes, SysUtils, Math, Forms, Controls, Graphics, ExtCtrls, LCLType, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
-  Process, LCLIntf,{$IFDEF LCLGTK2} Gtk2, Gdk2, Gdk2x,{$ENDIF} uSlide, uSlideDraw, uTransFx, uMedia, uRotate, uAnim;
+  Types, Process, LCLIntf,{$IFDEF LCLGTK2} Gtk2, Gdk2, Gdk2x,{$ENDIF} uSlide, uSlideDraw, uTransFx, uMedia, uRotate, uAnim;
 
 { Start: the slide to begin with; Presenter: also open the presenter view }
 procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
@@ -56,6 +56,10 @@ type
     AnimDone: Integer;           { the groups before this one are shown }
     AnimRun: Boolean;            { the group AnimDone is playing }
     AnimGT0: QWord;              { when it started, 0 = waiting for the transition to end }
+    ItemDone: array of Boolean;  { the effects that wait for a click on an object: have they played }
+    TrigUid: Integer;            { the object whose click started the effects that play now, 0 = a step of the slide }
+    AnimFirst: Integer;          { the first group that has an effect in the order of the slide }
+    Scratch: TBGRABitmap;        { a text that comes by word or letter is drawn again for each picture }
     RunIdx: array of Integer;    { the effects of the group that plays, by place in the slide }
     Segs, Layers: array of TBGRABitmap;   { what is still around the effects, and the objects that come in }
     Boxes: array of TRect;
@@ -69,6 +73,10 @@ type
     destructor Destroy; override;
     procedure AnimSetup(Fully: Boolean);
     function AnimGateFn(O: TSlideObject; out Lo, Hi: Integer): Boolean;
+    function AnimOffsetFn(O: TSlideObject; out Fx, Fy: Double): Boolean;
+    function IsDone(I: Integer): Boolean;
+    function TriggerAt(X, Y, W, H: Integer): Integer;
+    function TriggerStart(Uid: Integer): Boolean;
     procedure AnimFreeRun;
     procedure AnimBuildRun(W, H: Integer);
     procedure AnimFinish;
@@ -101,6 +109,7 @@ type
 destructor TShow.Destroy;
 begin
   AnimGate := nil;
+  AnimOffset := nil;
   AnimFreeRun;
   StopMedia;
   CurBmp.Free;
@@ -222,7 +231,8 @@ begin
   if (Length(AnimItems) > 0) and (Pos < Length(Vis)) then
   begin
     floor := 1;
-    if AnimItems[0].Group = 0 then floor := 0;
+    if AnimFirst = 0 then floor := 0;
+    if AnimRun and (TrigUid <> 0) then begin AnimFinish; Invalidate; Exit; end;
     if AnimRun then begin AnimFinish; Dec(AnimDone); FreeAndNil(CurBmp); Invalidate; Exit; end;
     if AnimDone > floor then
     begin
@@ -240,6 +250,8 @@ end;
 procedure TShow.AnimSetup(Fully: Boolean);
 var
   s: TSlide;
+  i: Integer;
+  hasMain: Boolean;
 begin
   AnimFreeRun;
   AnimItems := nil;
@@ -247,18 +259,39 @@ begin
   AnimDone := 0;
   AnimRun := False;
   AnimGT0 := 0;
+  TrigUid := 0;
+  ItemDone := nil;
+  AnimFirst := 1;
   AnimGate := nil;
+  AnimOffset := nil;
   s := SlideAt(Pos);
   if s = nil then Exit;
   AnimItems := BuildTimeline(s, AnimGroups);
   if Length(AnimItems) = 0 then Exit;
   AnimGate := @AnimGateFn;
-  if Fully then AnimDone := AnimGroups
-  else if AnimItems[0].Group > 0 then AnimDone := 1       { nothing comes by itself: the first click starts the first step }
+  AnimOffset := @AnimOffsetFn;
+  SetLength(ItemDone, Length(AnimItems));
+  for i := 0 to High(AnimItems) do
+  begin
+    ItemDone[i] := Fully;
+    if AnimItems[i].Trig = 0 then
+      if (AnimFirst = 1) and (AnimItems[i].Group = 0) then AnimFirst := 0;
+  end;
+  hasMain := False;
+  for i := 0 to High(AnimItems) do if AnimItems[i].Trig = 0 then hasMain := True;
+  if not hasMain then AnimFirst := 1;
+  if Fully or not hasMain then AnimDone := AnimGroups
+  else if AnimFirst > 0 then AnimDone := 1       { nothing comes by itself: the first click starts the first step }
   else AnimRun := True;
 end;
 
 { is the object drawn yet, and how many of its paragraphs }
+function TShow.IsDone(I: Integer): Boolean;
+begin
+  if AnimItems[I].Trig <> 0 then Result := (I <= High(ItemDone)) and ItemDone[I]
+  else Result := AnimItems[I].Group < AnimDone;
+end;
+
 function TShow.AnimGateFn(O: TSlideObject; out Lo, Hi: Integer): Boolean;
 var
   i: Integer;
@@ -280,7 +313,7 @@ begin
   visible := not hasIn;
   if visible then h := MaxInt else h := -2;
   for i := 0 to High(AnimItems) do
-    if (AnimItems[i].Obj = O) and (AnimItems[i].Group < AnimDone) then
+    if (AnimItems[i].Obj = O) and IsDone(i) then
       case AnimItems[i].Cls of
         acEntrance:
           begin
@@ -293,12 +326,75 @@ begin
   Result := visible and (h <> -2);
 end;
 
+{ where an object is after the motion paths that are over }
+function TShow.AnimOffsetFn(O: TSlideObject; out Fx, Fy: Double): Boolean;
+var
+  i: Integer;
+  x, y: Double;
+begin
+  Fx := 0;
+  Fy := 0;
+  Result := False;
+  for i := 0 to High(AnimItems) do
+    if (AnimItems[i].Obj = O) and (AnimItems[i].Cls = acPath) and IsDone(i) then
+    begin
+      PathPoint(AnimItems[i].Path, 1, x, y);
+      Fx := Fx + x;
+      Fy := Fy + y;
+      Result := True;
+    end;
+end;
+
+{ the object under a point of the screen that starts effects when it is clicked, as its Uid; 0 when there is none }
+function TShow.TriggerAt(X, Y, W, H: Integer): Integer;
+var
+  sc: Double;
+  sx, sy, i, k: Integer;
+  rx, ry: Double;
+  sl: TSlide;
+  o: TSlideObject;
+  r: TRect100;
+  pend: Boolean;
+begin
+  Result := 0;
+  if (Pos >= Length(Vis)) or (W <= 0) or (H <= 0) or AnimRun or Animating then Exit;
+  sl := Deck.Slides[Vis[Pos]];
+  sc := Min(W / Deck.Width, H / Deck.Height);
+  sx := Round((X - (W - Deck.Width * sc) / 2) / sc);
+  sy := Round((Y - (H - Deck.Height * sc) / 2) / sc);
+  for i := sl.Objects.Count - 1 downto 0 do
+  begin
+    o := TSlideObject(sl.Objects[i]);
+    if o.Uid = 0 then Continue;
+    pend := False;
+    for k := 0 to High(AnimItems) do if (AnimItems[k].Trig = o.Uid) and not IsDone(k) then pend := True;
+    if not pend then Continue;
+    r := Deck.RectOf(sl, o);
+    rx := sx;
+    ry := sy;
+    if (o.Rotation <> 0) and Rotatable(o) then RotatePoint(r.X + r.W / 2, r.Y + r.H / 2, -o.Rotation, sx, sy, rx, ry);
+    if (rx >= r.X) and (rx <= r.X + r.W) and (ry >= r.Y) and (ry <= r.Y + r.H) then Exit(o.Uid);
+  end;
+end;
+
+function TShow.TriggerStart(Uid: Integer): Boolean;
+begin
+  Result := False;
+  if (Uid = 0) or AnimRun or Animating then Exit;
+  TrigUid := Uid;
+  AnimRun := True;
+  AnimGT0 := GetTickCount64;
+  AnimFreeRun;
+  Result := True;
+end;
+
 procedure TShow.AnimFreeRun;
 var
   i: Integer;
 begin
   for i := 0 to High(Segs) do Segs[i].Free;
   for i := 0 to High(Layers) do Layers[i].Free;
+  FreeAndNil(Scratch);
   Segs := nil;
   Layers := nil;
   Boxes := nil;
@@ -313,6 +409,7 @@ var
   sc: Double;
   ox, oy: Integer;
   lo, hi: Integer;
+  fx, fy: Double;
 begin
   AnimFreeRun;
   SegW := W;
@@ -321,7 +418,7 @@ begin
   if s = nil then Exit;
   n := 0;
   for i := 0 to High(AnimItems) do
-    if AnimItems[i].Group = AnimDone then
+    if (AnimItems[i].Trig = TrigUid) and ((TrigUid <> 0) or (AnimItems[i].Group = AnimDone)) then
     begin
       SetLength(RunIdx, n + 1);
       SetLength(z, n + 1);
@@ -367,14 +464,22 @@ begin
     else if AnimGateFn(AnimItems[RunIdx[k]].Obj, lo, hi) then       { it leaves, or does something, as it is now }
       DrawObjectAlone(Layers[k], Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc, lo, hi);
     Boxes[k] := ObjectPixelBox(Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc);
+    if AnimOffsetFn(AnimItems[RunIdx[k]].Obj, fx, fy) then OffsetRect(Boxes[k], Round(fx * Deck.Width * sc), Round(fy * Deck.Height * sc));
   end;
 end;
 
 procedure TShow.AnimFinish;
+var
+  i: Integer;
 begin
   AnimRun := False;
   AnimGT0 := 0;
-  Inc(AnimDone);
+  if TrigUid <> 0 then
+  begin
+    for i := 0 to High(AnimItems) do if AnimItems[i].Trig = TrigUid then ItemDone[i] := True;
+    TrigUid := 0;
+  end
+  else Inc(AnimDone);
   AnimFreeRun;
   FreeAndNil(CurBmp);
 end;
@@ -406,7 +511,7 @@ begin
   if AnimRun and (not Animating) then
   begin
     if AnimGT0 = 0 then AnimGT0 := GetTickCount64;
-    if GetTickCount64 - AnimGT0 >= QWord(GroupEndMs(AnimItems, AnimDone)) then AnimFinish;
+    if GetTickCount64 - AnimGT0 >= QWord(RunEndMs(AnimItems, AnimDone, TrigUid)) then AnimFinish;
     Invalidate;
   end;
   if Animating then
@@ -474,6 +579,7 @@ end;
 
 procedure TShow.ClickAt(X, Y, W, H: Integer; Right: Boolean);
 var
+  tu: Integer;
   sc: Double;
   sx, sy, i, px, py: Integer;
   rx, ry: Double;
@@ -482,6 +588,11 @@ var
   r: TRect100;
   url: string;
 begin
+  if not Right then
+  begin
+    tu := TriggerAt(X, Y, W, H);
+    if (tu <> 0) and TriggerStart(tu) then begin Invalidate; Exit; end;
+  end;
   if (not Right) and (Pos < Length(Vis)) and (W > 0) and (H > 0) then
   begin
     sl := Deck.Slides[Vis[Pos]];
@@ -694,6 +805,8 @@ var
   sc: Double;
   sr: TRect;
   it: TAnimItem;
+  fx, fy, gap, tt: Double;
+  un, lo, hi: Integer;
 begin
   if (Length(Segs) = 0) or (SegW <> W) or (SegH <> H) then AnimBuildRun(W, H);
   if Length(Segs) = 0 then begin B.PutImage(0, 0, CurBmp, dmSet); Exit; end;
@@ -709,7 +822,29 @@ begin
     if it.DurMs <= 0 then begin if el >= it.StartMs then p := 1 else p := 0; end
     else p := (el - it.StartMs) / it.DurMs;
     p := Max(0, Min(1, p));
+    if (it.Split <> 0) and (it.Cls in [acEntrance, acExit]) then
+    begin
+      { a text by word or letter: drawn again with the words or letters that are there now }
+      if Scratch = nil then Scratch := TBGRABitmap.Create(W, H, BGRAPixelTransparent)
+      else Scratch.FillRect(0, 0, W, H, BGRAPixelTransparent, dmSet);
+      gap := it.UnitMs * it.SplitPct / 100;
+      tt := el - it.StartMs;
+      if tt < 0 then un := 0
+      else if (gap <= 0) or (tt >= it.DurMs) then un := it.Units
+      else un := Min(it.Units, Trunc(tt / gap) + 1);
+      if it.Para >= 0 then begin lo := it.Para; hi := it.Para; end else begin lo := 0; hi := MaxInt; end;
+      if it.Cls = acEntrance then DrawObjectUnits(Scratch, Deck, SlideAt(Pos), it.Obj, sr.Left, sr.Top, sc, lo, hi, it.Split, 0, un)
+      else DrawObjectUnits(Scratch, Deck, SlideAt(Pos), it.Obj, sr.Left, sr.Top, sc, lo, hi, it.Split, un, MaxInt);
+      B.PutImage(0, 0, Scratch, dmDrawWithTransparency);
+      B.PutImage(0, 0, Segs[k + 1], dmDrawWithTransparency);
+      Continue;
+    end;
     case it.Cls of
+      acPath:
+        begin
+          PathPoint(it.Path, p, fx, fy);
+          B.PutImage(Round(fx * Deck.Width * sc), Round(fy * Deck.Height * sc), Layers[k], dmDrawWithTransparency);
+        end;
       acEntrance: ComposeEffect(B, Layers[k], it.Effect, it.Dir, p, Boxes[k], sr);
       acExit:
         if it.Effect = aeAppear then begin if p <= 0 then B.PutImage(0, 0, Layers[k], dmDrawWithTransparency); end
@@ -952,6 +1087,7 @@ begin
   finally
     FieldSlide := nil;
     AnimGate := nil;
+  AnimOffset := nil;
     if sh.Pres <> nil then FreeAndNil(sh.Pres);
     sh.Aud.Free;
     sh.Aud := nil;

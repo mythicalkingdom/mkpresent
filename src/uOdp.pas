@@ -557,7 +557,8 @@ begin
       begin
         if Result <> '' then Result := Result + ';';
         Result := Result + ClassName_(c) + ',' + EffectName(Effect) + ',' + IntToStr(Dir) + ',' + StartName(Start) + ',' + IntToStr(DurMs) + ',' +
-          IntToStr(DelayMs) + ',' + IntToStr(Order) + ',' + IntToStr(Ord(ByPara));
+          IntToStr(DelayMs) + ',' + IntToStr(Order) + ',' + IntToStr(Ord(ByPara)) + ',' + IntToStr(Dist) + ',' + IntToStr(Split) + ',' +
+          IntToStr(SplitPct) + ',' + IntToStr(Trigger) + ',' + IfThen(Path <> '', StringReplace(Path, ' ', '_', [rfReplaceAll]), '-');
       end;
 end;
 
@@ -576,7 +577,7 @@ begin
     for i := 0 to parts.Count - 1 do
     begin
       f.CommaText := parts[i];
-      if f.Count <> 8 then Continue;
+      if f.Count < 8 then Continue;
       c := ClassFromName(f[0]);
       with O.Anims[c] do
       begin
@@ -588,6 +589,16 @@ begin
         DelayMs := StrToIntDef(f[5], 0);
         Order := StrToIntDef(f[6], 0);
         ByPara := (f[7] = '1') and (c = acEntrance);
+        Dist := 25;
+        SplitPct := 10;
+        if f.Count >= 13 then
+        begin
+          Dist := StrToIntDef(f[8], 25);
+          Split := StrToIntDef(f[9], 0) and 3;
+          SplitPct := StrToIntDef(f[10], 10);
+          Trigger := StrToIntDef(f[11], 0);
+          if f[12] <> '-' then Path := StringReplace(f[12], '_', ' ', [rfReplaceAll]);
+        end;
       end;
     end;
   finally
@@ -612,6 +623,7 @@ begin
   if InMaster then layer := 'backgroundobjects' else layer := 'layout';
   x := ' draw:style-name="' + GraphicStyle(O) + '" draw:layer="' + layer + '"' + IfThen(O.Group <> 0, ' mkp:group="' + IntToStr(O.Group) + '"', '') +
     IfThen(O.GroupUp <> '', ' mkp:gup="' + O.GroupUp + '"', '') +
+    IfThen(O.Uid <> 0, ' mkp:uid="' + IntToStr(O.Uid) + '"', '') +
     IfThen(ObjectHasAnim(O), ' mkp:anim="' + AnimAttr(O) + '"', '');
   case O.Kind of
     okText:
@@ -1796,6 +1808,8 @@ begin
           begin
             gi := sl.Objects.Count;
             ld.ReadObject(c, sl, nil, nil);
+            if (sl.Objects.Count > gi) and (Attr(c, 'mkp:uid') <> '') then
+              TSlideObject(sl.Objects[sl.Objects.Count - 1]).Uid := StrToIntDef(Attr(c, 'mkp:uid'), 0);
             if (sl.Objects.Count > gi) and (Attr(c, 'mkp:anim') <> '') then
               ReadAnimAttr(Attr(c, 'mkp:anim'), TSlideObject(sl.Objects[sl.Objects.Count - 1]));
             if (sl.Objects.Count > gi) and (Attr(c, 'mkp:group') <> '') then

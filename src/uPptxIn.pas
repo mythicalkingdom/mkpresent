@@ -1409,8 +1409,10 @@ end;
 procedure TImporter.ReadTiming(Root: TDOMNode; S: TSlide);
 var
   tim, main: TDOMNode;
-  order, lost, other: Integer;
+  order, lost, other, curTrig: Integer;
   seen: TStringList;
+
+  procedure Walk(N: TDOMNode); forward;
 
   function FindMain(N: TDOMNode): TDOMNode;
   var
@@ -1465,7 +1467,7 @@ var
   var
     cls, nt, sid: string;
     pid, sub, para, dly: Integer;
-    tg, tx, rg: TDOMNode;
+    tg, tx, rg, mo, it, tp: TDOMNode;
     o: TSlideObject;
     k: Integer;
     a: TAnim;
@@ -1476,6 +1478,7 @@ var
     if cls = 'entr' then ac := acEntrance
     else if cls = 'exit' then ac := acExit
     else if cls = 'emph' then ac := acEmphasis
+    else if cls = 'path' then ac := acPath
     else begin Inc(lost); Exit; end;
     tg := FindDesc(Ctn, 'p:spTgt');
     if tg = nil then Exit;
@@ -1497,7 +1500,18 @@ var
     sub := Round(AtInt(Ctn, 'presetSubtype', 0));
     nt := At(Ctn, 'nodeType');
     a := Default(TAnim);
-    if ac = acEmphasis then
+    if ac = acPath then
+    begin
+      mo := FindDesc(Ctn, 'p:animMotion');
+      if (mo = nil) or (At(mo, 'path') = '') then begin Inc(lost); Exit; end;
+      if PathAsLine(At(mo, 'path'), a.Dir, a.Dist) then a.Effect := aeLine
+      else
+      begin
+        a.Effect := aeCustom;
+        a.Path := At(mo, 'path');
+      end;
+    end
+    else if ac = acEmphasis then
     begin
       case pid of
         8: a.Effect := aeSpin;
@@ -1522,11 +1536,21 @@ var
           Inc(other);
         end;
       end;
-    case sub of
-      1: a.Dir := 1;
-      2: a.Dir := 2;
-      4: a.Dir := 3;
-    else a.Dir := 0;
+    if ac <> acPath then
+      case sub of
+        1: a.Dir := 1;
+        2: a.Dir := 2;
+        4: a.Dir := 3;
+      else a.Dir := 0;
+      end;
+    if a.Dist <= 0 then a.Dist := 25;
+    a.SplitPct := 10;
+    it := FindDesc(Ctn, 'p:iterate');
+    if (it <> nil) and (ac in [acEntrance, acExit]) then
+    begin
+      if At(it, 'type') = 'lt' then a.Split := 2 else if At(it, 'type') = 'wd' then a.Split := 1;
+      tp := FindDesc(it, 'p:tmPct');
+      if tp <> nil then a.SplitPct := Max(1, Min(100, Round(AtInt(tp, 'val', 10000) / 1000)));
     end;
     if nt = 'withEffect' then a.Start := asWith else if nt = 'afterEffect' then a.Start := asAfter else a.Start := asClick;
     dly := 0;
@@ -1535,10 +1559,45 @@ var
     a.DurMs := EffectDur(Ctn);
     if (a.DurMs = 0) and (a.Effect <> aeAppear) then a.DurMs := DefaultAnimMs;
     if a.Effect = aeAppear then a.DurMs := DefaultAnimMs;
-    Inc(order);
-    a.Order := order;
-    a.ByPara := (para >= 0) and (o.Kind = okText) and (ac = acEntrance);
+    a.Trigger := curTrig;
+    if curTrig = 0 then begin Inc(order); a.Order := order; end;
+    a.ByPara := (para >= 0) and (o.Kind = okText) and (ac = acEntrance) and (curTrig = 0);
     o.Anims[ac] := a;
+  end;
+
+  { the effects that start when a shape is clicked }
+  procedure Inter(N: TDOMNode);
+  var
+    c, tg: TDOMNode;
+    k, j, mx: Integer;
+    o: TSlideObject;
+  begin
+    c := N.FirstChild;
+    while c <> nil do
+    begin
+      if (c.NodeName = 'p:cTn') and (At(c, 'nodeType') = 'interactiveSeq') then
+      begin
+        tg := FindDesc(El(c, 'p:stCondLst'), 'p:spTgt');
+        k := -1;
+        if tg <> nil then k := FShapeIds.IndexOf(At(tg, 'spid'));
+        if k >= 0 then
+        begin
+          o := TSlideObject(FShapeIds.Objects[k]);
+          if o.Uid = 0 then
+          begin
+            mx := 0;
+            for j := 0 to S.Objects.Count - 1 do mx := Max(mx, TSlideObject(S.Objects[j]).Uid);
+            o.Uid := mx + 1;
+          end;
+          curTrig := o.Uid;
+          Walk(c);
+          curTrig := 0;
+        end
+        else Inc(lost);
+      end
+      else Inter(c);
+      c := c.NextSibling;
+    end;
   end;
 
   procedure Walk(N: TDOMNode);
@@ -1560,15 +1619,17 @@ begin
   main := FindMain(tim);
   if main = nil then Exit;
   order := 0;
+  curTrig := 0;
   lost := 0;
   other := 0;
   seen := TStringList.Create;
   try
     Walk(main);
+    Inter(tim);
   finally
     seen.Free;
   end;
-  if lost > 0 then Warn('Motion path animations and emphasis effects other than spin and grow/shrink are not imported.');
+  if lost > 0 then Warn('Emphasis effects other than spin and grow/shrink are not imported.');
   if other > 0 then Warn('Some animations are replaced by a fade, and only one animation per object is kept; an animation of a group is not imported.');
 end;
 

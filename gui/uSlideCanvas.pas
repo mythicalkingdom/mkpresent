@@ -397,7 +397,7 @@ begin
     if not ObjectHasAnim(o) then Continue;
     badge := '';
     for ac := Low(TAnimClass) to High(TAnimClass) do
-      if o.Anims[ac].Effect <> aeNone then badge := badge + IfThen(badge <> '', ' ', '') + IntToStr(o.Anims[ac].Order);
+      if o.Anims[ac].Effect <> aeNone then badge := badge + IfThen(badge <> '', ' ', '') + IfThen(o.Anims[ac].Trigger <> 0, 'T', IntToStr(o.Anims[ac].Order));
     r := ScreenRect(FEd.Deck.RectOf(s, o));
     B.FontName := Theme.SansName;
     B.FontHeight := S_(12);

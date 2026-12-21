@@ -35,7 +35,13 @@ try {
         foreach ($e in $sl.TimeLine.MainSequence) {
           $par = ""
           try { if ($e.Paragraph -gt 0) { $par = " para=$($e.Paragraph)" } } catch {}
-          "  slide $($sl.SlideIndex) anim: shape='$($e.Shape.Name)' type=$($e.EffectType) exit=$($e.Exit) trigger=$($e.Timing.TriggerType) dur=$($e.Timing.Duration) delay=$($e.Timing.TriggerDelayTime) dir=$($e.EffectParameters.Direction)$par" | Out-File $log -Append -Encoding utf8
+          "  slide $($sl.SlideIndex) anim: shape='$($e.Shape.Name)' type=$($e.EffectType) exit=$($e.Exit) trigger=$($e.Timing.TriggerType) dur=$($e.Timing.Duration) delay=$($e.Timing.TriggerDelayTime) dir=$($e.EffectParameters.Direction)$par unit=$($e.EffectInformation.TextUnitEffect) iterDelay=$($e.Timing.TriggerDelayTime)" | Out-File $log -Append -Encoding utf8
+          try { if ($e.Behaviors.Count -gt 0 -and $e.EffectType -eq 0) { "     path: $($e.Behaviors.Item(1).MotionEffect.Path)" | Out-File $log -Append -Encoding utf8 } } catch {}
+        }
+        foreach ($sq in $sl.TimeLine.InteractiveSequences) {
+          foreach ($e in $sq) {
+            "  slide $($sl.SlideIndex) interactive: shape='$($e.Shape.Name)' type=$($e.EffectType) trigger=$($e.Timing.TriggerType) clickOn='$($e.Timing.TriggerShape.Name)'" | Out-File $log -Append -Encoding utf8
+          }
         }
       }
       $p.Export($work, "PNG", 1280, 720)                       # Slide1.PNG, Slide2.PNG ...

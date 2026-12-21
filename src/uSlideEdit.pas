@@ -108,6 +108,9 @@ type
     function SelectedPicture: TSlideObject;                 { the selected object when it is a picture }
     procedure SetCrop(L, T, R, B: Integer);
     { animation of the selected objects: the first one's settings (Effect aeNone: none), and how many steps the slide has }
+    { the other objects of the slide that can be clicked to start an animation: their names, and the objects }
+    procedure TriggerCandidates(Names: TStrings; Objs: TList);
+    function EnsureUid(O: TSlideObject): Integer;
     function SelectedAnims: TAnimSet;
     function AnimCount: Integer;
     function SelectionAnimatable: Boolean;                  { false: a placeholder-less selection is fine; objects of a group cannot be animated }
@@ -922,6 +925,49 @@ begin
     if Result[c].DurMs <= 0 then Result[c].DurMs := 500;
 end;
 
+procedure TDeckEditor.TriggerCandidates(Names: TStrings; Objs: TList);
+var
+  i, k: Integer;
+  sel: Boolean;
+  o: TSlideObject;
+  t: string;
+begin
+  Names.Clear;
+  Objs.Clear;
+  for i := 0 to CurrentSlide.Objects.Count - 1 do
+  begin
+    o := TSlideObject(CurrentSlide.Objects[i]);
+    sel := False;
+    for k := 0 to High(FMulti) do if FMulti[k] = i then sel := True;
+    if sel then Continue;
+    t := '';
+    if (o.Text <> nil) and (o.Text.ParaCount > 0) then t := UTF8Encode(Copy(o.Text.ParaText(0), 1, 24));
+    if t = '' then
+      case o.Kind of
+        okPicture: t := 'picture';
+        okTable: t := 'table';
+        okMedia: t := 'video or sound';
+        okLine, okArrow: t := 'line';
+      else t := 'shape';
+      end;
+    Names.Add(IntToStr(i + 1) + ': ' + t);
+    Objs.Add(o);
+  end;
+end;
+
+function TDeckEditor.EnsureUid(O: TSlideObject): Integer;
+var
+  i, mx: Integer;
+begin
+  if O.Uid = 0 then
+  begin
+    mx := 0;
+    for i := 0 to CurrentSlide.Objects.Count - 1 do mx := Max(mx, TSlideObject(CurrentSlide.Objects[i]).Uid);
+    O.Uid := mx + 1;
+  end;
+  Result := O.Uid;
+end;
+
 function TDeckEditor.AnimCount: Integer;
 begin
   Result := Length(AnimEntries(CurrentSlide));
@@ -955,7 +1001,9 @@ begin
       if (A[c].Effect = aeNone) or not EffectFits(c, A[c].Effect) then begin o.Anims[c] := Default(TAnim); Continue; end;
       i := o.Anims[c].Order;
       o.Anims[c] := A[c];
-      if (c <> acEntrance) or (o.Kind <> okText) or (o.Text = nil) or (o.Text.ParaCount < 2) then o.Anims[c].ByPara := False;
+      if (c <> acEntrance) or (o.Kind <> okText) or (o.Text = nil) or (o.Text.ParaCount < 2) or (A[c].Trigger <> 0) then o.Anims[c].ByPara := False;
+      if (o.Text = nil) or (o.Kind = okTable) or not (c in [acEntrance, acExit]) then o.Anims[c].Split := 0;
+      if A[c].Trigger <> 0 then begin o.Anims[c].Order := 0; Continue; end;
       if i = 0 then o.Anims[c].Order := 1000000 + k * 3 + Ord(c) else o.Anims[c].Order := i;
     end;
   end;
@@ -965,7 +1013,7 @@ begin
     o := TSlideObject(CurrentSlide.Objects[FMulti[0]]);
     for c := Low(TAnimClass) to High(TAnimClass) do
     begin
-      if (Ord(c) > High(Position)) or (Position[Ord(c)] <= 0) or (o.Anims[c].Effect = aeNone) then Continue;
+      if (Ord(c) > High(Position)) or (Position[Ord(c)] <= 0) or (o.Anims[c].Effect = aeNone) or (o.Anims[c].Trigger <> 0) then Continue;
       e := AnimEntries(CurrentSlide);
       r.Obj := o;
       r.Cls := c;
@@ -1085,6 +1133,7 @@ begin
   for k := 0 to High(FMulti) do
   begin
     o := FDeck.CloneObject(TSlideObject(CurrentSlide.Objects[FMulti[k]]));
+    o.Uid := 0;
     { a placeholder copied keeps the place it has on its slide, and is a plain object when pasted }
     o.Geom := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[FMulti[k]]));
     o.HasGeom := True;
@@ -1213,6 +1262,7 @@ begin
   begin
     src := TSlideObject(ObjClip[k]);
     o := FDeck.CloneObject(src);
+    o.Uid := 0;
     o.Placeholder := '';
     o.PhIndex := 0;
     o.HasGeom := True;

@@ -27,8 +27,15 @@ type
   { the slide show asks, for each object, whether it is drawn yet and how many of its paragraphs (Lo..Hi) }
   TAnimGate = function(O: TSlideObject; out Lo, Hi: Integer): Boolean of object;
 
+  { how far an object has moved along motion paths, as fractions of the slide size }
+  TAnimOffset = function(O: TSlideObject; out Fx, Fy: Double): Boolean of object;
+
 var
   AnimGate: TAnimGate = nil;
+  AnimOffset: TAnimOffset = nil;
+
+{ one object as it is when the words or letters UnitLo..UnitHi-1 (counted from 0 in the paragraphs Lo..Hi) are there; Mode 1 words, 2 letters }
+procedure DrawObjectUnits(B: TBGRABitmap; Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double; Lo, Hi, Mode, UnitLo, UnitHi: Integer);
 
 { the objects ZFrom..ZTo (places in the slide's list) of a slide; the background and the master's shapes only when Background }
 procedure DrawSlideRange(B: TBGRABitmap; Deck: TDeck; S: TSlide; OX, OY: Integer; Scale: Double; ZFrom, ZTo: Integer; Background: Boolean);
@@ -54,6 +61,9 @@ implementation
 var
   DrawParaLo: Integer = 0;          { only the paragraphs DrawParaLo..DrawParaHi of a text frame are drawn (the show's text builds) }
   DrawParaHi: Integer = MaxInt;
+  DrawUnitMode: Integer = 0;        { 1 words, 2 letters: only those from DrawUnitLo to DrawUnitHi - 1 are drawn }
+  DrawUnitLo: Integer = 0;
+  DrawUnitHi: Integer = MaxInt;
   Measure: TPdfMeasurer = nil;
   FontSet: TPdfFonts = nil;
   SkipCell: TSlideObject = nil;     { the cell being edited: the editor draws its text }
@@ -307,18 +317,26 @@ var
   ma, sa: TCharAttrs;
   col: TBGRAPixel;
   m: TPdfMeasurer;
+  ucnt, ua, ub, uk, upara, ucur: Integer;
+  uinw: Boolean;
+  ut: UnicodeString;
+  uchar: Boolean;
 begin
   if F.Lay = nil then Exit;
+  ucnt := 0;
+  uinw := False;
+  upara := -1;
   m := Measurer;
   f96 := Scale * 2540 / 96;                 { screen pixels per layout pixel }
   for i := 0 to High(F.Lay.Lines) do
   begin
     L := F.Lay.Lines[i];
     if (L.Para < DrawParaLo) or (L.Para > DrawParaHi) then Continue;
+    if L.Para <> upara then begin upara := L.Para; uinw := False; end;
     if L.Shade <> 0 then
       B.FillRect(OX + Round((F.OriginX + L.BdL) * f96), OY + Round((F.OriginY + L.Y) * f96),
         OX + Round((F.OriginX + L.BdR) * f96), OY + Round((F.OriginY + L.Y + L.H) * f96), Pix(L.Shade), dmSet);
-    if L.Marker <> '' then
+    if (L.Marker <> '') and ((DrawUnitMode = 0) or ((DrawUnitLo = 0) and (DrawUnitHi > 0))) then
     begin
       ma := ScaledAttrs(L.MarkerAttrs, F.Scale);
       SetFont(B, ma, f96);
@@ -331,6 +349,28 @@ begin
       s := L.Segs[n];
       if (s.Text = '') or s.IsTab or (s.Image <> 0) then Continue;
       x := OX + Round((F.OriginX + L.X0 + s.X) * f96);
+      ut := s.Text;
+      ua := 1;
+      ub := Length(ut);
+      if DrawUnitMode <> 0 then
+      begin
+        { which characters of this piece are in the words or letters that are shown }
+        ua := 0;
+        ub := -1;
+        for uk := 1 to Length(ut) do
+        begin
+          uchar := not ((ut[uk] = ' ') or (ut[uk] = #9));
+          if not uchar then begin uinw := False; Continue; end;
+          if (DrawUnitMode = 2) or not uinw then begin ucur := ucnt; Inc(ucnt); end else ucur := ucnt - 1;
+          uinw := True;
+          if (ucur >= DrawUnitLo) and (ucur < DrawUnitHi) then
+          begin
+            if ua = 0 then ua := uk;
+            ub := uk;
+          end;
+        end;
+        if ua = 0 then Continue;
+      end;
       sa := ScaledAttrs(s.Attrs, F.Scale);
       m.Metrics(sa, asc, dsc);
       y := OY + Round((F.OriginY + L.Y + L.Asc - asc - s.Attrs.Rise) * f96);
@@ -339,7 +379,12 @@ begin
           Pix(s.Attrs.Highlight), dmSet);
       SetFont(B, sa, f96);
       col := Pix(s.Attrs.Color);
-      B.TextOut(x, y, UTF8Encode(s.Text), col);
+      if (ua > 1) or (ub < Length(ut)) then
+      begin
+        if ua > 1 then x := x + B.TextSize(UTF8Encode(Copy(ut, 1, ua - 1))).cx;
+        B.TextOut(x, y, UTF8Encode(Copy(ut, ua, ub - ua + 1)), col);
+      end
+      else B.TextOut(x, y, UTF8Encode(ut), col);
     end;
   end;
 end;
@@ -517,7 +562,8 @@ procedure DrawSlideRange(B: TBGRABitmap; Deck: TDeck; S: TSlide; OX, OY: Integer
 var
   m: TMaster;
   bg: Cardinal;
-  i, lo, hi: Integer;
+  i, lo, hi, dx, dy: Integer;
+  fx, fy: Double;
   o: TSlideObject;
 begin
   FieldSlide := S;
@@ -544,8 +590,15 @@ begin
     if Assigned(AnimGate) and not AnimGate(o, lo, hi) then Continue;
     DrawParaLo := lo;
     DrawParaHi := hi;
+    dx := 0;
+    dy := 0;
+    if Assigned(AnimOffset) and AnimOffset(o, fx, fy) then
+    begin
+      dx := Round(fx * Deck.Width * Scale);
+      dy := Round(fy * Deck.Height * Scale);
+    end;
     try
-      DrawObj(B, Deck, S, o, OX, OY, Scale, False);
+      DrawObj(B, Deck, S, o, OX + dx, OY + dy, Scale, False);
     finally
       DrawParaLo := 0;
       DrawParaHi := MaxInt;
@@ -586,18 +639,36 @@ begin
   end;
 end;
 
-procedure DrawObjectAlone(B: TBGRABitmap; Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double; Lo, Hi: Integer);
+procedure DrawObjectUnits(B: TBGRABitmap; Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double; Lo, Hi, Mode, UnitLo, UnitHi: Integer);
+var
+  fx, fy: Double;
 begin
   FieldSlide := S;
   SkipCell := nil;
   DrawParaLo := Lo;
   DrawParaHi := Hi;
+  DrawUnitMode := Mode;
+  DrawUnitLo := UnitLo;
+  DrawUnitHi := UnitHi;
+  if Assigned(AnimOffset) and AnimOffset(O, fx, fy) then
+  begin
+    OX := OX + Round(fx * Deck.Width * Scale);
+    OY := OY + Round(fy * Deck.Height * Scale);
+  end;
   try
     DrawObj(B, Deck, S, O, OX, OY, Scale, False);
   finally
     DrawParaLo := 0;
     DrawParaHi := MaxInt;
+    DrawUnitMode := 0;
+    DrawUnitLo := 0;
+    DrawUnitHi := MaxInt;
   end;
+end;
+
+procedure DrawObjectAlone(B: TBGRABitmap; Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double; Lo, Hi: Integer);
+begin
+  DrawObjectUnits(B, Deck, S, O, OX, OY, Scale, Lo, Hi, 0, 0, MaxInt);
 end;
 
 function ObjectPixelBox(Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double): TRect;

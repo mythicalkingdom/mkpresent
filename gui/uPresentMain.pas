@@ -847,7 +847,10 @@ var
   ms0, ms1: Integer;
   cr: array[0..3] of Integer;
   ans: TAnimSet;
-  apos: TAnimPos;
+  apos, ptrig: TAnimPos;
+  cand: TStringList;
+  cobj: TList;
+  ci: Integer;
   ac: TAnimClass;
   media: RawByteString;
   fs: TFileStream;
@@ -1126,14 +1129,30 @@ begin
       else
       begin
         ans := ed.SelectedAnims;
-        for ac := Low(TAnimClass) to High(TAnimClass) do
-          if ans[ac].Effect = aeNone then apos[ac] := ed.AnimCount + 1 else apos[ac] := Max(1, ans[ac].Order);
-        if AnimationDialog(Self, ans, apos, ed.AnimCount, (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind = okText) and
-          (ed.SelectedObject.Text <> nil) and (ed.SelectedObject.Text.ParaCount > 1), ed.SelCount = 1) then
-        begin
-          ed.SetAnims(ans, [apos[acEntrance], apos[acEmphasis], apos[acExit]]);
-          t.Modified := True;
-          UpdateAll;
+        cand := TStringList.Create;
+        cobj := TList.Create;
+        try
+          ed.TriggerCandidates(cand, cobj);
+          for ac := Low(TAnimClass) to High(TAnimClass) do
+          begin
+            if ans[ac].Effect = aeNone then apos[ac] := ed.AnimCount + 1 else apos[ac] := Max(1, ans[ac].Order);
+            ptrig[ac] := 0;
+            if ans[ac].Trigger <> 0 then
+              for ci := 0 to cobj.Count - 1 do
+                if TSlideObject(cobj[ci]).Uid = ans[ac].Trigger then ptrig[ac] := ci + 1;
+          end;
+          if AnimationDialog(Self, ans, apos, ptrig, cand, ed.AnimCount, (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind = okText) and
+            (ed.SelectedObject.Text <> nil), ed.SelCount = 1) then
+          begin
+            for ac := Low(TAnimClass) to High(TAnimClass) do
+              if ptrig[ac] > 0 then ans[ac].Trigger := ed.EnsureUid(TSlideObject(cobj[ptrig[ac] - 1])) else ans[ac].Trigger := 0;
+            ed.SetAnims(ans, [apos[acEntrance], apos[acEmphasis], apos[acExit], apos[acPath]]);
+            t.Modified := True;
+            UpdateAll;
+          end;
+        finally
+          cobj.Free;
+          cand.Free;
         end;
       end;
     cmCrop:
