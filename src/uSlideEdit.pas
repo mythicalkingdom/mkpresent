@@ -34,10 +34,14 @@ type
     FDragUnion: TRect100;
     FUndo, FRedo: TObjectList;     { of TObjectList: the slides before / after }
     FOnChange: TNotifyEvent;
+    FTurnGeom: array of TRect100;     { the selected objects as they were when turning began }
+    FTurnRot: array of Integer;
+    FTurnCx, FTurnCy: Double;
     function NewGroupId: Integer;
     procedure AddGroupMates(I: Integer);
     procedure RemoveFromSel(I: Integer);
     procedure ReplaceLayout(M: TMaster; Idx: Integer);
+    function SelRect(O: TSlideObject): TRect100;
     procedure SetSlide(v: Integer);
     procedure SetSel(v: Integer);
     procedure Revalidate;
@@ -91,6 +95,9 @@ type
     function HandleAt(X, Y, Tol: Integer; RotDist: Integer = 0): THandle;
     { the single selected object when it can be rotated }
     function RotatableSelected: TSlideObject;
+    function GroupRotatable: Boolean;               { several objects are selected and every one can turn: they turn together }
+    procedure BeginTurn;                            { the start of turning the selected objects together (a drag) }
+    procedure TurnBy(Deg: Integer);                 { from the start: the selection turned by Deg about its middle }
     { a resize of a turned object: the handle's move is taken in the object's own axes and the opposite side stays where it is }
     function ResizeTurned(const Start: TRect100; H: THandle; DX, DY, Rot: Integer): TRect100;
     { turn the selected shapes and pictures: by Deg more, or to Deg; the angle of a drag is set without an undo step of its own }
@@ -208,11 +215,11 @@ procedure TDeckEditor.AddGroupMates(i: Integer);
 var
   g, k, j, n: Integer;
 begin
-  g := TSlideObject(CurrentSlide.Objects[i]).Group;
+  g := TopGroup(TSlideObject(CurrentSlide.Objects[i]));
   if g = 0 then Exit;
   n := 0;
   for k := 0 to CurrentSlide.Objects.Count - 1 do
-    if (TSlideObject(CurrentSlide.Objects[k]).Group = g) and not IsSel(k) then
+    if (TopGroup(TSlideObject(CurrentSlide.Objects[k])) = g) and not IsSel(k) then
     begin
       SetLength(FMulti, Length(FMulti) + 1);
       j := High(FMulti);
@@ -262,11 +269,11 @@ begin
   if (CurrentSlide = nil) or (i < 0) or (i >= CurrentSlide.Objects.Count) then Exit;
   if IsSel(i) then
   begin
-    g := TSlideObject(CurrentSlide.Objects[i]).Group;
+    g := TopGroup(TSlideObject(CurrentSlide.Objects[i]));
     if g = 0 then RemoveFromSel(i)
     else
       for k := CurrentSlide.Objects.Count - 1 downto 0 do
-        if TSlideObject(CurrentSlide.Objects[k]).Group = g then RemoveFromSel(k);
+        if TopGroup(TSlideObject(CurrentSlide.Objects[k])) = g then RemoveFromSel(k);
     if not IsSel(FSel) then
       if Length(FMulti) > 0 then FSel := FMulti[High(FMulti)] else FSel := -1;
   end
@@ -330,6 +337,13 @@ begin
     Result := TSlideObject(CurrentSlide.Objects[FMulti[0]]);
 end;
 
+{ the box of an object in a selection of several: a turned one counts as the box that holds it }
+function TDeckEditor.SelRect(O: TSlideObject): TRect100;
+begin
+  Result := FDeck.RectOf(CurrentSlide, O);
+  if (Length(FMulti) > 1) and (O.Rotation <> 0) and Rotatable(O) then Result := RotatedBounds(Result, O.Rotation);
+end;
+
 function TDeckEditor.RectOfSelected: TRect100;
 var
   k: Integer;
@@ -337,10 +351,10 @@ var
   x2, y2: Integer;
 begin
   if Length(FMulti) = 0 then Exit(Rect100(0, 0, 0, 0));
-  Result := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[FMulti[0]]));
+  Result := SelRect(TSlideObject(CurrentSlide.Objects[FMulti[0]]));
   for k := 1 to High(FMulti) do
   begin
-    q := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[FMulti[k]]));
+    q := SelRect(TSlideObject(CurrentSlide.Objects[FMulti[k]]));
     x2 := Max(Result.X + Result.W, q.X + q.W);
     y2 := Max(Result.Y + Result.H, q.Y + q.H);
     Result.X := Min(Result.X, q.X);
@@ -464,6 +478,61 @@ begin
   end;
 end;
 
+function TDeckEditor.GroupRotatable: Boolean;
+var
+  k: Integer;
+begin
+  Result := Length(FMulti) > 1;
+  if not Result then Exit;
+  for k := 0 to High(FMulti) do
+    if not Rotatable(TSlideObject(CurrentSlide.Objects[FMulti[k]])) then Exit(False);
+end;
+
+procedure TDeckEditor.BeginTurn;
+var
+  k: Integer;
+  r, u: TRect100;
+begin
+  SetLength(FTurnGeom, Length(FMulti));
+  SetLength(FTurnRot, Length(FMulti));
+  u := Rect100(0, 0, 0, 0);
+  for k := 0 to High(FMulti) do
+  begin
+    FTurnGeom[k] := FDeck.RectOf(CurrentSlide, TSlideObject(CurrentSlide.Objects[FMulti[k]]));
+    FTurnRot[k] := TSlideObject(CurrentSlide.Objects[FMulti[k]]).Rotation;
+    r := RotatedBounds(FTurnGeom[k], FTurnRot[k]);
+    if k = 0 then u := r
+    else
+    begin
+      u.W := Max(u.X + u.W, r.X + r.W);
+      u.H := Max(u.Y + u.H, r.Y + r.H);
+      u.X := Min(u.X, r.X);
+      u.Y := Min(u.Y, r.Y);
+      u.W := u.W - u.X;
+      u.H := u.H - u.Y;
+    end;
+  end;
+  FTurnCx := u.X + u.W / 2;
+  FTurnCy := u.Y + u.H / 2;
+end;
+
+procedure TDeckEditor.TurnBy(Deg: Integer);
+var
+  k: Integer;
+  o: TSlideObject;
+  nx, ny: Double;
+begin
+  for k := 0 to Min(High(FMulti), High(FTurnGeom)) do
+  begin
+    o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+    RotatePoint(FTurnCx, FTurnCy, Deg, FTurnGeom[k].X + FTurnGeom[k].W / 2, FTurnGeom[k].Y + FTurnGeom[k].H / 2, nx, ny);
+    o.HasGeom := True;
+    o.Geom := Rect100(Round(nx - FTurnGeom[k].W / 2), Round(ny - FTurnGeom[k].H / 2), FTurnGeom[k].W, FTurnGeom[k].H);
+    o.Rotation := NormAngle(FTurnRot[k] + Deg);
+  end;
+  Changed;
+end;
+
 function TDeckEditor.RotatableSelected: TSlideObject;
 begin
   Result := SelectedObject;
@@ -477,6 +546,15 @@ var
   ro: TSlideObject;
   px, py: Double;
 
+  function AnyTurned: Boolean;
+  var
+    q: Integer;
+  begin
+    Result := False;
+    for q := 0 to High(FMulti) do
+      if TSlideObject(CurrentSlide.Objects[FMulti[q]]).Rotation <> 0 then Exit(True);
+  end;
+
   function Near(a, b: Integer): Boolean;
   begin
     Result := Abs(a - b) <= Tol;
@@ -487,6 +565,16 @@ begin
   if SelCount = 0 then Exit;
   r := RectOfSelected;
   ro := RotatableSelected;
+  if GroupRotatable then
+  begin
+    if (RotDist > 0) and Near(X, r.X + r.W div 2) and Near(Y, r.Y - RotDist) then Exit(hdRotate);
+    if AnyTurned then
+    begin
+      { a turned object cannot be resized with the others: only move }
+      if InRect(r, X, Y) then Exit(hdBody);
+      Exit;
+    end;
+  end;
   if ro <> nil then
   begin
     { the handles lie on the turned box: the point is taken back into the box's own axes }
@@ -752,6 +840,13 @@ var
   o: TSlideObject;
 begin
   Push;
+  if Relative and GroupRotatable then
+  begin
+    { a group (or several objects) turns as one }
+    BeginTurn;
+    TurnBy(NormAngle(Deg));
+    Exit;
+  end;
   for k := 0 to High(FMulti) do
   begin
     o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
@@ -909,22 +1004,32 @@ end;
 
 function TDeckEditor.NewGroupId: Integer;
 var
-  k: Integer;
+  k, g: Integer;
 begin
   Result := 0;
   for k := 0 to CurrentSlide.Objects.Count - 1 do
-    Result := Max(Result, TSlideObject(CurrentSlide.Objects[k]).Group);
+    for g := 0 to High(GroupChain(TSlideObject(CurrentSlide.Objects[k]))) do
+      Result := Max(Result, GroupChain(TSlideObject(CurrentSlide.Objects[k]))[g]);
   Result := Result + 1;
 end;
 
 { placeholders are not grouped (PowerPoint does not allow it) }
 function TDeckEditor.CanGroup: Boolean;
 var
-  k, n: Integer;
+  k, n, last, t: Integer;
+  o: TSlideObject;
 begin
+  { two or more things that are not placeholders: single objects or whole groups (a group can go into a group) }
   n := 0;
+  last := -1;
   for k := 0 to High(FMulti) do
-    if TSlideObject(CurrentSlide.Objects[FMulti[k]]).Placeholder = '' then Inc(n);
+  begin
+    o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+    if o.Placeholder <> '' then Continue;
+    t := TopGroup(o);
+    if t = 0 then Inc(n)
+    else if t <> last then begin Inc(n); last := t; end;
+  end;
   Result := n > 1;
 end;
 
@@ -962,7 +1067,7 @@ begin
     for k := 0 to mem.Count - 1 do
     begin
       o := TSlideObject(mem[k]);
-      o.Group := g;
+      GroupAppend(o, g);
       CurrentSlide.Objects.Insert(at + k, o);
     end;
     SetLength(FMulti, mem.Count);
@@ -980,7 +1085,8 @@ var
 begin
   if not CanUngroup then Exit;
   Push;
-  for k := 0 to High(FMulti) do TSlideObject(CurrentSlide.Objects[FMulti[k]]).Group := 0;
+  { the outermost group of what is selected goes; a group inside it stays a group }
+  for k := 0 to High(FMulti) do GroupDropOuter(TSlideObject(CurrentSlide.Objects[FMulti[k]]));
   Changed;
 end;
 
@@ -988,6 +1094,8 @@ function TDeckEditor.PasteObject: TSlideObject;
 var
   k, off, j: Integer;
   oldG, newG: array of Integer;
+  ch: TGroupChain;
+  c: Integer;
   o: TSlideObject;
   src: TSlideObject;
 begin
@@ -1007,20 +1115,22 @@ begin
     o.PhIndex := 0;
     o.HasGeom := True;
     o.Geom := src.Geom;
-    { a pasted group is a group of its own }
-    if src.Group <> 0 then
+    { a pasted group is a group of its own (every group it is in, and the ones it holds) }
+    ch := GroupChain(src);
+    for c := 0 to High(ch) do
     begin
       j := 0;
-      while (j < Length(oldG)) and (oldG[j] <> src.Group) do Inc(j);
+      while (j < Length(oldG)) and (oldG[j] <> ch[c]) do Inc(j);
       if j = Length(oldG) then
       begin
         SetLength(oldG, j + 1);
         SetLength(newG, j + 1);
-        oldG[j] := src.Group;
-        newG[j] := NewGroupId;
+        oldG[j] := ch[c];
+        newG[j] := NewGroupId + j;
       end;
-      o.Group := newG[j];
+      ch[c] := newG[j];
     end;
+    SetGroupChain(o, ch);
     o.Geom.X := Min(o.Geom.X + off, Max(0, FDeck.Width - o.Geom.W));
     o.Geom.Y := Min(o.Geom.Y + off, Max(0, FDeck.Height - o.Geom.H));
     CurrentSlide.Objects.Add(o);

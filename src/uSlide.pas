@@ -85,6 +85,7 @@ type
       the slide is kept up to date by uTable.LayoutTable. The table's Geom has the width and the top left; its height follows the
       text. Fill, line and anchor of a cell are the cell's own. }
     Group: Integer;                     { not 0: it is grouped with the objects of its slide that have the same number (they lie next to each other) }
+    GroupUp: string;                    { the groups that hold this group, nearest first, numbers with commas: '7,9' (a group in a group) }
     Rotation: Integer;                  { a shape or picture: degrees clockwise around the middle of its box (0 .. 359) }
     FlipH, FlipV: Boolean;              { a line or arrow: it starts at the right (FlipH) / at the bottom (FlipV) of its box }
     Owner: TSlideObject;                { a cell: its table }
@@ -259,9 +260,87 @@ function Rect100(X, Y, W, H: Integer): TRect100;
   Footer, Note; and, for helpers, the sample styles of MKWrite (Bible Quote, Bible Reference ...) }
 procedure DefineSlideStyles(Doc: TRichDoc);
 
+type
+  TGroupChain = array of Integer;
+
+{ the groups an object belongs to, the innermost first }
+function GroupChain(O: TSlideObject): TGroupChain;
+function TopGroup(O: TSlideObject): Integer;           { the outermost group, 0 = none }
+procedure SetGroupChain(O: TSlideObject; const C: TGroupChain);
+procedure GroupAppend(O: TSlideObject; G: Integer);     { a new group around what the object is in }
+procedure GroupDropOuter(O: TSlideObject);              { leaves the outermost group }
+
 implementation
 
 uses Math;
+
+function GroupChain(O: TSlideObject): TGroupChain;
+var
+  sl: TStringList;
+  k: Integer;
+begin
+  Result := nil;
+  if O.Group = 0 then Exit;
+  SetLength(Result, 1);
+  Result[0] := O.Group;
+  if O.GroupUp = '' then Exit;
+  sl := TStringList.Create;
+  try
+    sl.Delimiter := ',';
+    sl.StrictDelimiter := True;
+    sl.DelimitedText := O.GroupUp;
+    for k := 0 to sl.Count - 1 do
+      if StrToIntDef(sl[k], 0) > 0 then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := StrToInt(sl[k]);
+      end;
+  finally
+    sl.Free;
+  end;
+end;
+
+procedure SetGroupChain(O: TSlideObject; const C: TGroupChain);
+var
+  k: Integer;
+begin
+  O.GroupUp := '';
+  if Length(C) = 0 then begin O.Group := 0; Exit; end;
+  O.Group := C[0];
+  for k := 1 to High(C) do
+  begin
+    if O.GroupUp <> '' then O.GroupUp := O.GroupUp + ',';
+    O.GroupUp := O.GroupUp + IntToStr(C[k]);
+  end;
+end;
+
+function TopGroup(O: TSlideObject): Integer;
+var
+  c: TGroupChain;
+begin
+  c := GroupChain(O);
+  if Length(c) = 0 then Result := 0 else Result := c[High(c)];
+end;
+
+procedure GroupAppend(O: TSlideObject; G: Integer);
+var
+  c: TGroupChain;
+begin
+  c := GroupChain(O);
+  SetLength(c, Length(c) + 1);
+  c[High(c)] := G;
+  SetGroupChain(O, c);
+end;
+
+procedure GroupDropOuter(O: TSlideObject);
+var
+  c: TGroupChain;
+begin
+  c := GroupChain(O);
+  if Length(c) > 0 then SetLength(c, Length(c) - 1);
+  SetGroupChain(O, c);
+end;
+
 
 function TransitionMs(Speed: TTransSpeed): Integer;
 begin
@@ -954,6 +1033,7 @@ begin
   Result.Covered := O.Covered;
   Result.Rotation := O.Rotation;
   Result.Group := O.Group;
+  Result.GroupUp := O.GroupUp;
   Result.FlipH := O.FlipH;
   Result.FlipV := O.FlipV;
   Result.Rows := O.Rows;

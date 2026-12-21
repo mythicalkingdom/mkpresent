@@ -81,6 +81,7 @@ type
     function FillXml(O: TSlideObject): string;
     function LineXml(O: TSlideObject): string;
     function XfrmXml(const R: TRect100; Rot: Integer = 0): string;
+    function GroupRangeXml(S: TSlide; M: TMaster; LayoutIdx, First, Last, Depth: Integer): string;
     function CellXml(C: TSlideObject; M: TMaster; const TcAttrs: string): string;
     function SectionsXml: string;
     function ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObject; InMaster: Boolean): string;
@@ -1039,38 +1040,67 @@ begin
   if m = nil then m := FDeck.Masters[0];
   if not m.FindLayout(S.Layout, li) then li := 0;
   sps := '';
-  i := 0;
-  while i < S.Objects.Count do
-  begin
-    o := TSlideObject(S.Objects[i]);
-    j := i;
-    if o.Group <> 0 then
-      while (j + 1 < S.Objects.Count) and (TSlideObject(S.Objects[j + 1]).Group = o.Group) do Inc(j);
-    if j > i then
-    begin
-      { objects that are grouped: a group of its own, whose own space is the slide's (so the members keep their places) }
-      gr := FDeck.RectOf(S, o);
-      inner := '';
-      for k := i to j do
-      begin
-        inner := inner + ObjectXml(S, m, li, TSlideObject(S.Objects[k]), False);
-        gr := UnionRect(gr, FDeck.RectOf(S, TSlideObject(S.Objects[k])));
-      end;
-      sps := sps + '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="' + IntToStr(NewId) + '" name="Group ' + IntToStr(o.Group) +
-        '"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="' + IntToStr(Emu(gr.X)) + '" y="' + IntToStr(Emu(gr.Y)) +
-        '"/><a:ext cx="' + IntToStr(Emu(Max(gr.W, 1))) + '" cy="' + IntToStr(Emu(Max(gr.H, 1))) + '"/><a:chOff x="' + IntToStr(Emu(gr.X)) +
-        '" y="' + IntToStr(Emu(gr.Y)) + '"/><a:chExt cx="' + IntToStr(Emu(Max(gr.W, 1))) + '" cy="' + IntToStr(Emu(Max(gr.H, 1))) +
-        '"/></a:xfrm></p:grpSpPr>' + inner + '</p:grpSp>';
-    end
-    else sps := sps + ObjectXml(S, m, li, o, False);
-    i := j + 1;
-  end;
+  sps := GroupRangeXml(S, m, li, 0, S.Objects.Count - 1, 0);
   bg := '';
   if S.HasBg then bg := BgXml(S.Bg, S.BgSlot);
   show := '';
   if S.Hidden then show := ' show="0"';
   Result := XmlHead + '<p:sld ' + NsA + ' ' + NsR + ' ' + NsP + show + '><p:cSld>' + bg + '<p:spTree>' + GrpHead + sps + '</p:spTree></p:cSld>' +
     '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>' + TransitionXml(S) + '</p:sld>';
+end;
+
+{ the objects First..Last of a slide as shapes and groups; Depth: how many group levels around them are already open. A run of
+  objects that share the group at this level is a <p:grpSp> (whose own space is the slide's, so the members keep their places). }
+function TPptx.GroupRangeXml(S: TSlide; M: TMaster; LayoutIdx, First, Last, Depth: Integer): string;
+var
+  i, j, k, g: Integer;
+  o: TSlideObject;
+  ch, c2: TGroupChain;
+  gr: TRect100;
+  inner: string;
+
+  function Box(Q: TSlideObject): TRect100;
+  begin
+    Result := FDeck.RectOf(S, Q);
+    if (Q.Rotation <> 0) and Rotatable(Q) then Result := RotatedBounds(Result, Q.Rotation);
+  end;
+
+begin
+  Result := '';
+  i := First;
+  while i <= Last do
+  begin
+    o := TSlideObject(S.Objects[i]);
+    ch := GroupChain(o);
+    j := i;
+    g := 0;
+    if Length(ch) > Depth then
+    begin
+      g := ch[High(ch) - Depth];
+      while j + 1 <= Last do
+      begin
+        c2 := GroupChain(TSlideObject(S.Objects[j + 1]));
+        if (Length(c2) > Depth) and (c2[High(c2) - Depth] = g) then Inc(j) else Break;
+      end;
+    end;
+    if (g <> 0) and (j > i) then
+    begin
+      gr := Box(o);
+      for k := i + 1 to j do gr := UnionRect(gr, Box(TSlideObject(S.Objects[k])));
+      inner := GroupRangeXml(S, M, LayoutIdx, i, j, Depth + 1);
+      Result := Result + '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="' + IntToStr(NewId) + '" name="Group ' + IntToStr(g) +
+        '"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="' + IntToStr(Emu(gr.X)) + '" y="' + IntToStr(Emu(gr.Y)) +
+        '"/><a:ext cx="' + IntToStr(Emu(Max(gr.W, 1))) + '" cy="' + IntToStr(Emu(Max(gr.H, 1))) + '"/><a:chOff x="' + IntToStr(Emu(gr.X)) +
+        '" y="' + IntToStr(Emu(gr.Y)) + '"/><a:chExt cx="' + IntToStr(Emu(Max(gr.W, 1))) + '" cy="' + IntToStr(Emu(Max(gr.H, 1))) +
+        '"/></a:xfrm></p:grpSpPr>' + inner + '</p:grpSp>';
+    end
+    else
+    begin
+      j := i;
+      Result := Result + ObjectXml(S, M, LayoutIdx, o, False);
+    end;
+    i := j + 1;
+  end;
 end;
 
 { <p:transition>: PowerPoint knows speeds, not seconds; the direction of push, wipe and cover is the way the movement goes }

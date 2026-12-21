@@ -526,7 +526,8 @@ var
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   if InMaster then layer := 'backgroundobjects' else layer := 'layout';
-  x := ' draw:style-name="' + GraphicStyle(O) + '" draw:layer="' + layer + '"' + IfThen(O.Group <> 0, ' mkp:group="' + IntToStr(O.Group) + '"', '');
+  x := ' draw:style-name="' + GraphicStyle(O) + '" draw:layer="' + layer + '"' + IfThen(O.Group <> 0, ' mkp:group="' + IntToStr(O.Group) + '"', '') +
+    IfThen(O.GroupUp <> '', ' mkp:gup="' + O.GroupUp + '"', '');
   case O.Kind of
     okText:
       begin
@@ -1636,7 +1637,10 @@ begin
             gi := sl.Objects.Count;
             ld.ReadObject(c, sl, nil, nil);
             if (sl.Objects.Count > gi) and (Attr(c, 'mkp:group') <> '') then
+            begin
               TSlideObject(sl.Objects[sl.Objects.Count - 1]).Group := StrToIntDef(Attr(c, 'mkp:group'), 0);
+              TSlideObject(sl.Objects[sl.Objects.Count - 1]).GroupUp := Attr(c, 'mkp:gup');
+            end;
           end;
           c := c.NextSibling;
         end;

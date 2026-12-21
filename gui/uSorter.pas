@@ -36,6 +36,8 @@ type
     procedure DoDbl(Sender: TObject);
     procedure ClampTop;
     procedure ClearCache;
+  protected
+    procedure Resize; override;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -77,6 +79,14 @@ var
 begin
   for i := 0 to FCache.Count - 1 do TObject(FCache[i]).Free;
   FCache.Clear;
+end;
+
+{ the strip gets its real height after the first scroll to the current slide, which was made when it was still small:
+  scroll again, so that the first slide does not start part way out of view }
+procedure TSlideSorter.Resize;
+begin
+  inherited Resize;
+  if (FEd <> nil) and (FEd.CurrentSlide <> nil) and (Height > 0) then ScrollToCurrent;
 end;
 
 procedure TSlideSorter.SetEditor(AEd: TDeckEditor);

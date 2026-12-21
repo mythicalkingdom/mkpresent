@@ -50,6 +50,8 @@ test:
 	build/test/mediatime_test
 	$(FPC) -obuild/test/group_test tests/group_test.pas
 	build/test/group_test
+	$(FPC) -obuild/test/group_nest_test tests/group_nest_test.pas
+	build/test/group_nest_test
 
 gui:
 	mkdir -p build

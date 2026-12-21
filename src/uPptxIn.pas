@@ -1047,7 +1047,7 @@ begin
       if (S <> nil) and (S.Objects.Count - gcount > 1) then
       begin
         Inc(FGroupSeq);
-        for gk := gcount to S.Objects.Count - 1 do TSlideObject(S.Objects[gk]).Group := FGroupSeq;
+        for gk := gcount to S.Objects.Count - 1 do GroupAppend(TSlideObject(S.Objects[gk]), FGroupSeq);
       end;
     end
     else if n.NodeName = 'p:graphicFrame' then

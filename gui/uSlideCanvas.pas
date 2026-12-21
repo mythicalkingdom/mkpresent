@@ -424,14 +424,16 @@ begin
       for i := 0 to s.Objects.Count - 1 do
         if FEd.IsSel(i) then
         begin
-          r := ScreenRect(FEd.Deck.RectOf(s, TSlideObject(s.Objects[i])));
+          if (TSlideObject(s.Objects[i]).Rotation <> 0) and Rotatable(TSlideObject(s.Objects[i])) then
+            r := ScreenRect(RotatedBounds(FEd.Deck.RectOf(s, TSlideObject(s.Objects[i])), TSlideObject(s.Objects[i]).Rotation))
+          else r := ScreenRect(FEd.Deck.RectOf(s, TSlideObject(s.Objects[i])));
           B.RectangleAntialias(r.Left + 0.5, r.Top + 0.5, r.Right - 0.5, r.Bottom - 0.5, PixA(Theme.Accent, 160), 1, BGRAPixelTransparent);
         end;
     if FEd.SelCount > 0 then
     begin
       if FEd.RotatableSelected <> nil then
         DrawHandles(B, ScreenRect(FEd.RectOfSelected), FEd.RotatableSelected.Rotation, True)
-      else DrawHandles(B, ScreenRect(FEd.RectOfSelected), 0, False);
+      else DrawHandles(B, ScreenRect(FEd.RectOfSelected), 0, FEd.GroupRotatable);
     end;
   end;
   if FMarq then
@@ -1267,13 +1269,14 @@ begin
       if (Abs(sx - FDragX) < 40) and (Abs(sy - FDragY) < 40) then Exit;     { not a drag yet }
       FEd.Push;
       FDragPushed := True;
+      if (FDragH = hdRotate) and FEd.GroupRotatable then FEd.BeginTurn;
     end;
     if FDragH = hdRotate then
     begin
       { the angle of the line from the middle of the box to the pointer, 0 = straight up }
       ang := RadToDeg(ArcTan2(sx - (FDragStart.X + FDragStart.W / 2), -(sy - (FDragStart.Y + FDragStart.H / 2))));
       if ssShift in Shift then ang := Round(ang / 15) * 15;
-      FEd.SetRotation(Round(ang));
+      if FEd.GroupRotatable then FEd.TurnBy(Round(ang)) else FEd.SetRotation(Round(ang));
       FFlValid := False;
       DiscardBitmap;
       Notify;
