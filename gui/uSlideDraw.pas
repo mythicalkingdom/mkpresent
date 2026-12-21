@@ -594,10 +594,10 @@ begin
           end;
         end;
       end;
-    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross:
+    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout:
       begin
         lw := Max(1, Round(O.LineWidth * Scale));
-        if (O.LineDash <> ldSolid) and (O.Kind in [okRect, okEllipse, okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross]) then
+        if (O.LineDash <> ldSolid) and (O.Kind in [okRect, okEllipse, okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout]) then
         begin
           { fill as usual, the outline in pieces }
           case O.Kind of
@@ -646,7 +646,7 @@ begin
               else if O.HasFill then B.FillRoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.FillColor));
               if O.HasLine then B.RoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.LineColor), lw);
             end;
-          okTriangle, okDiamond, okRightArrow, okStar, okCross:
+          okTriangle, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout:
             begin
               poly := ShapePoly(O.Kind, x2 - x1, y2 - y1);
               SetLength(pts, Length(poly));

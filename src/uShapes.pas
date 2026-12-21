@@ -17,6 +17,7 @@ function IsPolyKind(K: TObjKind): Boolean;
 { the outline of any closed shape (a rectangle, an ellipse and a rounded rectangle too) as corners, in a box from (0, 0) to (W, H) }
 function ShapeOutline(K: TObjKind; W, H: Double): TPoly;
 function ShapePoly(K: TObjKind; W, H: Double): TPoly;       { corners, in a box from (0, 0) to (W, H) }
+function ShapeLabel(K: TObjKind): string;                   { for the shape chooser }
 function ShapeName(K: TObjKind): string;                    { the name in ODP (mkp:shape) }
 function ShapeKindOfName(const N: string; out K: TObjKind): Boolean;
 function ShapePrst(K: TObjKind): string;                    { PowerPoint's preset name }
@@ -27,10 +28,16 @@ function ShapeKindOfOdpType(const N: string; out K: TObjKind): Boolean;
 implementation
 
 const
-  Kinds: array[0..4] of TObjKind = (okTriangle, okDiamond, okRightArrow, okStar, okCross);
-  Names: array[0..4] of string = ('triangle', 'diamond', 'rightarrow', 'star', 'cross');
-  Prsts: array[0..4] of string = ('triangle', 'diamond', 'rightArrow', 'star5', 'plus');
-  Types: array[0..4] of string = ('isosceles-triangle', 'diamond', 'right-arrow', 'star5', 'cross');
+  Kinds: array[0..19] of TObjKind = (okTriangle, okDiamond, okRightArrow, okStar, okCross,
+    okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout);
+  Names: array[0..19] of string = ('triangle', 'diamond', 'rightarrow', 'star', 'cross',
+    'leftarrow', 'uparrow', 'downarrow', 'leftrightarrow', 'pentagon', 'hexagon', 'octagon', 'chevron', 'homeplate', 'parallelogram', 'trapezoid', 'rtriangle', 'star4', 'star6', 'callout');
+  Prsts: array[0..19] of string = ('triangle', 'diamond', 'rightArrow', 'star5', 'plus',
+    'leftArrow', 'upArrow', 'downArrow', 'leftRightArrow', 'pentagon', 'hexagon', 'octagon', 'chevron', 'homePlate', 'parallelogram', 'trapezoid', 'rtTriangle', 'star4', 'star6', 'wedgeRectCallout');
+  Labels: array[0..19] of string = ('Triangle', 'Diamond', 'Block Arrow', 'Star', 'Cross',
+    'Left Arrow', 'Up Arrow', 'Down Arrow', 'Left-Right Arrow', 'Pentagon', 'Hexagon', 'Octagon', 'Chevron', 'Pentagon Arrow', 'Parallelogram', 'Trapezoid', 'Right Triangle', '4-Point Star', '6-Point Star', 'Callout');
+  Types: array[0..19] of string = ('isosceles-triangle', 'diamond', 'right-arrow', 'star5', 'cross',
+    'left-arrow', 'up-arrow', 'down-arrow', 'left-right-arrow', 'pentagon', 'hexagon', 'octagon', 'chevron', 'pentagon-right', 'parallelogram', 'trapezoid', 'right-triangle', 'star4', 'star6', 'rectangular-callout');
 
 function Idx(K: TObjKind): Integer;
 begin
@@ -50,6 +57,11 @@ end;
 function IsPolyKind(K: TObjKind): Boolean;
 begin
   Result := Idx(K) >= 0;
+end;
+
+function ShapeLabel(K: TObjKind): string;
+begin
+  Result := Labels[Idx(K)];
 end;
 
 function ShapeName(K: TObjKind): string;
@@ -144,7 +156,7 @@ var
     Inc(n);
   end;
 var
-  i: Integer;
+  i, c: Integer;
   ss, hx, ax, ay, a, r, minX, maxX, minY, maxY: Double;
   sx, sy: array[0..9] of Double;
 begin
@@ -193,6 +205,109 @@ begin
         SetLength(Result, 12);
         P(ax, 0); P(1 - ax, 0); P(1 - ax, ay); P(1, ay); P(1, 1 - ay); P(1 - ax, 1 - ay);
         P(1 - ax, 1); P(ax, 1); P(ax, 1 - ay); P(0, 1 - ay); P(0, ay); P(ax, ay);
+      end;
+    okLeftArrow:
+      begin
+        ss := Min(W, H);
+        if W > 0 then hx := 0.5 * ss / W else hx := 0.5;
+        if hx > 1 then hx := 1;
+        SetLength(Result, 7);
+        P(1, 0.25); P(hx, 0.25); P(hx, 0); P(0, 0.5); P(hx, 1); P(hx, 0.75); P(1, 0.75);
+      end;
+    okUpArrow:
+      begin
+        ss := Min(W, H);
+        if H > 0 then hx := 0.5 * ss / H else hx := 0.5;
+        if hx > 1 then hx := 1;
+        SetLength(Result, 7);
+        P(0.25, 1); P(0.25, hx); P(0, hx); P(0.5, 0); P(1, hx); P(0.75, hx); P(0.75, 1);
+      end;
+    okDownArrow:
+      begin
+        ss := Min(W, H);
+        if H > 0 then hx := 1 - 0.5 * ss / H else hx := 0.5;
+        if hx < 0 then hx := 0;
+        SetLength(Result, 7);
+        P(0.25, 0); P(0.75, 0); P(0.75, hx); P(1, hx); P(0.5, 1); P(0, hx); P(0.25, hx);
+      end;
+    okLeftRightArrow:
+      begin
+        ss := Min(W, H);
+        if W > 0 then hx := 0.5 * ss / W else hx := 0.25;
+        if hx > 0.5 then hx := 0.5;
+        SetLength(Result, 10);
+        P(0, 0.5); P(hx, 0); P(hx, 0.25); P(1 - hx, 0.25); P(1 - hx, 0); P(1, 0.5); P(1 - hx, 1); P(1 - hx, 0.75); P(hx, 0.75); P(hx, 1);
+      end;
+    okPentagon:
+      begin
+        SetLength(Result, 5);
+        P(0.5, 0); P(1, 0.3819); P(0.809, 1); P(0.191, 1); P(0, 0.3819);
+      end;
+    okHexagon:
+      begin
+        ss := Min(W, H) * 0.25;
+        if W > 0 then ax := ss / W else ax := 0.25;
+        SetLength(Result, 6);
+        P(0, 0.5); P(ax, 0); P(1 - ax, 0); P(1, 0.5); P(1 - ax, 1); P(ax, 1);
+      end;
+    okOctagon:
+      begin
+        ss := Min(W, H) * 0.29289;
+        if W > 0 then ax := ss / W else ax := 0.29;
+        if H > 0 then ay := ss / H else ay := 0.29;
+        SetLength(Result, 8);
+        P(0, ay); P(ax, 0); P(1 - ax, 0); P(1, ay); P(1, 1 - ay); P(1 - ax, 1); P(ax, 1); P(0, 1 - ay);
+      end;
+    okChevron:
+      begin
+        ss := Min(W, H) * 0.5;
+        if W > 0 then ax := ss / W else ax := 0.5;
+        SetLength(Result, 6);
+        P(0, 0); P(1 - ax, 0); P(1, 0.5); P(1 - ax, 1); P(0, 1); P(ax, 0.5);
+      end;
+    okHomePlate:
+      begin
+        ss := Min(W, H) * 0.5;
+        if W > 0 then ax := ss / W else ax := 0.5;
+        SetLength(Result, 5);
+        P(0, 0); P(1 - ax, 0); P(1, 0.5); P(1 - ax, 1); P(0, 1);
+      end;
+    okParallelogram:
+      begin
+        ss := Min(W, H) * 0.25;
+        if W > 0 then ax := ss / W else ax := 0.25;
+        SetLength(Result, 4);
+        P(0, 1); P(ax, 0); P(1, 0); P(1 - ax, 1);
+      end;
+    okTrapezoid:
+      begin
+        ss := Min(W, H) * 0.25;
+        if W > 0 then ax := ss / W else ax := 0.25;
+        SetLength(Result, 4);
+        P(0, 1); P(ax, 0); P(1 - ax, 0); P(1, 1);
+      end;
+    okRightTriangle:
+      begin
+        SetLength(Result, 3);
+        P(0, 1); P(0, 0); P(1, 1);
+      end;
+    okStar4, okStar6:
+      begin
+        { a star that fills the box: outer points on the ellipse, inner ones at a fraction of it }
+        if K = okStar4 then begin c := 4; r := 0.25; end else begin c := 6; r := 0.577; end;
+        SetLength(Result, 2 * c);
+        for i := 0 to 2 * c - 1 do
+        begin
+          a := -Pi / 2 + i * Pi / c;
+          if Odd(i) then ss := r else ss := 1;
+          P(0.5 + 0.5 * ss * Cos(a), 0.5 + 0.5 * ss * Sin(a));
+        end;
+      end;
+    okCallout:
+      begin
+        { a rectangle with a pointer below it (PowerPoint's default one): the tip is outside the box }
+        SetLength(Result, 7);
+        P(0, 0); P(1, 0); P(1, 1); P(5 / 12, 1); P(0.2917, 1.125); P(2 / 12, 1); P(0, 1);
       end;
   else
     SetLength(Result, 0);

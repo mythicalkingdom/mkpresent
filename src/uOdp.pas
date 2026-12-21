@@ -701,7 +701,7 @@ begin
       Result := '<draw:rect' + x + GeometryRot(r, O) + '/>';
     okEllipse:
       Result := '<draw:ellipse' + x + GeometryRot(r, O) + '/>';
-    okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross:
+    okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout:
       if O.Kind = okRoundRect then
         Result := '<draw:custom-shape' + x + GeometryRot(r, O) + ' mkp:shape="roundrect"><draw:enhanced-geometry draw:type="round-rectangle" ' +
           'svg:viewBox="0 0 21600 21600"/></draw:custom-shape>'

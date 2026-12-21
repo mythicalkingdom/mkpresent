@@ -841,12 +841,12 @@ begin
         else Result := Result + '<a:ln><a:noFill/></a:ln>';
         Result := Result + '</p:spPr></p:cxnSp>';
       end;
-    okRect, okEllipse, okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross:
+    okRect, okEllipse, okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout:
       begin
         case O.Kind of
           okEllipse: ptag := 'ellipse';
           okRoundRect: ptag := 'roundRect';
-          okTriangle, okDiamond, okRightArrow, okStar, okCross: ptag := ShapePrst(O.Kind);
+          okTriangle, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout: ptag := ShapePrst(O.Kind);
         else ptag := 'rect';
         end;
         Result := '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>' + XfrmXml(r, O.Rotation) +

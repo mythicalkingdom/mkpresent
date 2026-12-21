@@ -396,7 +396,7 @@ begin
   case O.Kind of
     okRect: FPage.DrawRect(x, y + h, w, h, lw, (O.HasFill and not gfill), O.HasLine);
     okRoundRect: FPage.DrawRoundedRect(x, y + h, w, h, Min(w, h) * 0.16667, lw, (O.HasFill and not gfill), O.HasLine);
-    okTriangle, okDiamond, okRightArrow, okStar, okCross:
+    okTriangle, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout:
       begin
         poly := ShapePoly(O.Kind, w, h);
         SetLength(pc, Length(poly));
@@ -545,7 +545,7 @@ begin
             Mm100ToPt(cell.LineWidth), False, True);
         end;
       end;
-    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross:
+    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross, okLeftArrow, okUpArrow, okDownArrow, okLeftRightArrow, okPentagon, okHexagon, okOctagon, okChevron, okHomePlate, okParallelogram, okTrapezoid, okRightTriangle, okStar4, okStar6, okCallout:
       begin
         Shape(O, r);
         if O.HasLine and (O.LineDash <> ldSolid) then FPage.SetPenStyle(ppsSolid, 1);

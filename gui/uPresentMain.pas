@@ -8,7 +8,7 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp, uPptxIn,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg, uMediaDlg, uCropDlg, uImageConv, uAnimDlg, uAnim, uLineDlg;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg, uMediaDlg, uCropDlg, uImageConv, uAnimDlg, uAnim, uLineDlg, uShapeDlg;
 
 const
   NoCharStyle = '(no character style)';
@@ -19,7 +19,7 @@ type
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
-    cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
+    cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmMoreShapes, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
     cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol, cmMergeRight, cmMergeDown, cmSplitCell,
     cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmRotR, cmRotL, cmRotReset, cmMediaTimes, cmCrop, cmAnim, cmGroup, cmUngroup, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmLink, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
@@ -418,6 +418,7 @@ begin
   Item('Block Arrow', cmBlockArrow);
   Item('Star', cmStar);
   Item('Cross', cmCross);
+  Item('More Shapes...', cmMoreShapes);
   Item('Line', cmLine);
   Item('Arrow', cmArrow);
   Item('Video or Sound...', cmMedia);
@@ -850,6 +851,7 @@ var
   mime, cur, url, ltext: string;
   ms0, ms1: Integer;
   cr: array[0..3] of Integer;
+  pickedKind: TObjKind;
   lwpt: Double;
   ldash: TLineDash;
   ans: TAnimSet;
@@ -1023,10 +1025,16 @@ begin
         UpdateAll;
         FCanvas.BeginEdit(False);
       end;
-    cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmLine, cmArrow:
+    cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmMoreShapes, cmLine, cmArrow:
       begin
         FCanvas.EndEdit;
+        if Cmd = cmMoreShapes then
+        begin
+          CloseFlatPopups;
+          if not ShapeChoiceDialog(Self, pickedKind) then Exit;
+        end;
         case Cmd of
+          cmMoreShapes: i := Ord(pickedKind);
           cmRect: i := Ord(okRect);
           cmEllipse: i := Ord(okEllipse);
           cmRoundRect: i := Ord(okRoundRect);
