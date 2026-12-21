@@ -8,7 +8,7 @@ unit uShow;
 interface
 
 uses Classes, SysUtils, Math, Forms, Controls, Graphics, ExtCtrls, LCLType, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
-  Process, LCLIntf, uSlide, uSlideDraw, uTransFx, uMedia;
+  Process, LCLIntf, uSlide, uSlideDraw, uTransFx, uMedia, uRotate;
 
 { Start: the slide to begin with; Presenter: also open the presenter view }
 procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
@@ -261,7 +261,8 @@ end;
 procedure TShow.ClickAt(X, Y, W, H: Integer; Right: Boolean);
 var
   sc: Double;
-  sx, sy, i: Integer;
+  sx, sy, i, px, py: Integer;
+  rx, ry: Double;
   sl: TSlide;
   o: TSlideObject;
   r: TRect100;
@@ -278,7 +279,16 @@ begin
       o := TSlideObject(sl.Objects[i]);
       if not (o.Kind in [okMedia, okText]) then Continue;
       r := Deck.RectOf(sl, o);
-      if (sx >= r.X) and (sx <= r.X + r.W) and (sy >= r.Y) and (sy <= r.Y + r.H) then
+      { a turned text box: the click is turned back to where it would be on the upright box }
+      px := sx;
+      py := sy;
+      if (o.Rotation <> 0) and Rotatable(o) then
+      begin
+        RotatePoint(r.X + r.W / 2, r.Y + r.H / 2, -o.Rotation, sx, sy, rx, ry);
+        px := Round(rx);
+        py := Round(ry);
+      end;
+      if (px >= r.X) and (px <= r.X + r.W) and (py >= r.Y) and (py <= r.Y + r.H) then
       begin
         if o.Kind = okMedia then
         begin
@@ -286,7 +296,7 @@ begin
           Exit;
         end;
         { a click on a link opens it (web and mail addresses only) }
-        url := LinkAtSlidePoint(Deck, sl, o, sx, sy);
+        url := LinkAtSlidePoint(Deck, sl, o, px, py);
         if (Copy(url, 1, 1) = '#') and (StrToIntDef(Copy(url, 2, MaxInt), 0) > 0) then
         begin
           GoToSlideNumber(StrToInt(Copy(url, 2, MaxInt)) - 1);
