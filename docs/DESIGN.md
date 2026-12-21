@@ -454,3 +454,7 @@ A link whose address is `#N` jumps to slide N (1-based, deck order) in the show;
 ## Phase 7l: Markdown tables
 
 Outline import: lines starting with `|` are table rows (`\|` is a bar in a cell; the `|---|:--:|` rule row is dropped and alignment is not kept; the first row is the header). A table gets a slide of its own (title = the heading, table where the body placeholder was, columns in proportion to their longest text); other lines under the same heading get slides before or after it, the notes and the hidden mark stay with the first. Cell text is plain (inline marks are dropped). Export writes each table after the body text as `| a | b |` plus a `|---|---|` rule under the first row; merged-away cells are empty.
+
+## Phase 7m: links in the PDF
+
+Link text in a slide PDF is a clickable area: web and mail addresses open the address, `#N` jumps to the page of slide N (the page is looked up among the exported slides, so a hidden target slide has no link). The jump uses mkdoc's `GotoPlaceholder` and `PatchGotos` (now exported from uPdf), which turn a placeholder address into a `/GoTo` action once the file is written. Links on text in tables and on shapes' own text are covered the same way (everything goes through `Lines`).

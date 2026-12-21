@@ -1,7 +1,7 @@
 program link_test;
 {$mode objfpc}{$H+}
 { hyperlinks in slide text: ODP and PPTX round trips }
-uses SysUtils, Classes, uRich, uSlide, uOdp, uPptxOut, uPptxIn;
+uses SysUtils, Classes, uRich, uSlide, uOdp, uPptxOut, uPptxIn, uSlidePdf;
 
 var
   fails: Integer = 0;
@@ -65,6 +65,16 @@ begin
     d.AddSlide('Default', 'Title and Body');
     o.Text.SetLink(DocPos(0, 18), DocPos(0, 26), '#2');
     Check(FindLink(d) = '#2|our site', 'slide link made: ' + FindLink(d));
+    ExportDeckPdf(d, 'build/test/link2.pdf');
+    Check(FileExists('build/test/link2.pdf'), 'pdf written');
+    with TStringList.Create do
+    try
+      LoadFromFile('build/test/link2.pdf');
+      Check(Pos('/S /GoTo', Text) > 0, 'pdf: a jump to the other page');
+      Check(Pos('mkwrite-goto', Text) = 0, 'pdf: no placeholder left');
+    finally
+      Free;
+    end;
     SaveOdp(d, 'build/test/link2.odp');
     d2 := TDeck.Create;
     try

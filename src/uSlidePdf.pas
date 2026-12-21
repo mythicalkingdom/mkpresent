@@ -9,7 +9,7 @@ unit uSlidePdf;
 
 interface
 
-uses SysUtils, Classes, uRich, uLayout, uSlide, uFontMeasure, uMedia, uShapes, uRotate, uRotImage, FPReadPNG;
+uses SysUtils, Classes, uPdf, uRich, uLayout, uSlide, uFontMeasure, uMedia, uShapes, uRotate, uRotImage, FPReadPNG;
 
 type
   ESlidePdfError = EFontError;
@@ -37,6 +37,8 @@ type
     FScale: Double;              { autofit of the frame being drawn }
     FPage: TPDFPage;
     FImgCache: TStringList;           { object -> PDF picture number }
+    FPageOf: array of Integer;        { slide number in the deck -> page of the file, -1 = not in the file }
+    FPageH: Double;                   { height of the slide page in points }
     function PdfImage(O: TSlideObject): Integer;
     function FontIndex(const a: TCharAttrs): Integer;
     procedure Lines(const Arr: TLineArray; ox, oy: Integer);
@@ -49,7 +51,17 @@ type
     constructor Create(APdf: TPDFDocument; AFonts: TPdfFonts);
     destructor Destroy; override;
     procedure Slide(Deck: TDeck; S: TSlide);
+    procedure SetPages(const PageOf: array of Integer; PageH: Double);
   end;
+
+procedure TSlideWriter.SetPages(const PageOf: array of Integer; PageH: Double);
+var
+  i: Integer;
+begin
+  SetLength(FPageOf, Length(PageOf));
+  for i := 0 to High(PageOf) do FPageOf[i] := PageOf[i];
+  FPageH := PageH;
+end;
 
 constructor TSlideWriter.Create(APdf: TPDFDocument; AFonts: TPdfFonts);
 begin
@@ -107,6 +119,7 @@ end;
 
 procedure TSlideWriter.Lines(const Arr: TLineArray; ox, oy: Integer);
 var
+  n2: Integer;
   i, n: Integer;
   s: TSeg;
 begin
@@ -147,6 +160,19 @@ begin
       FPage.SetColor(s.Attrs.Color and $FFFFFF, False);
       FPage.WriteText((ox + Arr[i].X0 + s.X) * PxToPt, (oy + Arr[i].Y + Arr[i].Asc - s.Attrs.Rise) * PxToPt,
         UTF8Encode(s.Text), 0, ffUnderline in s.Attrs.Flags, ffStrike in s.Attrs.Flags);
+      { a clickable area over the text of a link: web and mail addresses, and a jump to a slide (#N) }
+      if (s.Link <> '') and (s.W > 0) then
+      begin
+        if s.Link[1] = '#' then
+        begin
+          n2 := StrToIntDef(Copy(s.Link, 2, MaxInt), 0) - 1;
+          if (n2 >= 0) and (n2 <= High(FPageOf)) and (FPageOf[n2] >= 0) then
+            FPage.AddExternalLink((ox + Arr[i].X0 + s.X) * PxToPt, (oy + Arr[i].Y + Arr[i].H) * PxToPt, s.W * PxToPt, Arr[i].H * PxToPt,
+              GotoPlaceholder(IntToStr(FPageOf[n2]) + ':' + IntToStr(Round(FPageH))), False);
+        end
+        else
+          FPage.AddExternalLink((ox + Arr[i].X0 + s.X) * PxToPt, (oy + Arr[i].Y + Arr[i].H) * PxToPt, s.W * PxToPt, Arr[i].H * PxToPt, s.Link, False);
+      end;
     end;
   end;
 end;
@@ -433,7 +459,8 @@ var
   Pdf: TPDFDocument;
   Fonts: TPdfFonts;
   W: TSlideWriter;
-  i: Integer;
+  i, n: Integer;
+  pageOf: array of Integer;
   fs: TFileStream;
   ms: TMemoryStream;
 begin
@@ -447,11 +474,18 @@ begin
     Pdf.Infos.CreationDate := Now;
     Pdf.StartDocument;
     Pdf.Sections.AddSection;
+    SetLength(pageOf, Deck.SlideCount);
+    n := 0;
+    for i := 0 to Deck.SlideCount - 1 do
+      if (not Deck.Slides[i].Hidden) or Opt.IncludeHidden then begin pageOf[i] := n; Inc(n); end
+      else pageOf[i] := -1;
+    W.SetPages(pageOf, Mm100ToPt(Deck.Height));
     for i := 0 to Deck.SlideCount - 1 do
       if (not Deck.Slides[i].Hidden) or Opt.IncludeHidden then W.Slide(Deck, Deck.Slides[i]);
     ms := TMemoryStream.Create;
     try
       Pdf.SaveToStream(ms);
+      PatchGotos(ms);
       fs := TFileStream.Create(FileName, fmCreate);
       try
         ms.Position := 0;
