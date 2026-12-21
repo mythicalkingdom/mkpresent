@@ -22,6 +22,11 @@ try {
       # Open(FileName, ReadOnly, Untitled, WithWindow): read only, no window
       $p = $app.Presentations.Open($f.FullName, -1, 0, 0)
       $n = $p.Slides.Count
+      # what PowerPoint understood of each slide's transition (EntryEffect is its own number: 1793 fade ... see ppEntryEffect)
+      foreach ($sl in $p.Slides) {
+        $t = $sl.SlideShowTransition
+        "  slide $($sl.SlideIndex): effect=$($t.EntryEffect) speed=$($t.Speed) advOnTime=$($t.AdvanceOnTime) advTime=$($t.AdvanceTime) hidden=$($t.Hidden)" | Out-File $log -Append -Encoding utf8
+      }
       $p.Export($work, "PNG", 1280, 720)                       # Slide1.PNG, Slide2.PNG ...
       $p.SaveAs((Join-Path $work "powerpoint.pdf"), 32)        # 32 = ppSaveAsPDF
       $p.Close()

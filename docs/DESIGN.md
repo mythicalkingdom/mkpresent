@@ -458,3 +458,7 @@ Outline import: lines starting with `|` are table rows (`\|` is a bar in a cell;
 ## Phase 7m: links in the PDF
 
 Link text in a slide PDF is a clickable area: web and mail addresses open the address, `#N` jumps to the page of slide N (the page is looked up among the exported slides, so a hidden target slide has no link). The jump uses mkdoc's `GotoPlaceholder` and `PatchGotos` (now exported from uPdf), which turn a placeholder address into a `/GoTo` action once the file is written. Links on text in tables and on shapes' own text are covered the same way (everything goes through `Lines`).
+
+## Phase 7n: PPTX transitions checked in PowerPoint
+
+`vmshare/render-pptx.ps1` now also logs each slide's transition as PowerPoint reads it (EntryEffect, speed, advance time). A deck with every kind and direction was exported: fade, dissolve, push, wipe and cover in all four directions, fast speed, advance times 1-3 s. PowerPoint reads all of them as the intended effect (fade smoothly, dissolve, push/wipe/cover with the direction of movement matching "from the left" = moving right) and keeps speed and advance-after times. Nothing to change in the exporter.
