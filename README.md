@@ -6,7 +6,7 @@ user-defined styles and helper programs as mkwrite (insert a Bible passage or a 
 export, PDF and PowerPoint (.pptx) export and import, slide show with presenter view and transitions, tables, shapes,
 video and sound. See `docs/DESIGN.md`.
 
-Version 0.0.7: an early release.
+Version 0.0.8: an early release.
 
 ## Build
 
