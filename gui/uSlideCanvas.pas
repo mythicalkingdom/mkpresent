@@ -388,6 +388,18 @@ begin
       B.TextOut((r.Left + r.Right) div 2 - B.TextSize('Click to add text').cx div 2, (r.Top + r.Bottom) div 2 - S_(8), 'Click to add text', PixA(Theme.Muted, 200));
     end;
   end;
+  { a small number on each animated object: its place in the animation of the slide }
+  for i := 0 to s.Objects.Count - 1 do
+  begin
+    o := TSlideObject(s.Objects[i]);
+    if o.Anim.Effect = aeNone then Continue;
+    r := ScreenRect(FEd.Deck.RectOf(s, o));
+    B.FillRect(r.Left - S_(2), r.Top - S_(2), r.Left + S_(20), r.Top + S_(16), PixA(Theme.Accent, 230), dmDrawWithTransparency);
+    B.FontName := Theme.SansName;
+    B.FontHeight := S_(12);
+    B.FontStyle := [];
+    B.TextOut(r.Left + S_(2), r.Top - S_(2), IntToStr(o.Anim.Order), BGRAWhite);
+  end;
   { text editing: selection, caret }
   if FEditObj <> nil then
   begin

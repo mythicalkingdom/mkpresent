@@ -8,7 +8,7 @@ unit uShow;
 interface
 
 uses Classes, SysUtils, Math, Forms, Controls, Graphics, ExtCtrls, LCLType, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
-  Process, LCLIntf,{$IFDEF LCLGTK2} Gtk2, Gdk2, Gdk2x,{$ENDIF} uSlide, uSlideDraw, uTransFx, uMedia, uRotate;
+  Process, LCLIntf,{$IFDEF LCLGTK2} Gtk2, Gdk2, Gdk2x,{$ENDIF} uSlide, uSlideDraw, uTransFx, uMedia, uRotate, uAnim;
 
 { Start: the slide to begin with; Presenter: also open the presenter view }
 procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
@@ -50,6 +50,16 @@ type
     AnimDir: TTransDir;
     AnimT0: QWord;
     AnimMs: Integer;
+    { the animation of the slide that is shown: groups of effects, one group for each click }
+    AnimItems: TAnimItems;
+    AnimGroups: Integer;
+    AnimDone: Integer;           { the groups before this one are shown }
+    AnimRun: Boolean;            { the group AnimDone is playing }
+    AnimGT0: QWord;              { when it started, 0 = waiting for the transition to end }
+    RunIdx: array of Integer;    { the effects of the group that plays, by place in the slide }
+    Segs, Layers: array of TBGRABitmap;   { what is still around the effects, and the objects that come in }
+    Boxes: array of TRect;
+    SegW, SegH: Integer;
     Deadline: QWord;             { when the show goes on by itself, 0 = never }
     Started: QWord;
     NextBmp: TBGRABitmap;        { presenter view caches }
@@ -57,7 +67,14 @@ type
     CacheKey: string;
     LastSec: QWord;
     destructor Destroy; override;
+    procedure AnimSetup(Fully: Boolean);
+    function AnimGateFn(O: TSlideObject; out Lo, Hi: Integer): Boolean;
+    procedure AnimFreeRun;
+    procedure AnimBuildRun(W, H: Integer);
+    procedure AnimFinish;
+    function AnimStep: Boolean;               { a click: plays or completes a step; False when the slide has no more }
     procedure Tick(Sender: TObject);
+    procedure NextSlide;
     function RenderSlide(Idx, W, H: Integer): TBGRABitmap;
     procedure Invalidate;
     procedure ResetCaches;
@@ -77,11 +94,14 @@ type
     function SlideAt(P: Integer): TSlide;
     procedure ArmAdvance;
     procedure DrawAudience(B: TBGRABitmap);
+    procedure DrawAnimFrame(B: TBGRABitmap; W, H: Integer);
     procedure DrawPresenter(B: TBGRABitmap);
   end;
 
 destructor TShow.Destroy;
 begin
+  AnimGate := nil;
+  AnimFreeRun;
   StopMedia;
   CurBmp.Free;
   FromBmp.Free;
@@ -147,11 +167,12 @@ end;
 procedure TShow.GoTo_(NewPos: Integer; Animate: Boolean);
 var
   s: TSlide;
-  w, h: Integer;
+  w, h, oldPos: Integer;
 begin
   NewPos := Max(0, Min(NewPos, Length(Vis)));
   if NewPos = Pos then Exit;
   StopMedia;
+  oldPos := Pos;
   w := Aud.VS.Width;
   h := Aud.VS.Height;
   if (CurBmp = nil) or (CurBmp.Width <> w) or (CurBmp.Height <> h) then
@@ -163,6 +184,7 @@ begin
   FromBmp := CurBmp;
   CurBmp := nil;
   Pos := NewPos;
+  AnimSetup(NewPos < oldPos);
   if Pos < Length(Vis) then CurBmp := RenderSlide(Vis[Pos], w, h) else CurBmp := TBGRABitmap.Create(w, h, BGRABlack);
   FreeAndNil(NextBmp);
   FreeAndNil(CurSmall);
@@ -180,16 +202,176 @@ begin
   Invalidate;
 end;
 
-procedure TShow.Next;
+procedure TShow.NextSlide;
 begin
-  if Animating then begin Animating := False; ArmAdvance; Invalidate; Exit; end;
   if Pos >= Length(Vis) then Quit else GoTo_(Pos + 1, True);
 end;
 
+procedure TShow.Next;
+begin
+  if Animating then begin Animating := False; ArmAdvance; Invalidate; Exit; end;
+  if (Pos < Length(Vis)) and AnimStep then begin Invalidate; Exit; end;
+  NextSlide;
+end;
+
 procedure TShow.Prev;
+var
+  floor: Integer;
 begin
   Animating := False;
+  if (Length(AnimItems) > 0) and (Pos < Length(Vis)) then
+  begin
+    floor := 1;
+    if AnimItems[0].Group = 0 then floor := 0;
+    if AnimRun then begin AnimFinish; Dec(AnimDone); FreeAndNil(CurBmp); Invalidate; Exit; end;
+    if AnimDone > floor then
+    begin
+      Dec(AnimDone);
+      AnimFreeRun;
+      FreeAndNil(CurBmp);
+      Invalidate;
+      Exit;
+    end;
+  end;
   if Pos > 0 then GoTo_(Pos - 1, False);
+end;
+
+{ ---------------------------------------------------------------------------------------------- animation }
+procedure TShow.AnimSetup(Fully: Boolean);
+var
+  s: TSlide;
+begin
+  AnimFreeRun;
+  AnimItems := nil;
+  AnimGroups := 0;
+  AnimDone := 0;
+  AnimRun := False;
+  AnimGT0 := 0;
+  AnimGate := nil;
+  s := SlideAt(Pos);
+  if s = nil then Exit;
+  AnimItems := BuildTimeline(s, AnimGroups);
+  if Length(AnimItems) = 0 then Exit;
+  AnimGate := @AnimGateFn;
+  if Fully then AnimDone := AnimGroups
+  else if AnimItems[0].Group > 0 then AnimDone := 1       { nothing comes by itself: the first click starts the first step }
+  else AnimRun := True;
+end;
+
+{ is the object drawn yet, and how many of its paragraphs }
+function TShow.AnimGateFn(O: TSlideObject; out Lo, Hi: Integer): Boolean;
+var
+  i, seenp: Integer;
+  has: Boolean;
+begin
+  Lo := 0;
+  Hi := MaxInt;
+  has := False;
+  seenp := -2;
+  for i := 0 to High(AnimItems) do
+    if AnimItems[i].Obj = O then
+    begin
+      has := True;
+      if AnimItems[i].Group < AnimDone then
+        if AnimItems[i].Para < 0 then seenp := MaxInt else if AnimItems[i].Para > seenp then seenp := AnimItems[i].Para;
+    end;
+  if not has then Exit(True);
+  if seenp = -2 then Exit(False);
+  Hi := seenp;
+  Result := True;
+end;
+
+procedure TShow.AnimFreeRun;
+var
+  i: Integer;
+begin
+  for i := 0 to High(Segs) do Segs[i].Free;
+  for i := 0 to High(Layers) do Layers[i].Free;
+  Segs := nil;
+  Layers := nil;
+  Boxes := nil;
+  RunIdx := nil;
+end;
+
+procedure TShow.AnimBuildRun(W, H: Integer);
+var
+  s: TSlide;
+  i, j, k, n, t: Integer;
+  z: array of Integer;
+  sc: Double;
+  ox, oy: Integer;
+  lo, hi: Integer;
+begin
+  AnimFreeRun;
+  SegW := W;
+  SegH := H;
+  s := SlideAt(Pos);
+  if s = nil then Exit;
+  n := 0;
+  for i := 0 to High(AnimItems) do
+    if AnimItems[i].Group = AnimDone then
+    begin
+      SetLength(RunIdx, n + 1);
+      SetLength(z, n + 1);
+      RunIdx[n] := i;
+      z[n] := s.Objects.IndexOf(AnimItems[i].Obj);
+      Inc(n);
+    end;
+  { by place in the slide }
+  for i := 1 to n - 1 do
+  begin
+    j := i;
+    while (j > 0) and (z[j - 1] > z[j]) do
+    begin
+      t := z[j]; z[j] := z[j - 1]; z[j - 1] := t;
+      t := RunIdx[j]; RunIdx[j] := RunIdx[j - 1]; RunIdx[j - 1] := t;
+      Dec(j);
+    end;
+  end;
+  sc := Min(W / Deck.Width, H / Deck.Height);
+  ox := (W - Round(Deck.Width * sc)) div 2;
+  oy := (H - Round(Deck.Height * sc)) div 2;
+  SetLength(Segs, n + 1);
+  SetLength(Layers, n);
+  SetLength(Boxes, n);
+  for k := 0 to n do
+  begin
+    if k = 0 then Segs[k] := TBGRABitmap.Create(W, H, BGRABlack) else Segs[k] := TBGRABitmap.Create(W, H, BGRAPixelTransparent);
+    if k = 0 then DrawSlideRange(Segs[k], Deck, s, ox, oy, sc, 0, IfThen(n > 0, z[0] - 1, MaxInt), True)
+    else DrawSlideRange(Segs[k], Deck, s, ox, oy, sc, z[k - 1] + 1, IfThen(k < n, z[k] - 1, MaxInt), False);
+    { the paragraphs of a text that came on earlier clicks }
+    if (k < n) and (AnimItems[RunIdx[k]].Para > 0) then
+      DrawObjectAlone(Segs[k], Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc, 0, AnimItems[RunIdx[k]].Para - 1);
+  end;
+  for k := 0 to n - 1 do
+  begin
+    Layers[k] := TBGRABitmap.Create(W, H, BGRAPixelTransparent);
+    lo := 0; hi := MaxInt;
+    if AnimItems[RunIdx[k]].Para >= 0 then begin lo := AnimItems[RunIdx[k]].Para; hi := lo; end;
+    DrawObjectAlone(Layers[k], Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc, lo, hi);
+    Boxes[k] := ObjectPixelBox(Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc);
+  end;
+end;
+
+procedure TShow.AnimFinish;
+begin
+  AnimRun := False;
+  AnimGT0 := 0;
+  Inc(AnimDone);
+  AnimFreeRun;
+  FreeAndNil(CurBmp);
+end;
+
+function TShow.AnimStep: Boolean;
+begin
+  Result := False;
+  if Length(AnimItems) = 0 then Exit;
+  if AnimRun then begin AnimFinish; Exit(True); end;
+  if AnimDone >= AnimGroups then Exit;
+  AnimRun := True;
+  AnimGT0 := GetTickCount64;
+  AnimFreeRun;
+  Result := True;
 end;
 
 procedure TShow.Quit;
@@ -204,6 +386,12 @@ procedure TShow.Tick(Sender: TObject);
 begin
   if (Player <> nil) and not Player.Running then StopMedia;
   if (Pres <> nil) and (not Pres.Visible) and (Aud.Visible) then begin Pres.Show; Pres.BringToFront; end;
+  if AnimRun and (not Animating) then
+  begin
+    if AnimGT0 = 0 then AnimGT0 := GetTickCount64;
+    if GetTickCount64 - AnimGT0 >= QWord(GroupEndMs(AnimItems, AnimDone)) then AnimFinish;
+    Invalidate;
+  end;
   if Animating then
   begin
     if GetTickCount64 - AnimT0 >= QWord(AnimMs) then begin Animating := False; ArmAdvance; end;
@@ -212,7 +400,7 @@ begin
   else if (Deadline > 0) and (GetTickCount64 >= Deadline) then
   begin
     Deadline := 0;
-    if Pos < Length(Vis) then Next;
+    if Pos < Length(Vis) then NextSlide;
   end;
   if (Pres <> nil) and (not Animating) and (GetTickCount64 div 1000 <> LastSec) then       { the clock }
   begin
@@ -482,6 +670,32 @@ begin
   end;
 end;
 
+procedure TShow.DrawAnimFrame(B: TBGRABitmap; W, H: Integer);
+var
+  k: Integer;
+  el, p: Double;
+  sc: Double;
+  sr: TRect;
+  it: TAnimItem;
+begin
+  if (Length(Segs) = 0) or (SegW <> W) or (SegH <> H) then AnimBuildRun(W, H);
+  if Length(Segs) = 0 then begin B.PutImage(0, 0, CurBmp, dmSet); Exit; end;
+  sc := Min(W / Deck.Width, H / Deck.Height);
+  sr := Rect((W - Round(Deck.Width * sc)) div 2, (H - Round(Deck.Height * sc)) div 2, 0, 0);
+  sr.Right := sr.Left + Round(Deck.Width * sc);
+  sr.Bottom := sr.Top + Round(Deck.Height * sc);
+  el := GetTickCount64 - AnimGT0;
+  B.PutImage(0, 0, Segs[0], dmSet);
+  for k := 0 to High(Layers) do
+  begin
+    it := AnimItems[RunIdx[k]];
+    if it.DurMs <= 0 then begin if el >= it.StartMs then p := 1 else p := 0; end
+    else p := (el - it.StartMs) / it.DurMs;
+    ComposeEffect(B, Layers[k], it.Effect, it.Dir, p, Boxes[k], sr);
+    B.PutImage(0, 0, Segs[k + 1], dmDrawWithTransparency);
+  end;
+end;
+
 procedure TShow.DrawAudience(B: TBGRABitmap);
 var
   w, h: Integer;
@@ -503,6 +717,8 @@ begin
     t := (GetTickCount64 - AnimT0) / AnimMs;
     ComposeTransition(B, FromBmp, CurBmp, AnimKind, AnimDir, t);
   end
+  else if AnimRun and (AnimGT0 > 0) and (Pos < Length(Vis)) then
+    DrawAnimFrame(B, w, h)
   else B.PutImage(0, 0, CurBmp, dmSet);
   if Pos >= Length(Vis) then
   begin
@@ -704,12 +920,14 @@ begin
         sh.Pres.SetBounds(Screen.Monitors[pm].Left + 40, Screen.Monitors[pm].Top + 40, Min(1000, Screen.Monitors[pm].Width - 80), Min(620, Screen.Monitors[pm].Height - 80));
       end;
     end;
+    sh.AnimSetup(False);
     sh.ArmAdvance;
     sh.Aud.Show;
     while sh.Aud.Visible and not Application.Terminated do Application.HandleMessage;
     if sh.Pres <> nil then sh.Pres.Close;
   finally
     FieldSlide := nil;
+    AnimGate := nil;
     if sh.Pres <> nil then FreeAndNil(sh.Pres);
     sh.Aud.Free;
     sh.Aud := nil;

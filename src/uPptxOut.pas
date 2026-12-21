@@ -21,7 +21,7 @@ procedure SavePptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia, uTable, uShapes, uRotate, uGradient;
+uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia, uTable, uShapes, uRotate, uGradient, uAnim;
 
 type
   TPart = record
@@ -49,6 +49,7 @@ type
     FMediaN: Integer;
     FMeasFonts: TPdfFonts;
     FMeas: TPdfMeasurer;
+    FObjIds: TStringList;         { object address -> shape id, for the animation of the slide }
     FNextId: Integer;             { shape ids of the part being written }
     FSlideNo: Integer;            { for the number field }
     FRels: TRels;                 { of the part being written }
@@ -88,6 +89,7 @@ type
     function PhXml(M: TMaster; LayoutIdx: Integer; const Kind: string; Index: Integer): string;
     function BgXml(RGB: Cardinal; Slot: Integer; const G: TGradient; const Image: RawByteString; const Mime: string): string;
     function GradXml(const G: TGradient): string;
+    function TimingXml(S: TSlide): string;
     { parts }
     function ThemeXml(const AName: string): string;
     function MasterXml(M: TMaster; MasterNo: Integer; FirstLayoutId: Int64): string;
@@ -745,6 +747,7 @@ begin
   if InMaster or (S = nil) then r := O.Geom else r := FDeck.RectOf(S, O);
   nm := O.Name;
   id := IntToStr(NewId);
+  if FObjIds <> nil then FObjIds.Values[IntToStr(PtrUInt(O))] := id;
   isPh := (not InMaster) and (O.Placeholder <> '');
   hasPos := (not isPh) or O.HasGeom;
   if nm = '' then nm := 'Object ' + id;
@@ -1092,6 +1095,8 @@ begin
   FNextId := 1;
   FSlideNo := SlideNo;
   FieldSlide := S;
+  FreeAndNil(FObjIds);
+  FObjIds := TStringList.Create;
   m := FDeck.FindMaster(S.Master);
   if m = nil then m := FDeck.Masters[0];
   if not m.FindLayout(S.Layout, li) then li := 0;
@@ -1102,7 +1107,7 @@ begin
   show := '';
   if S.Hidden then show := ' show="0"';
   Result := XmlHead + '<p:sld ' + NsA + ' ' + NsR + ' ' + NsP + show + '><p:cSld>' + bg + '<p:spTree>' + GrpHead + sps + '</p:spTree></p:cSld>' +
-    '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>' + TransitionXml(S) + '</p:sld>';
+    '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>' + TransitionXml(S) + TimingXml(S) + '</p:sld>';
 end;
 
 { the objects First..Last of a slide as shapes and groups; Depth: how many group levels around them are already open. A run of
@@ -1157,6 +1162,131 @@ begin
     end;
     i := j + 1;
   end;
+end;
+
+{ <p:timing>: the entrance effects of the slide, one <p:par> per click, in it a <p:par> per step (the effects that start together),
+  in it the effects as PowerPoint writes them (preset numbers: 1 appear, 10 fade, 2 fly in, 22 wipe, 53 zoom) }
+function TPptx.TimingXml(S: TSlide): string;
+const
+  Sub: array[0..3] of Integer = (8, 1, 2, 4);                          { from left, top, right, bottom }
+  WipeDir: array[0..3] of string = ('left', 'up', 'right', 'down');
+var
+  items: TAnimItems;
+  gc, g, i, j, id, spid: Integer;
+  body, steps, effs, bld, tgt, node, preset, filt, ax, ay, xfrom, yfrom, grpAttr: string;
+  stepBase: Integer;
+  o: TSlideObject;
+  idStr: string;
+  isSp: Boolean;
+  seen: TStringList;
+  function NextN: Integer;
+  begin
+    Inc(id);
+    Result := id;
+  end;
+  function SetXml(const T: string): string;
+  begin
+    Result := '<p:set><p:cBhvr><p:cTn id="' + IntToStr(NextN) + '" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>' +
+      '<p:tgtEl>' + T + '</p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>';
+  end;
+  function EffXml(const T, Filter: string; Ms: Integer): string;
+  begin
+    Result := '<p:animEffect transition="in" filter="' + Filter + '"><p:cBhvr><p:cTn id="' + IntToStr(NextN) + '" dur="' + IntToStr(Ms) + '"/><p:tgtEl>' + T +
+      '</p:tgtEl></p:cBhvr></p:animEffect>';
+  end;
+  function AnimXml(const T, Attr, From, ToV: string; Ms: Integer): string;
+  begin
+    Result := '<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="' + IntToStr(NextN) + '" dur="' + IntToStr(Ms) + '" fill="hold"/><p:tgtEl>' + T +
+      '</p:tgtEl><p:attrNameLst><p:attrName>' + Attr + '</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst><p:tav tm="0"><p:val><p:strVal val="' + From +
+      '"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="' + ToV + '"/></p:val></p:tav></p:tavLst></p:anim>';
+  end;
+begin
+  Result := '';
+  items := BuildTimeline(S, gc);
+  if Length(items) = 0 then Exit;
+  id := 2;                                  { 1 is the root, 2 the main sequence }
+  body := '';
+  bld := '';
+  seen := TStringList.Create;
+  try
+    for g := 0 to gc - 1 do
+    begin
+      steps := '';
+      stepBase := -1;
+      effs := '';
+      for i := 0 to High(items) do
+      begin
+        if items[i].Group <> g then Continue;
+        o := items[i].Obj;
+        idStr := FObjIds.Values[IntToStr(PtrUInt(o))];
+        if (idStr = '') or (o.Group <> 0) then
+        begin
+          Rep('The animation of an object that is in a group is not exported.');
+          Continue;
+        end;
+        spid := StrToIntDef(idStr, 0);
+        isSp := not (o.Kind in [okPicture, okMedia, okTable]);
+        if items[i].Para >= 0 then
+          tgt := '<p:spTgt spid="' + idStr + '"><p:txEl><p:pRg st="' + IntToStr(items[i].Para) + '" end="' + IntToStr(items[i].Para) + '"/></p:txEl></p:spTgt>'
+        else tgt := '<p:spTgt spid="' + idStr + '"/>';
+        if isSp then grpAttr := ' grpId="0"' else grpAttr := '';
+        if seen.IndexOf(idStr) < 0 then
+        begin
+          seen.Add(idStr);
+          if isSp then
+            bld := bld + '<p:bldP spid="' + idStr + '" grpId="0"' + IfThen(items[i].Para >= 0, ' build="p"', ' animBg="1"') + '/>';
+        end;
+        if (stepBase <> items[i].BaseMs) and (effs <> '') then
+        begin
+          steps := steps + '<p:par><p:cTn id="' + IntToStr(NextN) + '" fill="hold"><p:stCondLst><p:cond delay="' + IntToStr(stepBase) + '"/></p:stCondLst><p:childTnLst>' +
+            effs + '</p:childTnLst></p:cTn></p:par>';
+          effs := '';
+        end;
+        stepBase := items[i].BaseMs;
+        case items[i].Effect of
+          aeAppear: begin preset := '1'; node := SetXml(tgt); end;
+          aeFade: begin preset := '10'; node := SetXml(tgt) + EffXml(tgt, 'fade', items[i].DurMs); end;
+          aeWipe: begin preset := '22'; node := SetXml(tgt) + EffXml(tgt, 'wipe(' + WipeDir[items[i].Dir and 3] + ')', items[i].DurMs); end;
+          aeZoom:
+            begin
+              preset := '53';
+              node := SetXml(tgt) + AnimXml(tgt, 'ppt_w', '0', '#ppt_w', items[i].DurMs) + AnimXml(tgt, 'ppt_h', '0', '#ppt_h', items[i].DurMs) +
+                EffXml(tgt, 'fade', items[i].DurMs);
+            end;
+        else
+          begin
+            preset := '2';
+            xfrom := '#ppt_x'; yfrom := '#ppt_y';
+            case items[i].Dir and 3 of
+              0: xfrom := '0-#ppt_w/2';
+              1: yfrom := '0-#ppt_h/2';
+              2: xfrom := '1+#ppt_w/2';
+              3: yfrom := '1+#ppt_h/2';
+            end;
+            node := SetXml(tgt) + AnimXml(tgt, 'ppt_x', xfrom, '#ppt_x', items[i].DurMs) + AnimXml(tgt, 'ppt_y', yfrom, '#ppt_y', items[i].DurMs);
+          end;
+        end;
+        effs := effs + '<p:par><p:cTn id="' + IntToStr(NextN) + '" presetID="' + preset + '" presetClass="entr" presetSubtype="' +
+          IntToStr(IfThen(items[i].Effect in [aeFly, aeWipe], Sub[items[i].Dir and 3], IfThen(items[i].Effect = aeZoom, 16, 0))) + '" fill="hold"' + grpAttr +
+          ' nodeType="' + IfThen(items[i].Start = asClick, 'clickEffect', IfThen(items[i].Start = asWith, 'withEffect', 'afterEffect')) +
+          '"><p:stCondLst><p:cond delay="' + IntToStr(items[i].StartMs - items[i].BaseMs) + '"/></p:stCondLst><p:childTnLst>' + node + '</p:childTnLst></p:cTn></p:par>';
+      end;
+      if effs <> '' then
+        steps := steps + '<p:par><p:cTn id="' + IntToStr(NextN) + '" fill="hold"><p:stCondLst><p:cond delay="' + IntToStr(Max(0, stepBase)) + '"/></p:stCondLst><p:childTnLst>' +
+          effs + '</p:childTnLst></p:cTn></p:par>';
+      if steps = '' then Continue;
+      body := body + '<p:par><p:cTn id="' + IntToStr(NextN) + '" fill="hold"><p:stCondLst><p:cond delay="indefinite"/>' +
+        IfThen(g = 0, '<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>', '') + '</p:stCondLst><p:childTnLst>' + steps + '</p:childTnLst></p:cTn></p:par>';
+    end;
+  finally
+    seen.Free;
+  end;
+  if body = '' then Exit;
+  Result := '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>' +
+    '<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>' + body + '</p:childTnLst></p:cTn>' +
+    '<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>' +
+    '<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>' +
+    IfThen(bld <> '', '<p:bldLst>' + bld + '</p:bldLst>', '') + '</p:timing>';
 end;
 
 { <p:transition>: PowerPoint knows speeds, not seconds; the direction of push, wipe and cover is the way the movement goes }

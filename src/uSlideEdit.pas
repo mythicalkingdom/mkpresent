@@ -106,7 +106,12 @@ type
     function SelectedMedia: TSlideObject;                   { the selected object when it is a video or sound }
     procedure SetMediaTimes(StartMs, EndMs: Integer);
     function SelectedPicture: TSlideObject;                 { the selected object when it is a picture }
-    procedure SetCrop(L, T, R, B: Integer);                 { 1/100000 of the picture cut away on each side }
+    procedure SetCrop(L, T, R, B: Integer);
+    { animation of the selected objects: the first one's settings (Effect aeNone: none), and how many steps the slide has }
+    function SelectedAnim: TAnim;
+    function AnimCount: Integer;
+    function SelectionAnimatable: Boolean;                  { false: a placeholder-less selection is fine; objects of a group cannot be animated }
+    procedure SetAnim(const A: TAnim; Position: Integer);   { Position 1..n: the place in the order (0: leave it, a new one goes last) }                 { 1/100000 of the picture cut away on each side }
     { the rectangle a drag gives: Start moved or resized by (DX, DY); Snap uses the slide and the other objects }
     function MoveResize(const Start: TRect100; H: THandle; DX, DY: Integer; Snap: Boolean): TRect100;
     procedure SetRect(O: TSlideObject; const R: TRect100);
@@ -159,7 +164,7 @@ type
 
 implementation
 
-uses Math, uRich, uTable;
+uses Math, uRich, uTable, uAnim;
 
 var
   ObjClip: TObjectList = nil;       { the copied objects, owned here }
@@ -904,6 +909,69 @@ begin
   if (L + R > 95000) or (T + B > 95000) then Exit;
   Push;
   o.CropL := L; o.CropT := T; o.CropR := R; o.CropB := B;
+  Changed;
+end;
+
+function TDeckEditor.SelectedAnim: TAnim;
+begin
+  Result := Default(TAnim);
+  if SelectedObject <> nil then Result := SelectedObject.Anim;
+  if Result.DurMs <= 0 then Result.DurMs := 500;
+end;
+
+function TDeckEditor.AnimCount: Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  for i := 0 to CurrentSlide.Objects.Count - 1 do
+    if TSlideObject(CurrentSlide.Objects[i]).Anim.Effect <> aeNone then Inc(Result);
+end;
+
+function TDeckEditor.SelectionAnimatable: Boolean;
+var
+  k: Integer;
+begin
+  Result := SelCount > 0;
+  for k := 0 to High(FMulti) do
+    if TSlideObject(CurrentSlide.Objects[FMulti[k]]).Group <> 0 then Result := False;
+end;
+
+procedure TDeckEditor.SetAnim(const A: TAnim; Position: Integer);
+var
+  k, p: Integer;
+  o: TSlideObject;
+  l: TList;
+begin
+  if not SelectionAnimatable then Exit;
+  Push;
+  RenumberAnim(CurrentSlide);
+  for k := 0 to High(FMulti) do
+  begin
+    o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+    if A.Effect = aeNone then begin o.Anim := Default(TAnim); Continue; end;
+    p := o.Anim.Order;
+    o.Anim := A;
+    if (not (o.Kind = okText)) or (o.Text = nil) or (o.Text.ParaCount < 2) then o.Anim.ByPara := False;
+    if p = 0 then o.Anim.Order := 1000000 + k else o.Anim.Order := p;
+  end;
+  RenumberAnim(CurrentSlide);
+  if (Position > 0) and (SelCount = 1) then
+  begin
+    o := TSlideObject(CurrentSlide.Objects[FMulti[0]]);
+    if o.Anim.Effect <> aeNone then
+    begin
+      l := AnimObjects(CurrentSlide);
+      try
+        l.Remove(o);
+        l.Insert(Max(0, Min(Position - 1, l.Count)), o);
+        for k := 0 to l.Count - 1 do TSlideObject(l[k]).Anim.Order := k + 1;
+      finally
+        l.Free;
+      end;
+    end;
+  end;
+  RenumberAnim(CurrentSlide);
   Changed;
 end;
 

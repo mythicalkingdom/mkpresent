@@ -25,7 +25,7 @@ procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil)
 
 implementation
 
-uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia, uShapes, uRotate, uGradient, uImageConv, uImage;
+uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia, uShapes, uRotate, uGradient, uImageConv, uImage, uAnim;
 
 const
   MIME = 'application/vnd.oasis.opendocument.presentation';
@@ -560,7 +560,9 @@ begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   if InMaster then layer := 'backgroundobjects' else layer := 'layout';
   x := ' draw:style-name="' + GraphicStyle(O) + '" draw:layer="' + layer + '"' + IfThen(O.Group <> 0, ' mkp:group="' + IntToStr(O.Group) + '"', '') +
-    IfThen(O.GroupUp <> '', ' mkp:gup="' + O.GroupUp + '"', '');
+    IfThen(O.GroupUp <> '', ' mkp:gup="' + O.GroupUp + '"', '') +
+    IfThen(O.Anim.Effect <> aeNone, ' mkp:anim="' + EffectName(O.Anim.Effect) + ',' + IntToStr(O.Anim.Dir) + ',' + StartName(O.Anim.Start) + ',' +
+      IntToStr(O.Anim.DurMs) + ',' + IntToStr(O.Anim.DelayMs) + ',' + IntToStr(O.Anim.Order) + ',' + IntToStr(Ord(O.Anim.ByPara)) + '"', '');
   case O.Kind of
     okText:
       begin
@@ -1451,6 +1453,7 @@ var
   cdoc, sdoc, mdoc, carrierDoc: TXMLDocument;
   sroot, croot, ms, pg, c, body, pres, nb, mp: TDOMNode;
   i, j, k, n, mi, li, t, gi: Integer;
+  al: TStringList;
   nm, mname, lname, ns, x, tmp, auto, fonts, bodyX, pagelay: string;
   m: TMaster;
   sl: TSlide;
@@ -1743,6 +1746,26 @@ begin
           begin
             gi := sl.Objects.Count;
             ld.ReadObject(c, sl, nil, nil);
+            if (sl.Objects.Count > gi) and (Attr(c, 'mkp:anim') <> '') then
+            begin
+              al := TStringList.Create;
+              try
+                al.CommaText := Attr(c, 'mkp:anim');
+                if al.Count = 7 then
+                  with TSlideObject(sl.Objects[sl.Objects.Count - 1]).Anim do
+                  begin
+                    Effect := EffectFromName(al[0]);
+                    Dir := StrToIntDef(al[1], 0) and 3;
+                    Start := StartFromName(al[2]);
+                    DurMs := StrToIntDef(al[3], DefaultAnimMs);
+                    DelayMs := StrToIntDef(al[4], 0);
+                    Order := StrToIntDef(al[5], 0);
+                    ByPara := al[6] = '1';
+                  end;
+              finally
+                al.Free;
+              end;
+            end;
             if (sl.Objects.Count > gi) and (Attr(c, 'mkp:group') <> '') then
             begin
               TSlideObject(sl.Objects[sl.Objects.Count - 1]).Group := StrToIntDef(Attr(c, 'mkp:group'), 0);

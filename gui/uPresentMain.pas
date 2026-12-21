@@ -8,7 +8,7 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp, uPptxIn,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg, uMediaDlg, uCropDlg, uImageConv;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg, uMediaDlg, uCropDlg, uImageConv, uAnimDlg, uAnim;
 
 const
   NoCharStyle = '(no character style)';
@@ -21,7 +21,7 @@ type
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
     cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol, cmMergeRight, cmMergeDown, cmSplitCell,
-    cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmRotR, cmRotL, cmRotReset, cmMediaTimes, cmCrop, cmGroup, cmUngroup, cmResetPlace,
+    cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmRotR, cmRotL, cmRotReset, cmMediaTimes, cmCrop, cmAnim, cmGroup, cmUngroup, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmLink, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
 
@@ -443,6 +443,7 @@ begin
   FMenu.AddSep;
   Item('Video and Sound Times...', cmMediaTimes);
   Item('Crop Picture...', cmCrop);
+  Item('Animation...', cmAnim);
   FMenu.AddSep;
   Item('Align Left', cmAlignL);
   Item('Align Center', cmAlignC);
@@ -845,6 +846,8 @@ var
   mime, cur, url, ltext: string;
   ms0, ms1: Integer;
   cr: array[0..3] of Integer;
+  an: TAnim;
+  apos: Integer;
   media: RawByteString;
   fs: TFileStream;
   m: TMaster;
@@ -1116,6 +1119,22 @@ begin
         if MediaTimesDialog(Self, ms0, ms1) then begin ed.SetMediaTimes(ms0, ms1); t.Modified := True; UpdateAll; end;
       end
       else ShowMessage('Select a video or sound first.');
+    cmAnim:
+      if not ed.SelectionAnimatable then
+        ShowMessage('Select an object that is not in a group first (a group is animated by its objects one at a time).')
+      else
+      begin
+        an := ed.SelectedAnim;
+        apos := IfThen(ed.SelectedObject <> nil, Max(1, ed.SelectedObject.Anim.Order), ed.AnimCount + 1);
+        if (ed.SelectedObject <> nil) and (ed.SelectedObject.Anim.Effect = aeNone) then apos := ed.AnimCount + 1;
+        if AnimationDialog(Self, an, apos, ed.AnimCount, (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind = okText) and
+          (ed.SelectedObject.Text <> nil) and (ed.SelectedObject.Text.ParaCount > 1), ed.SelCount = 1) then
+        begin
+          ed.SetAnim(an, apos);
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
     cmCrop:
       if ed.SelectedPicture <> nil then
       begin

@@ -19,7 +19,7 @@ procedure LoadPptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia, uShapes, uRotate, uGradient, uImageConv;
+uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia, uShapes, uRotate, uGradient, uImageConv, uAnim;
 
 const
   NoVal = -2147483647;
@@ -83,6 +83,7 @@ type
     FCurPart: string;
     FSlideParts: TStringList;   { the slide parts in deck order, for links that jump to a slide }
     FGroupSeq: Integer;
+    FShapeIds: TStringList;     { shape id -> object, of the slide being read }
     FMasterNames, FLayoutNames: TStringList;
     procedure Warn(const Msg: string);
     function Doc(const Name: string): TXMLDocument;
@@ -108,6 +109,8 @@ type
     procedure ReadShapes(Tree: TDOMNode; S: TSlide; M: TMaster; Decor: TList; Dx, Dy: Int64; const Part: string);
     procedure ReadMaster(const Name: string; Idx: Integer);
     procedure ReadSlide(const Name: string; Idx: Integer; var NoteCount: Integer);
+    procedure MapShape(N: TDOMNode; O: TSlideObject);
+    procedure ReadTiming(Root: TDOMNode; S: TSlide);
     function MasterOfLayout(const LayoutPart: string): string;
   public
     constructor Create(ADeck: TDeck; AReport: TStrings);
@@ -244,6 +247,7 @@ begin
   FClrMap.Free;
   FMasterNames.Free;
   FLayoutNames.Free;
+  FShapeIds.Free;
   inherited Destroy;
 end;
 
@@ -1113,12 +1117,21 @@ var
   lstOwn: TDOMNode;
   txtStyle: TDOMNode;
   inset: Int64;
+  prevNode: TDOMNode;
+  prevCount: Integer;
 begin
   FCurPart := Part;
+  prevNode := nil;
+  prevCount := 0;
+  if S <> nil then prevCount := S.Objects.Count;
   FCurMaster := M;
   n := Tree.FirstChild;
   while n <> nil do
   begin
+    if (S <> nil) and (prevNode <> nil) and (prevNode.NodeName <> 'p:grpSp') and (S.Objects.Count > prevCount) then
+      MapShape(prevNode, TSlideObject(S.Objects[S.Objects.Count - 1]));
+    prevNode := n;
+    if S <> nil then prevCount := S.Objects.Count;
     if n.NodeName = 'p:grpSp' then
     begin
       grp := El(El(n, 'p:grpSpPr'), 'a:xfrm');
@@ -1375,7 +1388,173 @@ begin
     end;
     n := n.NextSibling;
   end;
+  if (S <> nil) and (prevNode <> nil) and (prevNode.NodeName <> 'p:grpSp') and (S.Objects.Count > prevCount) then
+    MapShape(prevNode, TSlideObject(S.Objects[S.Objects.Count - 1]));
 end;
+
+procedure TImporter.MapShape(N: TDOMNode; O: TSlideObject);
+var
+  c: TDOMNode;
+  id: string;
+begin
+  c := El(El(N, 'p:nvSpPr'), 'p:cNvPr');
+  if c = nil then c := El(El(N, 'p:nvPicPr'), 'p:cNvPr');
+  if c = nil then c := El(El(N, 'p:nvGraphicFramePr'), 'p:cNvPr');
+  if c = nil then Exit;
+  id := At(c, 'id');
+  if (id <> '') and (FShapeIds <> nil) then FShapeIds.AddObject(id, O);
+end;
+
+{ the entrance effects of the main sequence (appear, fade, fly in, wipe, zoom); the rest is reported as lost }
+procedure TImporter.ReadTiming(Root: TDOMNode; S: TSlide);
+var
+  tim, main: TDOMNode;
+  order, lost, other: Integer;
+  seen: TStringList;
+
+  function FindMain(N: TDOMNode): TDOMNode;
+  var
+    c: TDOMNode;
+  begin
+    Result := nil;
+    if N = nil then Exit;
+    if (N.NodeName = 'p:cTn') and (At(N, 'nodeType') = 'mainSeq') then Exit(N);
+    c := N.FirstChild;
+    while (c <> nil) and (Result = nil) do
+    begin
+      Result := FindMain(c);
+      c := c.NextSibling;
+    end;
+  end;
+
+  function FindDesc(N: TDOMNode; const Name: string): TDOMNode;
+  var
+    c: TDOMNode;
+  begin
+    Result := nil;
+    if N = nil then Exit;
+    c := N.FirstChild;
+    while (c <> nil) and (Result = nil) do
+    begin
+      if c.NodeName = Name then Result := c else Result := FindDesc(c, Name);
+      c := c.NextSibling;
+    end;
+  end;
+
+  function EffectDur(Ctn: TDOMNode): Integer;
+  var
+    c: TDOMNode;
+    d: Integer;
+  begin
+    Result := 0;
+    if Ctn = nil then Exit;
+    c := Ctn.FirstChild;
+    while c <> nil do
+    begin
+      if (c.NodeName = 'p:cTn') and (At(c, 'dur') <> '') and (At(c, 'dur') <> 'indefinite') then
+      begin
+        d := Round(AtInt(c, 'dur', 0));
+        if d > Result then Result := d;
+      end;
+      Result := Max(Result, EffectDur(c));
+      c := c.NextSibling;
+    end;
+  end;
+
+  procedure Effect(Ctn: TDOMNode);
+  var
+    cls, nt, sid: string;
+    pid, sub, para, dly: Integer;
+    tg, tx, rg: TDOMNode;
+    o: TSlideObject;
+    k: Integer;
+    a: TAnim;
+  begin
+    cls := At(Ctn, 'presetClass');
+    if cls = '' then Exit;
+    if cls <> 'entr' then begin Inc(lost); Exit; end;
+    tg := FindDesc(Ctn, 'p:spTgt');
+    if tg = nil then Exit;
+    sid := At(tg, 'spid');
+    k := FShapeIds.IndexOf(sid);
+    if k < 0 then begin Inc(other); Exit; end;
+    o := TSlideObject(FShapeIds.Objects[k]);
+    para := -1;
+    tx := El(tg, 'p:txEl');
+    if tx <> nil then
+    begin
+      rg := El(tx, 'p:pRg');
+      if rg <> nil then para := Round(AtInt(rg, 'st', 0));
+    end;
+    if (para > 0) and (seen.IndexOf(sid) >= 0) then Exit;               { the later paragraphs follow the first }
+    if seen.IndexOf(sid) >= 0 then begin Inc(other); Exit; end;
+    seen.Add(sid);
+    pid := Round(AtInt(Ctn, 'presetID', 0));
+    sub := Round(AtInt(Ctn, 'presetSubtype', 0));
+    nt := At(Ctn, 'nodeType');
+    a := Default(TAnim);
+    case pid of
+      1: a.Effect := aeAppear;
+      10: a.Effect := aeFade;
+      22: a.Effect := aeWipe;
+      2: a.Effect := aeFly;
+      53: a.Effect := aeZoom;
+    else
+      begin
+        a.Effect := aeFade;
+        Inc(other);
+      end;
+    end;
+    case sub of
+      1: a.Dir := 1;
+      2: a.Dir := 2;
+      4: a.Dir := 3;
+    else a.Dir := 0;
+    end;
+    if nt = 'withEffect' then a.Start := asWith else if nt = 'afterEffect' then a.Start := asAfter else a.Start := asClick;
+    dly := 0;
+    if El(Ctn, 'p:stCondLst') <> nil then dly := Round(AtInt(El(El(Ctn, 'p:stCondLst'), 'p:cond'), 'delay', 0));
+    a.DelayMs := Max(0, dly);
+    a.DurMs := EffectDur(Ctn);
+    if (a.DurMs = 0) and (a.Effect <> aeAppear) then a.DurMs := DefaultAnimMs;
+    if a.Effect = aeAppear then a.DurMs := DefaultAnimMs;
+    Inc(order);
+    a.Order := order;
+    a.ByPara := (para >= 0) and (o.Kind = okText);
+    o.Anim := a;
+  end;
+
+  procedure Walk(N: TDOMNode);
+  var
+    c: TDOMNode;
+  begin
+    c := N.FirstChild;
+    while c <> nil do
+    begin
+      if c.NodeName = 'p:cTn' then Effect(c);
+      Walk(c);
+      c := c.NextSibling;
+    end;
+  end;
+
+begin
+  tim := El(Root, 'p:timing');
+  if tim = nil then Exit;
+  main := FindMain(tim);
+  if main = nil then Exit;
+  order := 0;
+  lost := 0;
+  other := 0;
+  seen := TStringList.Create;
+  try
+    Walk(main);
+  finally
+    seen.Free;
+  end;
+  if lost > 0 then Warn('Exit, emphasis and motion path animations are not imported.');
+  if other > 0 then Warn('Some animations are replaced by a fade, and only one animation per object is kept; an animation of a group is not imported.');
+end;
+
 
 { ------------------------------------------------------------------------------------------------ masters and slides }
 function TImporter.MasterOfLayout(const LayoutPart: string): string;
@@ -1549,7 +1728,10 @@ begin
   FDeck.AdoptSlide(sl);
   FDeck.PrepareDoc(sl.Notes);
   tree := El(El(root, 'p:cSld'), 'p:spTree');
+  FreeAndNil(FShapeIds);
+  FShapeIds := TStringList.Create;
   if tree <> nil then ReadShapes(tree, sl, m, nil, 0, 0, Name);
+  ReadTiming(root, sl);
   for i := 0 to sl.Objects.Count - 1 do
   begin
     o := TSlideObject(sl.Objects[i]);

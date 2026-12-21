@@ -27,6 +27,14 @@ try {
         $t = $sl.SlideShowTransition
         "  slide $($sl.SlideIndex): effect=$($t.EntryEffect) speed=$($t.Speed) advOnTime=$($t.AdvanceOnTime) advTime=$($t.AdvanceTime) hidden=$($t.Hidden)" | Out-File $log -Append -Encoding utf8
       }
+      # the animation: each effect PowerPoint finds in the main sequence (type numbers: 1 appear, 10 fade, 2 fly, 22 wipe, 53 zoom ... see MsoAnimEffect)
+      foreach ($sl in $p.Slides) {
+        foreach ($e in $sl.TimeLine.MainSequence) {
+          $par = ""
+          try { if ($e.Paragraph -gt 0) { $par = " para=$($e.Paragraph)" } } catch {}
+          "  slide $($sl.SlideIndex) anim: shape='$($e.Shape.Name)' type=$($e.EffectType) exit=$($e.Exit) trigger=$($e.Timing.TriggerType) dur=$($e.Timing.Duration) delay=$($e.Timing.TriggerDelayTime) dir=$($e.EffectParameters.Direction)$par" | Out-File $log -Append -Encoding utf8
+        }
+      }
       $p.Export($work, "PNG", 1280, 720)                       # Slide1.PNG, Slide2.PNG ...
       $p.SaveAs((Join-Path $work "powerpoint.pdf"), 32)        # 32 = ppSaveAsPDF
       $p.Close()

@@ -9,7 +9,7 @@ unit uSlideDraw;
 
 interface
 
-uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit, uMedia, uShapes, uRotate, uGradient;
+uses Classes, SysUtils, Math, Types, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit, uMedia, uShapes, uRotate, uGradient, uAnim;
 
 type
   { the layout of one text frame, for drawing it and for the caret of the editor }
@@ -22,6 +22,21 @@ type
   end;
 
 procedure DrawSlide(B: TBGRABitmap; Deck: TDeck; S: TSlide; OX, OY: Integer; Scale: Double; SkipText: TSlideObject = nil);
+
+type
+  { the slide show asks, for each object, whether it is drawn yet and how many of its paragraphs (Lo..Hi) }
+  TAnimGate = function(O: TSlideObject; out Lo, Hi: Integer): Boolean of object;
+
+var
+  AnimGate: TAnimGate = nil;
+
+{ the objects ZFrom..ZTo (places in the slide's list) of a slide; the background and the master's shapes only when Background }
+procedure DrawSlideRange(B: TBGRABitmap; Deck: TDeck; S: TSlide; OX, OY: Integer; Scale: Double; ZFrom, ZTo: Integer; Background: Boolean);
+{ one object (paragraphs Lo..Hi of its text) alone on a bitmap }
+procedure DrawObjectAlone(B: TBGRABitmap; Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double; Lo, Hi: Integer);
+function ObjectPixelBox(Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double): TRect;
+{ the layer (an object drawn alone) laid over Dst as the effect has it at progress P (0..1); Slide: the slide's area in pixels }
+procedure ComposeEffect(Dst, Layer: TBGRABitmap; Effect: TAnimEffect; Dir: Integer; P: Double; const Box, Slide: TRect);
 { lay a frame's text out; the caller frees it }
 function LayoutFrame(Deck: TDeck; S: TSlide; O: TSlideObject): TFrameLayout;
 procedure FreeFrameLayout(var F: TFrameLayout);
@@ -35,6 +50,8 @@ procedure ClearPictureCache;
 implementation
 
 var
+  DrawParaLo: Integer = 0;          { only the paragraphs DrawParaLo..DrawParaHi of a text frame are drawn (the show's text builds) }
+  DrawParaHi: Integer = MaxInt;
   Measure: TPdfMeasurer = nil;
   FontSet: TPdfFonts = nil;
   SkipCell: TSlideObject = nil;     { the cell being edited: the editor draws its text }
@@ -295,6 +312,7 @@ begin
   for i := 0 to High(F.Lay.Lines) do
   begin
     L := F.Lay.Lines[i];
+    if (L.Para < DrawParaLo) or (L.Para > DrawParaHi) then Continue;
     if L.Shade <> 0 then
       B.FillRect(OX + Round((F.OriginX + L.BdL) * f96), OY + Round((F.OriginY + L.Y) * f96),
         OX + Round((F.OriginX + L.BdR) * f96), OY + Round((F.OriginY + L.Y + L.H) * f96), Pix(L.Shade), dmSet);
@@ -493,12 +511,58 @@ begin
   end;
 end;
 
+procedure DrawSlideRange(B: TBGRABitmap; Deck: TDeck; S: TSlide; OX, OY: Integer; Scale: Double; ZFrom, ZTo: Integer; Background: Boolean);
+var
+  m: TMaster;
+  bg: Cardinal;
+  i, lo, hi: Integer;
+  o: TSlideObject;
+begin
+  FieldSlide := S;
+  SkipCell := nil;
+  m := Deck.FindMaster(S.Master);
+  if Background then
+  begin
+    if S.HasBg then bg := S.Bg
+    else if m <> nil then bg := m.Background
+    else bg := $FFFFFF;
+    if S.HasBg then PaintBackground(B, OX, OY, OX + Round(Deck.Width * Scale), OY + Round(Deck.Height * Scale), bg, S.BgGrad, S.BgImage)
+    else if m <> nil then PaintBackground(B, OX, OY, OX + Round(Deck.Width * Scale), OY + Round(Deck.Height * Scale), bg, m.BgGrad, m.BgImage)
+    else PaintBackground(B, OX, OY, OX + Round(Deck.Width * Scale), OY + Round(Deck.Height * Scale), bg, NoGradient, '');
+    if m <> nil then
+      for i := 0 to m.Decor.Count - 1 do
+        if (TSlideObject(m.Decor[i]).DecorLayout = '') or (TSlideObject(m.Decor[i]).DecorLayout = S.Layout) then
+          DrawObj(B, Deck, nil, TSlideObject(m.Decor[i]), OX, OY, Scale, False);
+  end;
+  for i := Max(0, ZFrom) to Min(S.Objects.Count - 1, ZTo) do
+  begin
+    o := TSlideObject(S.Objects[i]);
+    lo := 0;
+    hi := MaxInt;
+    if Assigned(AnimGate) and not AnimGate(o, lo, hi) then Continue;
+    DrawParaLo := lo;
+    DrawParaHi := hi;
+    try
+      DrawObj(B, Deck, S, o, OX, OY, Scale, False);
+    finally
+      DrawParaLo := 0;
+      DrawParaHi := MaxInt;
+    end;
+  end;
+end;
+
 procedure DrawSlide(B: TBGRABitmap; Deck: TDeck; S: TSlide; OX, OY: Integer; Scale: Double; SkipText: TSlideObject);
 var
   m: TMaster;
   bg: Cardinal;
-  i: Integer;
+  i, lo, hi: Integer;
+  o: TSlideObject;
 begin
+  if SkipText = nil then
+  begin
+    DrawSlideRange(B, Deck, S, OX, OY, Scale, 0, MaxInt, True);
+    Exit;
+  end;
   FieldSlide := S;
   SkipCell := SkipText;
   m := Deck.FindMaster(S.Master);
@@ -512,8 +576,102 @@ begin
     for i := 0 to m.Decor.Count - 1 do
       if (TSlideObject(m.Decor[i]).DecorLayout = '') or (TSlideObject(m.Decor[i]).DecorLayout = S.Layout) then
         DrawObj(B, Deck, nil, TSlideObject(m.Decor[i]), OX, OY, Scale, False);
+  lo := 0; hi := 0;
   for i := 0 to S.Objects.Count - 1 do
-    DrawObj(B, Deck, S, TSlideObject(S.Objects[i]), OX, OY, Scale, TSlideObject(S.Objects[i]) = SkipText);
+  begin
+    o := TSlideObject(S.Objects[i]);
+    DrawObj(B, Deck, S, o, OX, OY, Scale, o = SkipText);
+  end;
+end;
+
+procedure DrawObjectAlone(B: TBGRABitmap; Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double; Lo, Hi: Integer);
+begin
+  FieldSlide := S;
+  SkipCell := nil;
+  DrawParaLo := Lo;
+  DrawParaHi := Hi;
+  try
+    DrawObj(B, Deck, S, O, OX, OY, Scale, False);
+  finally
+    DrawParaLo := 0;
+    DrawParaHi := MaxInt;
+  end;
+end;
+
+function ObjectPixelBox(Deck: TDeck; S: TSlide; O: TSlideObject; OX, OY: Integer; Scale: Double): TRect;
+var
+  r: TRect100;
+begin
+  r := Deck.RectOf(S, O);
+  if (O.Rotation <> 0) and Rotatable(O) then r := RotatedBounds(r, O.Rotation);
+  Result := Rect(OX + Round(r.X * Scale), OY + Round(r.Y * Scale), OX + Round((r.X + r.W) * Scale), OY + Round((r.Y + r.H) * Scale));
+end;
+
+procedure ComposeEffect(Dst, Layer: TBGRABitmap; Effect: TAnimEffect; Dir: Integer; P: Double; const Box, Slide: TRect);
+var
+  dx, dy, w, h, nw, nh: Integer;
+  src, dest: TRect;
+  part, sc: TBGRABitmap;
+begin
+  P := Max(0, Min(1, P));
+  if P <= 0 then Exit;
+  w := Box.Right - Box.Left;
+  h := Box.Bottom - Box.Top;
+  if (P >= 1) or (Effect = aeAppear) or (w < 1) or (h < 1) then
+  begin
+    Dst.PutImage(0, 0, Layer, dmDrawWithTransparency);
+    Exit;
+  end;
+  case Effect of
+    aeFade: Dst.PutImage(0, 0, Layer, dmDrawWithTransparency, Round(P * 255));
+    aeWipe:
+      begin
+        src := Box;
+        case Dir and 3 of
+          0: src.Right := Box.Left + Round(w * P);
+          1: src.Bottom := Box.Top + Round(h * P);
+          2: src.Left := Box.Right - Round(w * P);
+        else src.Top := Box.Bottom - Round(h * P);
+        end;
+        if (src.Right > src.Left) and (src.Bottom > src.Top) then
+          Dst.PutImagePart(src.Left, src.Top, Layer, src, dmDrawWithTransparency);
+      end;
+    aeFly:
+      begin
+        dx := 0; dy := 0;
+        case Dir and 3 of
+          0: dx := -Round((Box.Right - Slide.Left) * (1 - P));
+          1: dy := -Round((Box.Bottom - Slide.Top) * (1 - P));
+          2: dx := Round((Slide.Right - Box.Left) * (1 - P));
+        else dy := Round((Slide.Bottom - Box.Top) * (1 - P));
+        end;
+        { the object moved, kept inside the slide }
+        src := Box;
+        OffsetRect(src, dx, dy);
+        dest := src;
+        IntersectRect(dest, dest, Slide);
+        if IsRectEmpty(dest) then Exit;
+        src := dest;
+        OffsetRect(src, -dx, -dy);
+        Dst.PutImagePart(dest.Left, dest.Top, Layer, src, dmDrawWithTransparency);
+      end;
+    aeZoom:
+      begin
+        nw := Max(1, Round(w * P));
+        nh := Max(1, Round(h * P));
+        part := Layer.GetPart(Box) as TBGRABitmap;
+        try
+          sc := part.Resample(nw, nh, rmSimpleStretch) as TBGRABitmap;
+          try
+            Dst.PutImage(Box.Left + (w - nw) div 2, Box.Top + (h - nh) div 2, sc, dmDrawWithTransparency);
+          finally
+            sc.Free;
+          end;
+        finally
+          part.Free;
+        end;
+      end;
+  end;
 end;
 
 finalization
