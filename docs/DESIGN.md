@@ -523,4 +523,6 @@ Also found and fixed on the way: pictures with transparency (rotated pictures, g
 
 **Groups.** A whole group (selected as one: all its objects, nothing else) can be animated: the effect is kept on the group's first object with `TAnim.Grp` = the group number, and acts on every object that has that number in its group chain (`GroupMemberIdx`, `ObjInGroup`); a part of a group still cannot. PPTX: the effect targets the `p:grpSp` id (`FGrpIds`), import maps a group shape id to its first object and group number (`FShapeGrp`); ODP: a last field of `mkp:anim`. In the show the layer holds all members and the effect works on their joint box; no text builds for a group. Checked in PowerPoint (target 'Group 1', wipe from the top) and on screen.
 
-Not done: the presenter view showing the animation state, arc/curve path presets and editing a path on the slide, triggers that replay, ODP animations in LibreOffice.
+**Presenter view.** The small picture of the current slide is the audience's picture (kept in `AudCopy` each time the audience screen is drawn, cut to the slide and made small), so it shows the animation as it plays; below it, in amber, "Next click N: effects (objects)" (up to three, then "+n") or "next slide", and how many objects are still to be clicked for triggers (`NextClickText`).
+
+Not done: arc/curve path presets and editing a path on the slide, triggers that replay, ODP animations in LibreOffice.

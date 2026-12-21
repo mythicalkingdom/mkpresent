@@ -60,6 +60,8 @@ type
     ItemDone: array of Boolean;  { the effects that wait for a click on an object: have they played }
     TrigUid: Integer;            { the object whose click started the effects that play now, 0 = a step of the slide }
     AnimFirst: Integer;          { the first group that has an effect in the order of the slide }
+    AudCopy: TBGRABitmap;        { the last picture of the audience screen: the presenter view shows it small }
+    AudGen, PresGen: Integer;    { changes when the audience picture does }
     Scratch: TBGRABitmap;        { a text that comes by word or letter is drawn again for each picture }
     RunIdx: array of Integer;    { the effects of the group that plays, by place in the slide }
     Segs, Layers: array of TBGRABitmap;   { what is still around the effects, and the objects that come in }
@@ -77,6 +79,7 @@ type
     function AnimOffsetFn(O: TSlideObject; out Fx, Fy: Double): Boolean;
     function IsDone(I: Integer): Boolean;
     function ItemCovers(I: Integer; O: TSlideObject): Boolean;
+    function NextClickText: string;
     function TriggerAt(X, Y, W, H: Integer): Integer;
     function TriggerStart(Uid: Integer): Boolean;
     procedure AnimFreeRun;
@@ -119,6 +122,7 @@ begin
   Frame.Free;
   NextBmp.Free;
   CurSmall.Free;
+  FreeAndNil(AudCopy);
   inherited Destroy;
 end;
 
@@ -542,6 +546,7 @@ procedure TShow.Tick(Sender: TObject);
 begin
   if (Player <> nil) and not Player.Running then StopMedia;
   if (Pres <> nil) and (not Pres.Visible) and (Aud.Visible) then begin Pres.Show; Pres.BringToFront; end;
+  if (Pres <> nil) and (PresGen <> AudGen) then Pres.VS.DiscardBitmap;
   if AnimRun and (not Animating) then
   begin
     if AnimGT0 = 0 then AnimGT0 := GetTickCount64;
@@ -918,7 +923,67 @@ begin
     B.FontHeight := Max(14, h div 30);
     B.FontName := 'DejaVu Sans';
     B.TextOut(w div 2, h div 2, 'End of the slide show. Click to exit.', BGRA(150, 150, 150), taCenter);
+  end
+  else if Pres <> nil then
+  begin
+    { the presenter view shows what the audience sees, animation and all }
+    FreeAndNil(AudCopy);
+    AudCopy := B.Duplicate as TBGRABitmap;
+    Inc(AudGen);
   end;
+end;
+
+{ what the next click does, for the presenter }
+function ObjLabel(O: TSlideObject): string;
+begin
+  Result := '';
+  if (O.Text <> nil) and (O.Text.ParaCount > 0) then Result := UTF8Encode(Copy(O.Text.ParaText(0), 1, 18));
+  if Result <> '' then Exit('"' + Result + '"');
+  case O.Kind of
+    okPicture: Result := 'picture';
+    okTable: Result := 'table';
+    okMedia: Result := 'video or sound';
+  else Result := 'shape';
+  end;
+end;
+
+function TShow.NextClickText: string;
+const
+  Cl: array[TAnimClass] of string = ('in', 'emphasis', 'out', 'path');
+var
+  g, i, n, tc: Integer;
+  seenUid: TStringList;
+begin
+  Result := '';
+  if (Length(AnimItems) = 0) or (Pos >= Length(Vis)) then Exit;
+  g := AnimDone;
+  if AnimRun and (TrigUid = 0) then Inc(g);
+  n := 0;
+  for i := 0 to High(AnimItems) do
+    if (AnimItems[i].Trig = 0) and (AnimItems[i].Group = g) and (g < AnimGroups) then
+    begin
+      if n < 3 then
+      begin
+        if n > 0 then Result := Result + ', ';
+        Result := Result + EffectName(AnimItems[i].Effect) + ' ' + Cl[AnimItems[i].Cls] + ' ' + ObjLabel(AnimItems[i].Obj);
+      end;
+      Inc(n);
+    end;
+  if n > 3 then Result := Result + ' +' + IntToStr(n - 3);
+  if n = 0 then Result := 'next slide' else Result := 'click ' + IntToStr(Max(1, g - AnimFirst + 1)) + ': ' + Result;
+  tc := 0;
+  seenUid := TStringList.Create;
+  try
+    for i := 0 to High(AnimItems) do
+      if (AnimItems[i].Trig <> 0) and not IsDone(i) and (seenUid.IndexOf(IntToStr(AnimItems[i].Trig)) < 0) then
+      begin
+        seenUid.Add(IntToStr(AnimItems[i].Trig));
+        Inc(tc);
+      end;
+  finally
+    seenUid.Free;
+  end;
+  if tc > 0 then Result := Result + '   (' + IntToStr(tc) + ' to click)';
 end;
 
 { wrapped text in a box; returns when the box is full }
@@ -970,6 +1035,9 @@ var
   w, h, cw, ch, nw, nh, fh, secs: Integer;
   s: TSlide;
   key, st: string;
+  asc: Double;
+  ar: TRect;
+  part: TBGRABitmap;
 begin
   w := B.Width;
   h := B.Height;
@@ -982,13 +1050,28 @@ begin
   if ch > h - 90 then begin ch := h - 90; cw := Round(ch * Deck.Width / Deck.Height); end;
   nw := w - cw - 60;
   nh := Round(nw * Deck.Height / Deck.Width);
-  key := IntToStr(Pos) + ':' + IntToStr(cw) + 'x' + IntToStr(ch);
+  key := IntToStr(Pos) + ':' + IntToStr(cw) + 'x' + IntToStr(ch) + ':' + IntToStr(AudGen);
+  PresGen := AudGen;
   if (CurSmall = nil) or (CacheKey <> key) then
   begin
     FreeAndNil(CurSmall);
     FreeAndNil(NextBmp);
     CacheKey := key;
-    if Pos < Length(Vis) then CurSmall := RenderSlide(Vis[Pos], cw, ch) else CurSmall := TBGRABitmap.Create(cw, ch, BGRABlack);
+    if (AudCopy <> nil) and (Mode = 0) and (Pos < Length(Vis)) then
+    begin
+      { the audience's picture, cut to the slide and made small }
+      asc := Min(AudCopy.Width / Deck.Width, AudCopy.Height / Deck.Height);
+      ar := Rect((AudCopy.Width - Round(Deck.Width * asc)) div 2, (AudCopy.Height - Round(Deck.Height * asc)) div 2, 0, 0);
+      ar.Right := ar.Left + Round(Deck.Width * asc);
+      ar.Bottom := ar.Top + Round(Deck.Height * asc);
+      part := AudCopy.GetPart(ar) as TBGRABitmap;
+      try
+        CurSmall := part.Resample(cw, ch, rmFineResample) as TBGRABitmap;
+      finally
+        part.Free;
+      end;
+    end
+    else if Pos < Length(Vis) then CurSmall := RenderSlide(Vis[Pos], cw, ch) else CurSmall := TBGRABitmap.Create(cw, ch, BGRABlack);
     if Pos + 1 < Length(Vis) then NextBmp := RenderSlide(Vis[Pos + 1], nw, nh) else NextBmp := TBGRABitmap.Create(nw, nh, BGRA(20, 20, 20));
   end;
   B.PutImage(20, 60, CurSmall, dmSet);
@@ -1001,6 +1084,8 @@ begin
   B.TextOut(w - 20 - B.TextSize(st).cx, 14, st, BGRA(180, 220, 180), taLeftJustify);
   if NumBuf <> '' then B.TextOut(w div 2, 14, 'go to: ' + NumBuf, BGRA(240, 200, 80), taCenter);
   B.TextOut(w - nw - 20, 60 + nh + 6, 'Next', BGRA(160, 160, 160), taLeftJustify);
+  st := NextClickText;
+  if st <> '' then B.TextOut(20, 60 + ch + 4, 'Next ' + st, BGRA(240, 200, 80), taLeftJustify);
   s := SlideAt(Pos);
   if (s <> nil) and (not s.Notes.IsEmpty) then
     WrapText(B, UTF8Encode(s.Notes.PlainText), w - nw - 20, 60 + nh + 6 + fh * 2, nw, h - (60 + nh + fh * 2 + 20), BGRA(235, 235, 235))
