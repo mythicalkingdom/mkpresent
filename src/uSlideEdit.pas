@@ -34,6 +34,9 @@ type
     FDragUnion: TRect100;
     FUndo, FRedo: TObjectList;     { of TObjectList: the slides before / after }
     FOnChange: TNotifyEvent;
+    function NewGroupId: Integer;
+    procedure AddGroupMates(I: Integer);
+    procedure RemoveFromSel(I: Integer);
     procedure ReplaceLayout(M: TMaster; Idx: Integer);
     procedure SetSlide(v: Integer);
     procedure SetSel(v: Integer);
@@ -68,6 +71,11 @@ type
     procedure FlipSelected(Horizontal: Boolean);
     procedure DistributeSelected(Horizontal: Boolean);
     function RectOfSelected: TRect100;
+    { groups: the selected objects become one (they are brought next to each other), or are separated again }
+    procedure GroupSelected;
+    procedure UngroupSelected;
+    function CanGroup: Boolean;
+    function CanUngroup: Boolean;
 
     { undo }
     procedure Push;
@@ -185,7 +193,44 @@ begin
   SetLength(FMulti, 0);
   if (CurrentSlide = nil) or (v < 0) or (v >= CurrentSlide.Objects.Count) then v := -1;
   FSel := v;
-  if v >= 0 then begin SetLength(FMulti, 1); FMulti[0] := v; end;
+  if v >= 0 then
+  begin
+    SetLength(FMulti, 1);
+    FMulti[0] := v;
+    AddGroupMates(v);
+  end;
+end;
+
+{ the other objects of the group of object i are selected with it }
+procedure TDeckEditor.AddGroupMates(i: Integer);
+var
+  g, k, j, n: Integer;
+begin
+  g := TSlideObject(CurrentSlide.Objects[i]).Group;
+  if g = 0 then Exit;
+  n := 0;
+  for k := 0 to CurrentSlide.Objects.Count - 1 do
+    if (TSlideObject(CurrentSlide.Objects[k]).Group = g) and not IsSel(k) then
+    begin
+      SetLength(FMulti, Length(FMulti) + 1);
+      j := High(FMulti);
+      while (j > 0) and (FMulti[j - 1] > k) do begin FMulti[j] := FMulti[j - 1]; Dec(j); end;
+      FMulti[j] := k;
+      Inc(n);
+    end;
+end;
+
+procedure TDeckEditor.RemoveFromSel(i: Integer);
+var
+  k, j: Integer;
+begin
+  for k := 0 to High(FMulti) do
+    if FMulti[k] = i then
+    begin
+      for j := k to High(FMulti) - 1 do FMulti[j] := FMulti[j + 1];
+      SetLength(FMulti, Length(FMulti) - 1);
+      Break;
+    end;
 end;
 
 function TDeckEditor.SelObject(K: Integer): TSlideObject;
@@ -210,19 +255,17 @@ end;
 
 procedure TDeckEditor.ToggleSel(i: Integer);
 var
-  k, j: Integer;
+  k, g: Integer;
 begin
   if (CurrentSlide = nil) or (i < 0) or (i >= CurrentSlide.Objects.Count) then Exit;
   if IsSel(i) then
   begin
-    for k := 0 to High(FMulti) do
-      if FMulti[k] = i then
-      begin
-        for j := k to High(FMulti) - 1 do FMulti[j] := FMulti[j + 1];
-        SetLength(FMulti, Length(FMulti) - 1);
-        Break;
-      end;
-    if FSel = i then
+    g := TSlideObject(CurrentSlide.Objects[i]).Group;
+    if g = 0 then RemoveFromSel(i)
+    else
+      for k := CurrentSlide.Objects.Count - 1 downto 0 do
+        if TSlideObject(CurrentSlide.Objects[k]).Group = g then RemoveFromSel(k);
+    if not IsSel(FSel) then
       if Length(FMulti) > 0 then FSel := FMulti[High(FMulti)] else FSel := -1;
   end
   else
@@ -232,6 +275,7 @@ begin
     while (k > 0) and (FMulti[k - 1] > i) do begin FMulti[k] := FMulti[k - 1]; Dec(k); end;
     FMulti[k] := i;
     FSel := i;
+    AddGroupMates(i);
   end;
 end;
 
@@ -843,9 +887,87 @@ begin
   Result := ObjClip.Count > 0;
 end;
 
+function TDeckEditor.NewGroupId: Integer;
+var
+  k: Integer;
+begin
+  Result := 0;
+  for k := 0 to CurrentSlide.Objects.Count - 1 do
+    Result := Max(Result, TSlideObject(CurrentSlide.Objects[k]).Group);
+  Result := Result + 1;
+end;
+
+{ placeholders are not grouped (PowerPoint does not allow it) }
+function TDeckEditor.CanGroup: Boolean;
+var
+  k, n: Integer;
+begin
+  n := 0;
+  for k := 0 to High(FMulti) do
+    if TSlideObject(CurrentSlide.Objects[FMulti[k]]).Placeholder = '' then Inc(n);
+  Result := n > 1;
+end;
+
+function TDeckEditor.CanUngroup: Boolean;
+var
+  k: Integer;
+begin
+  Result := False;
+  for k := 0 to High(FMulti) do
+    if TSlideObject(CurrentSlide.Objects[FMulti[k]]).Group <> 0 then Exit(True);
+end;
+
+procedure TDeckEditor.GroupSelected;
+var
+  k, at: Integer;
+  o: TSlideObject;
+  mem: TList;
+  g, top: Integer;
+begin
+  if not CanGroup then Exit;
+  Push;
+  g := NewGroupId;
+  mem := TList.Create;
+  try
+    top := 0;
+    for k := 0 to High(FMulti) do
+      if TSlideObject(CurrentSlide.Objects[FMulti[k]]).Placeholder = '' then
+      begin
+        mem.Add(CurrentSlide.Objects[FMulti[k]]);
+        top := FMulti[k];
+      end;
+    { they move together to the place of the topmost of them }
+    at := top - (mem.Count - 1);
+    for k := 0 to mem.Count - 1 do CurrentSlide.Objects.Extract(TObject(mem[k]));
+    for k := 0 to mem.Count - 1 do
+    begin
+      o := TSlideObject(mem[k]);
+      o.Group := g;
+      CurrentSlide.Objects.Insert(at + k, o);
+    end;
+    SetLength(FMulti, mem.Count);
+    for k := 0 to mem.Count - 1 do FMulti[k] := at + k;
+    FSel := FMulti[High(FMulti)];
+  finally
+    mem.Free;
+  end;
+  Changed;
+end;
+
+procedure TDeckEditor.UngroupSelected;
+var
+  k: Integer;
+begin
+  if not CanUngroup then Exit;
+  Push;
+  for k := 0 to High(FMulti) do TSlideObject(CurrentSlide.Objects[FMulti[k]]).Group := 0;
+  Changed;
+end;
+
 function TDeckEditor.PasteObject: TSlideObject;
 var
-  k, off: Integer;
+  k, off, j: Integer;
+  oldG, newG: array of Integer;
   o: TSlideObject;
   src: TSlideObject;
 begin
@@ -855,6 +977,8 @@ begin
   Inc(PasteCount);
   off := 400 * PasteCount;
   SetSel(-1);
+  SetLength(oldG, 0);
+  SetLength(newG, 0);
   for k := 0 to ObjClip.Count - 1 do
   begin
     src := TSlideObject(ObjClip[k]);
@@ -863,6 +987,20 @@ begin
     o.PhIndex := 0;
     o.HasGeom := True;
     o.Geom := src.Geom;
+    { a pasted group is a group of its own }
+    if src.Group <> 0 then
+    begin
+      j := 0;
+      while (j < Length(oldG)) and (oldG[j] <> src.Group) do Inc(j);
+      if j = Length(oldG) then
+      begin
+        SetLength(oldG, j + 1);
+        SetLength(newG, j + 1);
+        oldG[j] := src.Group;
+        newG[j] := NewGroupId;
+      end;
+      o.Group := newG[j];
+    end;
     o.Geom.X := Min(o.Geom.X + off, Max(0, FDeck.Width - o.Geom.W));
     o.Geom.Y := Min(o.Geom.Y + off, Max(0, FDeck.Height - o.Geom.H));
     CurrentSlide.Objects.Add(o);

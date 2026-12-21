@@ -71,6 +71,7 @@ type
     FLayoutNode: TDOMNode;             { the layout of the slide being read, else nil }
     FCurMaster: TMaster;
     FCurPart: string;
+    FGroupSeq: Integer;
     FMasterNames, FLayoutNames: TStringList;
     procedure Warn(const Msg: string);
     function Doc(const Name: string): TXMLDocument;
@@ -1003,6 +1004,7 @@ var
   c: TCol;
   isPh, hasText, fill: Boolean;
   pk: TObjKind;
+  gcount, gk: Integer;
   ch: TDOMNode;
   sx, sy: Double;
   gx, gy: Int64;
@@ -1031,7 +1033,15 @@ begin
         if (chext <> nil) and (AtInt(chext, 'cy', 0) > 0) then sy := AtInt(ext, 'cy', 1) / AtInt(chext, 'cy', 1);
         if (Abs(sx - 1) > 0.01) or (Abs(sy - 1) > 0.01) then Warn('A group that is scaled is read without the scaling.');
       end;
+      gcount := 0;
+      if S <> nil then gcount := S.Objects.Count;
       ReadShapes(n, S, M, Decor, gx, gy, Part);
+      { what the group held is grouped (a group inside a group is made one with it) }
+      if (S <> nil) and (S.Objects.Count - gcount > 1) then
+      begin
+        Inc(FGroupSeq);
+        for gk := gcount to S.Objects.Count - 1 do TSlideObject(S.Objects[gk]).Group := FGroupSeq;
+      end;
     end
     else if n.NodeName = 'p:graphicFrame' then
     begin

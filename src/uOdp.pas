@@ -526,7 +526,7 @@ var
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   if InMaster then layer := 'backgroundobjects' else layer := 'layout';
-  x := ' draw:style-name="' + GraphicStyle(O) + '" draw:layer="' + layer + '"';
+  x := ' draw:style-name="' + GraphicStyle(O) + '" draw:layer="' + layer + '"' + IfThen(O.Group <> 0, ' mkp:group="' + IntToStr(O.Group) + '"', '');
   case O.Kind of
     okText:
       begin
@@ -1352,7 +1352,7 @@ var
   ld: TLoader;
   cdoc, sdoc, mdoc, carrierDoc: TXMLDocument;
   sroot, croot, ms, pg, c, body, pres, nb, mp: TDOMNode;
-  i, j, k, n, mi, li, t: Integer;
+  i, j, k, n, mi, li, t, gi: Integer;
   nm, mname, lname, ns, x, tmp, auto, fonts, bodyX, pagelay: string;
   m: TMaster;
   sl: TSlide;
@@ -1626,7 +1626,13 @@ begin
               fr := fr.NextSibling;
             end;
           end
-          else ld.ReadObject(c, sl, nil, nil);
+          else
+          begin
+            gi := sl.Objects.Count;
+            ld.ReadObject(c, sl, nil, nil);
+            if (sl.Objects.Count > gi) and (Attr(c, 'mkp:group') <> '') then
+              TSlideObject(sl.Objects[sl.Objects.Count - 1]).Group := StrToIntDef(Attr(c, 'mkp:group'), 0);
+          end;
           c := c.NextSibling;
         end;
         Deck.AdoptSlide(sl);

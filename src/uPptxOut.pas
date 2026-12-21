@@ -609,6 +609,17 @@ begin
   else Result := '<a:ln><a:noFill/></a:ln>';
 end;
 
+function UnionRect(const A, B: TRect100): TRect100;
+var
+  x1, y1, x2, y2: Integer;
+begin
+  x1 := Min(A.X, B.X);
+  y1 := Min(A.Y, B.Y);
+  x2 := Max(A.X + A.W, B.X + B.W);
+  y2 := Max(A.Y + A.H, B.Y + B.H);
+  Result := Rect100(x1, y1, x2 - x1, y2 - y1);
+end;
+
 function TPptx.XfrmXml(const R: TRect100; Rot: Integer): string;
 begin
   Result := '<a:xfrm' + IfThen(Rot <> 0, ' rot="' + IntToStr(NormAngle(Rot) * 60000) + '"', '') + '><a:off x="' + IntToStr(Emu(R.X)) + '" y="' + IntToStr(Emu(R.Y)) + '"/><a:ext cx="' + IntToStr(Emu(Max(R.W, 1))) +
@@ -1001,10 +1012,12 @@ end;
 
 function TPptx.SlideXml(S: TSlide; SlideNo: Integer; HasNotes: Boolean): string;
 var
-  i: Integer;
+  i, j, k: Integer;
   m: TMaster;
-  sps, bg, show: string;
+  sps, bg, show, inner: string;
   li: Integer;
+  o: TSlideObject;
+  gr: TRect100;
 begin
   FNextId := 1;
   FSlideNo := SlideNo;
@@ -1013,7 +1026,32 @@ begin
   if m = nil then m := FDeck.Masters[0];
   if not m.FindLayout(S.Layout, li) then li := 0;
   sps := '';
-  for i := 0 to S.Objects.Count - 1 do sps := sps + ObjectXml(S, m, li, TSlideObject(S.Objects[i]), False);
+  i := 0;
+  while i < S.Objects.Count do
+  begin
+    o := TSlideObject(S.Objects[i]);
+    j := i;
+    if o.Group <> 0 then
+      while (j + 1 < S.Objects.Count) and (TSlideObject(S.Objects[j + 1]).Group = o.Group) do Inc(j);
+    if j > i then
+    begin
+      { objects that are grouped: a group of its own, whose own space is the slide's (so the members keep their places) }
+      gr := FDeck.RectOf(S, o);
+      inner := '';
+      for k := i to j do
+      begin
+        inner := inner + ObjectXml(S, m, li, TSlideObject(S.Objects[k]), False);
+        gr := UnionRect(gr, FDeck.RectOf(S, TSlideObject(S.Objects[k])));
+      end;
+      sps := sps + '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="' + IntToStr(NewId) + '" name="Group ' + IntToStr(o.Group) +
+        '"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="' + IntToStr(Emu(gr.X)) + '" y="' + IntToStr(Emu(gr.Y)) +
+        '"/><a:ext cx="' + IntToStr(Emu(Max(gr.W, 1))) + '" cy="' + IntToStr(Emu(Max(gr.H, 1))) + '"/><a:chOff x="' + IntToStr(Emu(gr.X)) +
+        '" y="' + IntToStr(Emu(gr.Y)) + '"/><a:chExt cx="' + IntToStr(Emu(Max(gr.W, 1))) + '" cy="' + IntToStr(Emu(Max(gr.H, 1))) +
+        '"/></a:xfrm></p:grpSpPr>' + inner + '</p:grpSp>';
+    end
+    else sps := sps + ObjectXml(S, m, li, o, False);
+    i := j + 1;
+  end;
   bg := '';
   if S.HasBg then bg := BgXml(S.Bg, S.BgSlot);
   show := '';

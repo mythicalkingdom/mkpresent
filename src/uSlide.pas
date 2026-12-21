@@ -83,6 +83,7 @@ type
     { okTable: a grid of cells, each a text frame of its own (a TSlideObject of kind okText with Owner = the table) whose place on
       the slide is kept up to date by uTable.LayoutTable. The table's Geom has the width and the top left; its height follows the
       text. Fill, line and anchor of a cell are the cell's own. }
+    Group: Integer;                     { not 0: it is grouped with the objects of its slide that have the same number (they lie next to each other) }
     Rotation: Integer;                  { a shape or picture: degrees clockwise around the middle of its box (0 .. 359) }
     FlipH, FlipV: Boolean;              { a line or arrow: it starts at the right (FlipH) / at the bottom (FlipV) of its box }
     Owner: TSlideObject;                { a cell: its table }
@@ -949,6 +950,7 @@ begin
   Result.RowSpan := O.RowSpan;
   Result.Covered := O.Covered;
   Result.Rotation := O.Rotation;
+  Result.Group := O.Group;
   Result.FlipH := O.FlipH;
   Result.FlipV := O.FlipV;
   Result.Rows := O.Rows;

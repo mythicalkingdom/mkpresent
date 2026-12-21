@@ -20,7 +20,7 @@ type
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
     cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
     cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol, cmMergeRight, cmMergeDown, cmSplitCell,
-    cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmRotR, cmRotL, cmRotReset, cmResetPlace,
+    cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmRotR, cmRotL, cmRotReset, cmGroup, cmUngroup, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmLink, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
 
@@ -428,6 +428,9 @@ begin
   Item('Send to Back', cmBack);
   Item('Bring Forward', cmForward);
   Item('Send Backward', cmBackward);
+  FMenu.AddSep;
+  Item('Group', cmGroup, VK_G, [ssCtrl]);
+  Item('Ungroup', cmUngroup, VK_G, [ssCtrl, ssShift]);
   FMenu.AddSep;
   Item('Rotate Right 90°', cmRotR);
   Item('Rotate Left 90°', cmRotL);
@@ -1092,6 +1095,8 @@ begin
     cmBack: begin ed.SendToBack; t.Modified := True; UpdateAll; end;
     cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;
     cmBackward: begin ed.Backward; t.Modified := True; UpdateAll; end;
+    cmGroup: begin FCanvas.EndEdit; ed.GroupSelected; t.Modified := True; UpdateAll; end;
+    cmUngroup: begin FCanvas.EndEdit; ed.UngroupSelected; t.Modified := True; UpdateAll; end;
     cmRotR: begin ed.RotateSelected(90, True); t.Modified := True; UpdateAll; end;
     cmRotL: begin ed.RotateSelected(-90, True); t.Modified := True; UpdateAll; end;
     cmRotReset: begin ed.RotateSelected(0, False); t.Modified := True; UpdateAll; end;
