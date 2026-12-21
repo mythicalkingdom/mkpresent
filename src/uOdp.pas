@@ -25,7 +25,7 @@ procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil)
 
 implementation
 
-uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia;
+uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia, uShapes;
 
 const
   MIME = 'application/vnd.oasis.opendocument.presentation';
@@ -557,10 +557,13 @@ begin
       Result := '<draw:rect' + x + Geometry(r) + '/>';
     okEllipse:
       Result := '<draw:ellipse' + x + Geometry(r) + '/>';
-    okRoundRect, okTriangle:
-      Result := '<draw:custom-shape' + x + Geometry(r) + ' mkp:shape="' + IfThen(O.Kind = okRoundRect, 'roundrect', 'triangle') +
-        '"><draw:enhanced-geometry draw:type="' + IfThen(O.Kind = okRoundRect, 'round-rectangle', 'isosceles-triangle') +
-        '" svg:viewBox="0 0 21600 21600"/></draw:custom-shape>';
+    okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross:
+      if O.Kind = okRoundRect then
+        Result := '<draw:custom-shape' + x + Geometry(r) + ' mkp:shape="roundrect"><draw:enhanced-geometry draw:type="round-rectangle" ' +
+          'svg:viewBox="0 0 21600 21600"/></draw:custom-shape>'
+      else
+        Result := '<draw:custom-shape' + x + Geometry(r) + ' mkp:shape="' + ShapeName(O.Kind) + '"><draw:enhanced-geometry draw:type="' +
+          ShapeOdpType(O.Kind) + '" svg:viewBox="0 0 21600 21600"/></draw:custom-shape>';
     okLine, okArrow:
       Result := '<draw:line' + x + ' svg:x1="' + Mm(IfThen(O.FlipH, r.X + r.W, r.X)) + '" svg:y1="' + Mm(IfThen(O.FlipV, r.Y + r.H, r.Y)) +
         '" svg:x2="' + Mm(IfThen(O.FlipH, r.X, r.X + r.W)) + '" svg:y2="' + Mm(IfThen(O.FlipV, r.Y, r.Y + r.H)) + '"' +
@@ -1120,6 +1123,7 @@ var
   ims: TMemoryStream;
   desc: TDOMNode;
   fh, fv: Boolean;
+  pk: TObjKind;
 
   procedure Geom;
   var
@@ -1238,7 +1242,7 @@ begin
     Geom;
     desc := ChildEl(el, 'draw:enhanced-geometry');
     if (Attr(el, 'mkp:shape') = 'roundrect') or (Attr(desc, 'draw:type') = 'round-rectangle') then o := TSlideObject.Create(okRoundRect)
-    else if (Attr(el, 'mkp:shape') = 'triangle') or (Attr(desc, 'draw:type') = 'isosceles-triangle') then o := TSlideObject.Create(okTriangle)
+    else if ShapeKindOfName(Attr(el, 'mkp:shape'), pk) or ShapeKindOfOdpType(Attr(desc, 'draw:type'), pk) then o := TSlideObject.Create(pk)
     else if Attr(desc, 'draw:type') = 'ellipse' then o := TSlideObject.Create(okEllipse)
     else o := TSlideObject.Create(okRect);
     Look(o);

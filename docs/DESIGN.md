@@ -434,3 +434,7 @@ The text model (mkdoc `TRichDoc.SetLink`, run `Fmt.Link`, character style Hyperl
 ## Phase 7g: formatting several frames at once
 
 With several text frames selected (and none being edited) the format commands (bold/italic/underline, size, font, colour, paragraph style, alignment) go to all of them, as one undo step. The toolbar shows the state of the first selected text frame. `TSlideCanvas.Targets` lists the frames a format goes to; `TDeckEditor.SelObject(k)` gives the k-th selected object. Shapes in the selection are skipped for text formats.
+
+## Phase 7h: more shapes
+
+Diamond, Block Arrow, Star and Cross join the triangle as polygon shapes (`src/uShapes.pas`: the corners for a box, and the names in ODP, `draw:type` and PowerPoint presets `diamond`, `rightArrow`, `star5`, `plus`). The sizes follow PowerPoint's defaults (arrow head and shaft half the short side, cross arms half the short side), checked against a real PowerPoint render; LibreOffice draws its own block arrow a little differently. Insert menu has the four new items.

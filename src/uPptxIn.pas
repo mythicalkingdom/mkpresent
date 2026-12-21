@@ -19,7 +19,7 @@ procedure LoadPptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia;
+uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia, uShapes;
 
 const
   NoVal = -2147483647;
@@ -1002,6 +1002,7 @@ var
   chainN: TNodes;
   c: TCol;
   isPh, hasText, fill: Boolean;
+  pk: TObjKind;
   ch: TDOMNode;
   sx, sy: Double;
   gx, gy: Int64;
@@ -1159,11 +1160,11 @@ begin
       begin
         if prst = 'ellipse' then o := TSlideObject.Create(okEllipse)
         else if prst = 'roundRect' then o := TSlideObject.Create(okRoundRect)
-        else if prst = 'triangle' then o := TSlideObject.Create(okTriangle)
+        else if ShapeKindOfPrst(prst, pk) then o := TSlideObject.Create(pk)
         else
         begin
           o := TSlideObject.Create(okRect);
-          if (prst <> '') and (prst <> 'rect') then Warn('Shapes other than rectangles, rounded rectangles, ellipses and triangles are drawn as rectangles.');
+          if (prst <> '') and (prst <> 'rect') then Warn('Shapes other than rectangles, rounded rectangles, ellipses, triangles, diamonds, block arrows, stars and crosses are drawn as rectangles.');
         end;
         o.HasGeom := True; o.Geom := r;
       end

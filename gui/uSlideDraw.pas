@@ -9,7 +9,7 @@ unit uSlideDraw;
 
 interface
 
-uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit, uMedia;
+uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit, uMedia, uShapes;
 
 type
   { the layout of one text frame, for drawing it and for the caret of the editor }
@@ -236,6 +236,8 @@ var
   pic, sc: TBGRABitmap;
   rad, ang, hl: Double;
   pts: array of TPointF;
+  poly: TPoly;
+  k: Integer;
   cell: TSlideObject;
   i: Integer;
   lx1, ly1, lx2, ly2: Integer;
@@ -312,7 +314,7 @@ begin
           end;
         end;
       end;
-    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow:
+    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross:
       begin
         lw := Max(1, Round(O.LineWidth * Scale));
         case O.Kind of
@@ -332,12 +334,11 @@ begin
               if O.HasFill then B.FillRoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.FillColor));
               if O.HasLine then B.RoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.LineColor), lw);
             end;
-          okTriangle:
+          okTriangle, okDiamond, okRightArrow, okStar, okCross:
             begin
-              SetLength(pts, 3);
-              pts[0] := PointF((x1 + x2) / 2, y1);
-              pts[1] := PointF(x2, y2);
-              pts[2] := PointF(x1, y2);
+              poly := ShapePoly(O.Kind, x2 - x1, y2 - y1);
+              SetLength(pts, Length(poly));
+              for k := 0 to High(poly) do pts[k] := PointF(x1 + poly[k].X, y1 + poly[k].Y);
               if O.HasFill then B.FillPolyAntialias(pts, Pix(O.FillColor));
               if O.HasLine then B.DrawPolygonAntialias(pts, Pix(O.LineColor), lw);
             end;

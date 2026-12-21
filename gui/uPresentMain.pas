@@ -18,7 +18,7 @@ type
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
-    cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
+    cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
     cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol, cmMergeRight, cmMergeDown, cmSplitCell,
     cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmLink, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
@@ -410,6 +410,10 @@ begin
   Item('Ellipse', cmEllipse);
   Item('Rounded Rectangle', cmRoundRect);
   Item('Triangle', cmTriangle);
+  Item('Diamond', cmDiamond);
+  Item('Block Arrow', cmBlockArrow);
+  Item('Star', cmStar);
+  Item('Cross', cmCross);
   Item('Line', cmLine);
   Item('Arrow', cmArrow);
   Item('Video or Sound...', cmMedia);
@@ -991,7 +995,7 @@ begin
         UpdateAll;
         FCanvas.BeginEdit(False);
       end;
-    cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow:
+    cmRect, cmEllipse, cmRoundRect, cmTriangle, cmDiamond, cmBlockArrow, cmStar, cmCross, cmLine, cmArrow:
       begin
         FCanvas.EndEdit;
         case Cmd of
@@ -999,6 +1003,10 @@ begin
           cmEllipse: i := Ord(okEllipse);
           cmRoundRect: i := Ord(okRoundRect);
           cmTriangle: i := Ord(okTriangle);
+          cmDiamond: i := Ord(okDiamond);
+          cmBlockArrow: i := Ord(okRightArrow);
+          cmStar: i := Ord(okStar);
+          cmCross: i := Ord(okCross);
           cmLine: i := Ord(okLine);
         else i := Ord(okArrow);
         end;

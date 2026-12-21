@@ -21,7 +21,7 @@ procedure SavePptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia, uTable;
+uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia, uTable, uShapes;
 
 type
   TPart = record
@@ -790,12 +790,12 @@ begin
         else Result := Result + '<a:ln><a:noFill/></a:ln>';
         Result := Result + '</p:spPr></p:cxnSp>';
       end;
-    okRect, okEllipse, okRoundRect, okTriangle:
+    okRect, okEllipse, okRoundRect, okTriangle, okDiamond, okRightArrow, okStar, okCross:
       begin
         case O.Kind of
           okEllipse: ptag := 'ellipse';
           okRoundRect: ptag := 'roundRect';
-          okTriangle: ptag := 'triangle';
+          okTriangle, okDiamond, okRightArrow, okStar, okCross: ptag := ShapePrst(O.Kind);
         else ptag := 'rect';
         end;
         Result := '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>' + XfrmXml(r) +

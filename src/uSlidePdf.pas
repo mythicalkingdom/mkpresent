@@ -9,7 +9,7 @@ unit uSlidePdf;
 
 interface
 
-uses SysUtils, Classes, uRich, uLayout, uSlide, uFontMeasure, uMedia;
+uses SysUtils, Classes, uRich, uLayout, uSlide, uFontMeasure, uMedia, uShapes;
 
 type
   ESlidePdfError = EFontError;
@@ -192,6 +192,9 @@ procedure TSlideWriter.Shape(O: TSlideObject; const R: TRect100);
 var
   x, y, w, h, lw, ang, hl, sx, sy, ex, ey: Single;
   p: array[0..2] of TPDFCoord;
+  pc: array of TPDFCoord;
+  poly: TPoly;
+  k: Integer;
   procedure Pt(i: Integer; ax, ay: Single);
   begin
     p[i].X := ax;
@@ -235,12 +238,16 @@ begin
   case O.Kind of
     okRect: FPage.DrawRect(x, y + h, w, h, lw, O.HasFill, O.HasLine);
     okRoundRect: FPage.DrawRoundedRect(x, y + h, w, h, Min(w, h) * 0.16667, lw, O.HasFill, O.HasLine);
-    okTriangle:
+    okTriangle, okDiamond, okRightArrow, okStar, okCross:
       begin
-        Pt(0, x + w / 2, y);
-        Pt(1, x + w, y + h);
-        Pt(2, x, y + h);
-        Tri(O.HasFill, True);
+        poly := ShapePoly(O.Kind, w, h);
+        SetLength(pc, Length(poly));
+        for k := 0 to High(poly) do begin pc[k].X := x + poly[k].X; pc[k].Y := y + poly[k].Y; end;
+        FPage.ResetPath;
+        FPage.MoveTo(pc[0].X, pc[0].Y);
+        FPage.DrawPolyLine(pc, lw);
+        FPage.ClosePath;
+        if O.HasFill and O.HasLine then FPage.FillStrokePath else if O.HasFill then FPage.FillStrokePath else FPage.StrokePath;
       end;
   else
     FPage.DrawEllipse(x + w / 2, y + h / 2, w, h, lw, O.HasFill, O.HasLine);
@@ -321,7 +328,7 @@ begin
             Mm100ToPt(cell.LineWidth), False, True);
         end;
       end;
-    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow: Shape(O, r);
+    okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross: Shape(O, r);
   end;
 end;
 

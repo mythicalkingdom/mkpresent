@@ -25,10 +25,10 @@ const
   DefaultFontName = 'Liberation Sans';
 
 type
-  TObjKind = (okText, okPicture, okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okTable, okMedia);   { okMedia: video or audio; ImageData/ImageMime hold the file, Alt its name }   { a line runs from the top left to the bottom right of its box }
+  TObjKind = (okText, okPicture, okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okTable, okMedia, okDiamond, okRightArrow, okStar, okCross);   { okMedia: video or audio; ImageData/ImageMime hold the file, Alt its name }   { a line runs from the top left to the bottom right of its box }
 
 const
-  ShapeKinds = [okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow];
+  ShapeKinds = [okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okDiamond, okRightArrow, okStar, okCross];
 
 type
   TVAnchor = (vaTop, vaMiddle, vaBottom);
