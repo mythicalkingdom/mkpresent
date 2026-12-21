@@ -8,7 +8,7 @@ unit uShow;
 interface
 
 uses Classes, SysUtils, Math, Forms, Controls, Graphics, ExtCtrls, LCLType, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
-  Process, uSlide, uSlideDraw, uTransFx, uMedia;
+  Process, LCLIntf, uSlide, uSlideDraw, uTransFx, uMedia;
 
 { Start: the slide to begin with; Presenter: also open the presenter view }
 procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
@@ -256,6 +256,7 @@ var
   sl: TSlide;
   o: TSlideObject;
   r: TRect100;
+  url: string;
 begin
   if (not Right) and (Pos < Length(Vis)) and (W > 0) and (H > 0) then
   begin
@@ -266,12 +267,22 @@ begin
     for i := sl.Objects.Count - 1 downto 0 do
     begin
       o := TSlideObject(sl.Objects[i]);
-      if o.Kind <> okMedia then Continue;
+      if not (o.Kind in [okMedia, okText]) then Continue;
       r := Deck.RectOf(sl, o);
       if (sx >= r.X) and (sx <= r.X + r.W) and (sy >= r.Y) and (sy <= r.Y + r.H) then
       begin
-        PlayMedia(o);
-        Exit;
+        if o.Kind = okMedia then
+        begin
+          PlayMedia(o);
+          Exit;
+        end;
+        { a click on a link opens it (web and mail addresses only) }
+        url := LinkAtSlidePoint(Deck, sl, o, sx, sy);
+        if (Copy(LowerCase(url), 1, 7) = 'http://') or (Copy(LowerCase(url), 1, 8) = 'https://') or (Copy(LowerCase(url), 1, 7) = 'mailto:') then
+        begin
+          OpenURL(url);
+          Exit;
+        end;
       end;
     end;
   end;

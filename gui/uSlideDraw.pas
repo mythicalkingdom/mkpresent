@@ -25,6 +25,8 @@ procedure DrawSlide(B: TBGRABitmap; Deck: TDeck; S: TSlide; OX, OY: Integer; Sca
 { lay a frame's text out; the caller frees it }
 function LayoutFrame(Deck: TDeck; S: TSlide; O: TSlideObject): TFrameLayout;
 procedure FreeFrameLayout(var F: TFrameLayout);
+{ the address of the link under a point of the slide (1/100 mm) in a text frame, or '' }
+function LinkAtSlidePoint(Deck: TDeck; S: TSlide; O: TSlideObject; SX, SY: Integer): string;
 procedure DrawFrameLines(B: TBGRABitmap; const F: TFrameLayout; OX, OY: Integer; Scale: Double);
 function LayoutPxToUnits(Px: Integer): Integer;        { 1/96 inch to 1/100 mm }
 function UnitsToLayoutPx(U: Integer): Integer;
@@ -133,6 +135,31 @@ begin
   end;
   Result.OriginX := UnitsToLayoutPx(r.X) + inset;
   Result.OriginY := UnitsToLayoutPx(r.Y) + inset + dy;
+end;
+
+function LinkAtSlidePoint(Deck: TDeck; S: TSlide; O: TSlideObject; SX, SY: Integer): string;
+var
+  f: TFrameLayout;
+  lx, ly, li, off: Integer;
+  L: TLine;
+begin
+  Result := '';
+  if (O.Text = nil) or O.Text.IsEmpty then Exit;
+  f := LayoutFrame(Deck, S, O);
+  try
+    if (f.Lay = nil) or (Length(f.Lay.Lines) = 0) then Exit;
+    lx := Round(SX * 96 / 2540) - f.OriginX;
+    ly := Round(SY * 96 / 2540) - f.OriginY;
+    li := f.Lay.LineAtY(0, ly);
+    if li < 0 then Exit;
+    L := f.Lay.Lines[li];
+    if (ly < L.Y) or (ly > L.Y + L.H) then Exit;
+    off := f.Lay.OffsetAtX(L, lx - L.X0);
+    { the link at the place, as far as it lies on a character of the line }
+    Result := O.Text.LinkAt(DocPos(L.Para, Min(off + 1, O.Text.ParaLength(L.Para))));
+  finally
+    FreeFrameLayout(f);
+  end;
 end;
 
 procedure FreeFrameLayout(var F: TFrameLayout);

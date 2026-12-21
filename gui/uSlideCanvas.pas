@@ -89,6 +89,10 @@ type
     function AttrsAtCaret(out A: TCharAttrs): Boolean;
     function ParaStyleAtCaret: string;
     { helpers: the text frame being edited, where the caret is, and putting a helper's paragraphs in it }
+    { hyperlinks: the address of the link at the caret (or at the start of the selection), and making the selection a link }
+    function LinkAtSelection: string;
+    function HasSelection: Boolean;
+    function SetLinkTarget(const URL, LinkText: string): Boolean;
     function InsertField(Kind: TFieldKind): Boolean;     { a field (slide number, date) at the caret of the frame being edited }
     function EditDoc: TRichDoc;
     function CaretPara: Integer;
@@ -636,6 +640,58 @@ begin
   o := TextTarget;
   if o = nil then Exit;
   if FEditObj <> nil then Result := o.Text.ParaStyleName(FCaret.Para) else Result := o.Text.ParaStyleName(0);
+end;
+
+function TSlideCanvas.HasSelection: Boolean;
+begin
+  Result := HasSel;
+end;
+
+function TSlideCanvas.LinkAtSelection: string;
+var
+  a, b: TDocPos;
+begin
+  Result := '';
+  if FEditObj = nil then Exit;
+  OrderedSel(a, b);
+  if HasSel then Result := FEditObj.Text.LinkAt(DocPos(a.Para, Min(a.Offset + 1, FEditObj.Text.ParaLength(a.Para))))
+  else Result := FEditObj.Text.LinkAt(FCaret);
+end;
+
+function TSlideCanvas.SetLinkTarget(const URL, LinkText: string): Boolean;
+var
+  o: TSlideObject;
+  a, b: TDocPos;
+  f: TRunFormat;
+begin
+  Result := False;
+  o := TextTarget;
+  if o = nil then Exit;
+  if FEditObj <> nil then
+  begin
+    OrderedSel(a, b);
+    if HasSel then o.Text.SetLink(a, b, URL)
+    else if o.Text.LinkRange(FCaret, a, b) then o.Text.SetLink(a, b, URL)
+    else if (URL <> '') and (LinkText <> '') then
+    begin
+      f := o.Text.FormatAt(FCaret);
+      f.Link := URL;
+      f.Style := 'Hyperlink';
+      FCaret := o.Text.InsertText(FCaret, UTF8Decode(LinkText), f);
+      FAnchor := FCaret;
+    end
+    else Exit;
+  end
+  else
+  begin
+    { a selected frame, not being edited: all its text }
+    FEd.Push;
+    o.Text.SetLink(DocPos(0, 0), o.Text.DocEnd, URL);
+  end;
+  FFlValid := False;
+  Notify;
+  DiscardBitmap;
+  Result := True;
 end;
 
 function TSlideCanvas.InsertField(Kind: TFieldKind): Boolean;

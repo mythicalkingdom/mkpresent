@@ -8,7 +8,7 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp, uPptxIn,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow, uLinkDlg;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
@@ -21,7 +21,7 @@ type
     cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
     cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol, cmMergeRight, cmMergeDown, cmSplitCell,
     cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmResetPlace,
-    cmBold, cmItalic, cmUnderline, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
+    cmBold, cmItalic, cmUnderline, cmLink, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
 
   TDeckTab = class
@@ -388,6 +388,7 @@ begin
   FMenu.AddMenu('Format', 'o');
   Item('Styles...', cmStyles, VK_F11);
   Item('Theme...', cmTheme);
+  Item('Link...', cmLink, VK_K, [ssCtrl]);
   Item('Shape Fill...', cmShapeFill);
   Item('Shape Outline...', cmShapeLine);
   FMenu.AddCheck('Shrink Text on Overflow', Ord(cmAutofit));
@@ -824,7 +825,7 @@ var
   nd: TDeck;
   w: TStringList;
   i, j, k: Integer;
-  mime: string;
+  mime, cur, url, ltext: string;
   media: RawByteString;
   fs: TFileStream;
   m: TMaster;
@@ -1112,6 +1113,17 @@ begin
     cmBold: if FCanvas.ToggleFlag(ffBold) then t.Modified := True;
     cmItalic: if FCanvas.ToggleFlag(ffItalic) then t.Modified := True;
     cmUnderline: if FCanvas.ToggleFlag(ffUnderline) then t.Modified := True;
+    cmLink:
+      if FCanvas.TextTarget <> nil then
+      begin
+        cur := FCanvas.LinkAtSelection;
+        url := cur;
+        ltext := '';
+        case LinkDialog(Self, url, ltext, not FCanvas.HasSelection and (cur = '') and (FCanvas.EditDoc <> nil), cur <> '') of
+          lrOk: if FCanvas.SetLinkTarget(url, ltext) then t.Modified := True;
+          lrRemove: if FCanvas.SetLinkTarget('', '') then t.Modified := True;
+        end;
+      end;
     cmStyles:
       begin
         FCanvas.EndEdit;

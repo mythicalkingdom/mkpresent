@@ -67,6 +67,7 @@ type
     function FontRef(const Name: string): string;
     function LineRatio(const a: TCharAttrs): Double;
     function RunSlot(D: TRichDoc; Para: Integer; const R: TRun): Integer;
+    function LinkXml(const URL: string): string;
     function RPrXml(const Tag: string; const a: TCharAttrs; Slot: Integer; Extra: string = ''): string;
     procedure MeasureGeom(D: TRichDoc; WidthTw: Integer);
     function PPrAttrs(const ps: TParaStyle; Level: Boolean): string;
@@ -319,6 +320,14 @@ begin
 end;
 
 { <a:rPr> (or defRPr, endParaRPr) of resolved attributes }
+{ the link of a run: a relationship of the part being written, out to the address }
+function TPptx.LinkXml(const URL: string): string;
+begin
+  Result := '';
+  if (URL = '') or (FRels = nil) or (Copy(URL, 1, 1) = '#') then Exit;
+  Result := '<a:hlinkClick r:id="' + FRels.Add('http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink', StringReplace(URL, '|', '%7C', [rfReplaceAll]), True) + '"/>';
+end;
+
 function TPptx.RPrXml(const Tag: string; const a: TCharAttrs; Slot: Integer; Extra: string): string;
 var
   at, kids: string;
@@ -485,7 +494,7 @@ begin
       slot := RunSlot(D, i, r);
       last := a;
       lastSlot := slot;
-      rp := RPrXml('rPr', a, slot);
+      rp := RPrXml('rPr', a, slot, LinkXml(r.Fmt.Link));
       case r.Fmt.Field of
         fkPage:
           Result := Result + '<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum">' + rp + '<a:t>' + IfThen(FSlideNo > 0, IntToStr(FSlideNo), '‹#›') + '</a:t></a:fld>';
@@ -512,7 +521,7 @@ begin
             end;
         end;
       end;
-      if r.Fmt.Link <> '' then Rep('Links in text are not exported.');
+      if (r.Fmt.Link <> '') and (FRels = nil) then Rep('A link in the master or a layout is not exported.');
     end;
     Result := Result + RPrXml('endParaRPr', last, lastSlot) + '</a:p>';
   end;

@@ -38,6 +38,8 @@ test:
 	build/test/table_test
 	$(FPC) -obuild/test/section_test tests/section_test.pas
 	build/test/section_test
+	$(FPC) -obuild/test/link_test tests/link_test.pas
+	build/test/link_test
 
 gui:
 	mkdir -p build

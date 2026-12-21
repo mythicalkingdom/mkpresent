@@ -51,7 +51,7 @@ type
   TNodes = array of TDOMNode;
   TRelMap = class
   public
-    Ids, Types, Targets: TStringList;
+    Ids, Types, Targets, Raw: TStringList;      { Raw: the Target as written (the address of an external link) }
     constructor Create;
     destructor Destroy; override;
   end;
@@ -70,6 +70,7 @@ type
     FMasterNode: TDOMNode;             { the p:sldMaster being read }
     FLayoutNode: TDOMNode;             { the layout of the slide being read, else nil }
     FCurMaster: TMaster;
+    FCurPart: string;
     FMasterNames, FLayoutNames: TStringList;
     procedure Warn(const Msg: string);
     function Doc(const Name: string): TXMLDocument;
@@ -137,6 +138,7 @@ begin
   Ids := TStringList.Create;
   Types := TStringList.Create;
   Targets := TStringList.Create;
+  Raw := TStringList.Create;
 end;
 
 destructor TRelMap.Destroy;
@@ -144,6 +146,7 @@ begin
   Ids.Free;
   Types.Free;
   Targets.Free;
+  Raw.Free;
   inherited Destroy;
 end;
 
@@ -287,6 +290,7 @@ begin
     begin
       Result.Ids.Add(At(n, 'Id'));
       Result.Types.Add(At(n, 'Type'));
+      Result.Raw.Add(At(n, 'Target'));
       if At(n, 'TargetMode') = 'External' then Result.Targets.Add('')
       else if Copy(At(n, 'Target'), 1, 1) = '/' then Result.Targets.Add(Copy(At(n, 'Target'), 2, MaxInt))
       else Result.Targets.Add(Normalize(PathOf(Part) + At(n, 'Target')));
@@ -662,7 +666,7 @@ end;
 { the paragraphs of a p:txBody; Chain is lstStyle of the shape, then of the layout, the master's place, the master's text style, the defaults }
 function TImporter.TextParas(TxBody: TDOMNode; const Chain: TNodes; const PhType: string; IsPh: Boolean): TParaArray;
 var
-  p, r, c: TDOMNode;
+  p, r, c, hl: TDOMNode;
   lvl: Integer;
   L, RL: TLvl;
   n, k: Integer;
@@ -779,6 +783,20 @@ begin
               else AddRun(txt, fkNone);
             end
             else AddRun(txt, fkNone);
+            { a link on the words: the address is the target of the relationship }
+            if (r.NodeName = 'a:r') and (Length(para.Runs) > 0) then
+            begin
+              hl := El(El(r, 'a:rPr'), 'a:hlinkClick');
+              if (hl <> nil) and HasAt(hl, 'r:id') then
+              begin
+                k := Rels(FCurPart).Ids.IndexOf(At(hl, 'r:id'));
+                if (k >= 0) and (Rels(FCurPart).Raw[k] <> '') and (Rels(FCurPart).Targets[k] = '') then
+                begin
+                  para.Runs[High(para.Runs)].Fmt.Link := Rels(FCurPart).Raw[k];
+                  para.Runs[High(para.Runs)].Fmt.Style := 'Hyperlink';
+                end;
+              end;
+            end;
           end;
         end;
         r := r.NextSibling;
@@ -993,6 +1011,7 @@ var
   txtStyle: TDOMNode;
   inset: Int64;
 begin
+  FCurPart := Part;
   FCurMaster := M;
   n := Tree.FirstChild;
   while n <> nil do
