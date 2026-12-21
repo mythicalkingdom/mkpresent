@@ -486,3 +486,15 @@ A click on a video in the show plays it over the place of the video, inside the 
 ## Phase 7s: character-style combo box
 
 The second toolbar has a combo box of the character styles of the deck (Emphasis, Strong, Hyperlink, Bible Reference, the dictionary styles ... the same user-defined styles as MKWrite) next to the paragraph-style box, with "(no character style)" first. Choosing one sets it on the selected words (`SetCharStyle`), or on the whole text of the selected frames when no text is being edited; a caret alone changes nothing. The box shows the style at the caret. Checked: Strong, Emphasis and "(no character style)" on a selection.
+
+## Phase 7t: backgrounds, layout shapes, gradient fills (PPTX import gaps)
+
+Three gaps that made downloaded PowerPoint templates look bare are closed.
+
+**Gradient fills.** `TSlideObject.Grad` (`TGradient`: up to 8 stops with position 0..100000, colour, theme slot; linear with an angle, or radial from the middle) with `HasFill`; `FillColor` keeps the first colour. A colour chosen later replaces the gradient. `uGradient.pas`: colour at a point, pixels and PNG of a box filled with the gradient (only inside the shape). Drawing (`PaintGradient`), PDF (the gradient as a PNG laid over the box; a turned shape gets the middle colour), PPTX both ways (`a:gradFill`, `a:lin ang`, `a:path`; checked in PowerPoint: linear and radial), ODP: the middle colour as the normal fill (so LibreOffice shows something) plus `mkp:grad` that holds the real gradient. Theme changes carry stops that are theme colours.
+
+**Backgrounds.** Master and slide have `BgGrad` and `BgImage` (PNG/JPEG stretched over the slide) besides the colour. PPTX: `p:bgPr` with `a:gradFill` or `a:blipFill`, both ways; a slide without a background of its own takes the one of its layout (our model has backgrounds on master and slide only). ODP: `mkp:grad` and `mkp:bgimage` on the drawing-page style. Choosing a colour for a master replaces the gradient or picture. Patterns and bgRef theme fills are still read as the theme background (warning).
+
+**Layout shapes.** Shapes of a layout that are not placeholders (logos, bars, frames) are now read into the master's decor with `DecorLayout` = the layout name; they are drawn only on slides of that layout (screen, PDF) and written to the layout part (PPTX) or to that layout's master page with `mkp:dl="1"` (ODP; ODP keeps one master page per layout). Decor with no layout belongs to all.
+
+Also found and fixed on the way: pictures with transparency (rotated pictures, gradient shapes) had a white box in the PDF; the PDF now writes soft masks (`poUseImageTransparency`) and compresses images. Test: `tests/gradient_test.pas`.

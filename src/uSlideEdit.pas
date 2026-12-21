@@ -1178,7 +1178,7 @@ begin
         if Fill then
         begin
           HasFill := not None;
-          if not None then begin FillColor := Color; FillSlot := Slot; end;
+          if not None then begin FillColor := Color; FillSlot := Slot; Grad.Active := False; end;
         end
         else
         begin

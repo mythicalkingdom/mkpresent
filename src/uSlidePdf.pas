@@ -9,7 +9,7 @@ unit uSlidePdf;
 
 interface
 
-uses SysUtils, Classes, uPdf, uRich, uLayout, uSlide, uFontMeasure, uMedia, uShapes, uRotate, uRotImage, FPReadPNG;
+uses SysUtils, Classes, uPdf, uRich, uLayout, uSlide, uFontMeasure, uMedia, uShapes, uRotate, uRotImage, uGradient, FPReadPNG;
 
 type
   ESlidePdfError = EFontError;
@@ -48,6 +48,8 @@ type
     procedure Lines(const Arr: TLineArray; ox, oy: Integer);
     procedure Frame(O: TSlideObject; const R: TRect100; Deck: TDeck);
     procedure Shape(O: TSlideObject; const R: TRect100);
+    procedure GradFill(const G: TGradient; Kind: TObjKind; const R: TRect100);
+    procedure DrawData(const Data: RawByteString; const Mime: string; const R: TRect100);
     function RotatedPdfImage(O: TSlideObject; const R: TRect100; out BW, BH: Double): Integer;
     procedure Pic(O: TSlideObject; const R: TRect100);
     procedure Obj(Deck: TDeck; S: TSlide; O: TSlideObject);
@@ -252,8 +254,58 @@ begin
   end;
 end;
 
+{ the gradient fill of an object as a picture laid over its box, inside its shape; the picture number or -1 }
+procedure TSlideWriter.GradFill(const G: TGradient; Kind: TObjKind; const R: TRect100);
+var
+  pw, ph, k: Integer;
+  png: RawByteString;
+  ms: TMemoryStream;
+begin
+  pw := Max(2, Min(900, Round(Mm100ToPt(R.W) * 1.5)));
+  ph := Max(2, Min(900, Round(Mm100ToPt(R.H) * 1.5)));
+  png := GradientPng(G, pw, ph, Kind);
+  if png = '' then Exit;
+  ms := TMemoryStream.Create;
+  try
+    ms.WriteBuffer(png[1], Length(png));
+    ms.Position := 0;
+    try
+      k := FPdf.Images.AddFromStream(ms, TFPReaderPNG, False);
+    except
+      Exit;
+    end;
+  finally
+    ms.Free;
+  end;
+  FPage.DrawImage(Mm100ToPt(R.X), Mm100ToPt(R.Y + R.H), Mm100ToPt(R.W), Mm100ToPt(R.H), k);
+end;
+
+{ a picture from its bytes (the background of a slide) over the box R }
+procedure TSlideWriter.DrawData(const Data: RawByteString; const Mime: string; const R: TRect100);
+var
+  ms: TMemoryStream;
+  k: Integer;
+begin
+  ms := TMemoryStream.Create;
+  try
+    ms.WriteBuffer(Data[1], Length(Data));
+    ms.Position := 0;
+    try
+      if Mime = 'image/png' then k := FPdf.Images.AddFromStream(ms, TFPReaderPNG, False)
+      else k := FPdf.Images.AddFromStream(ms, TFPReaderJPEG, False);
+    except
+      Exit;
+    end;
+  finally
+    ms.Free;
+  end;
+  FPage.DrawImage(Mm100ToPt(R.X), Mm100ToPt(R.Y + R.H), Mm100ToPt(R.W), Mm100ToPt(R.H), k);
+end;
+
 procedure TSlideWriter.Shape(O: TSlideObject; const R: TRect100);
 var
+  gfill: Boolean;
+  fc: Cardinal;
   x, y, w, h, lw, ang, hl, sx, sy, ex, ey: Single;
   p: array[0..2] of TPDFCoord;
   pc: array of TPDFCoord;
@@ -296,10 +348,17 @@ begin
     end;
     Exit;
   end;
-  if O.HasFill then FPage.SetColor(O.FillColor and $FFFFFF, False);
+  gfill := False;
+  fc := O.FillColor;
+  if O.HasFill and O.Grad.Active then
+  begin
+    if O.Rotation = 0 then begin GradFill(O.Grad, O.Kind, R); gfill := True; end
+    else fc := GradientAverage(O.Grad);
+  end;
+  if (O.HasFill and not gfill) then FPage.SetColor(fc and $FFFFFF, False);
   if O.HasLine then FPage.SetColor(O.LineColor and $FFFFFF, True)
-  else if O.HasFill then FPage.SetColor(O.FillColor and $FFFFFF, True);
-  if not (O.HasFill or O.HasLine) then Exit;
+  else if (O.HasFill and not gfill) then FPage.SetColor(fc and $FFFFFF, True);
+  if not ((O.HasFill and not gfill) or O.HasLine) then Exit;
   if (O.Rotation <> 0) and Rotatable(O) then
   begin
     { a turned shape: its outline as corners, turned around the middle }
@@ -315,12 +374,12 @@ begin
     FPage.MoveTo(pc[0].X, pc[0].Y);
     FPage.DrawPolyLine(pc, lw);
     FPage.ClosePath;
-    if O.HasFill then FPage.FillStrokePath else FPage.StrokePath;
+    if (O.HasFill and not gfill) then FPage.FillStrokePath else FPage.StrokePath;
     Exit;
   end;
   case O.Kind of
-    okRect: FPage.DrawRect(x, y + h, w, h, lw, O.HasFill, O.HasLine);
-    okRoundRect: FPage.DrawRoundedRect(x, y + h, w, h, Min(w, h) * 0.16667, lw, O.HasFill, O.HasLine);
+    okRect: FPage.DrawRect(x, y + h, w, h, lw, (O.HasFill and not gfill), O.HasLine);
+    okRoundRect: FPage.DrawRoundedRect(x, y + h, w, h, Min(w, h) * 0.16667, lw, (O.HasFill and not gfill), O.HasLine);
     okTriangle, okDiamond, okRightArrow, okStar, okCross:
       begin
         poly := ShapePoly(O.Kind, w, h);
@@ -330,10 +389,10 @@ begin
         FPage.MoveTo(pc[0].X, pc[0].Y);
         FPage.DrawPolyLine(pc, lw);
         FPage.ClosePath;
-        if O.HasFill and O.HasLine then FPage.FillStrokePath else if O.HasFill then FPage.FillStrokePath else FPage.StrokePath;
+        if (O.HasFill and not gfill) and O.HasLine then FPage.FillStrokePath else if (O.HasFill and not gfill) then FPage.FillStrokePath else FPage.StrokePath;
       end;
   else
-    FPage.DrawEllipse(x + w / 2, y + h / 2, w, h, lw, O.HasFill, O.HasLine);
+    FPage.DrawEllipse(x + w / 2, y + h / 2, w, h, lw, (O.HasFill and not gfill), O.HasLine);
   end;
 end;
 
@@ -402,7 +461,8 @@ begin
         FCx := Mm100ToPx(r.X) + Mm100ToPx(r.W) / 2;
         FCy := Mm100ToPx(r.Y) + Mm100ToPx(r.H) / 2;
         try
-          if O.HasFill then
+          if O.HasFill and O.Grad.Active and (FRot = 0) then GradFill(O.Grad, okRect, r)
+          else if O.HasFill then
           begin
             FPage.SetColor(O.FillColor and $FFFFFF, False);
             FPage.SetColor(O.FillColor and $FFFFFF, True);       { the path is filled and stroked: a fill alone is stroked in its own colour }
@@ -471,6 +531,10 @@ var
   m: TMaster;
   i: Integer;
   bg: Cardinal;
+  BgData: RawByteString;
+  bgm: string;
+  bgg: TGradient;
+  full: TRect100;
 begin
   FPage := FPdf.Pages.AddPage;
   pp.W := Round(Mm100ToPt(Deck.Width));
@@ -487,9 +551,18 @@ begin
   else bg := $FFFFFF;
   FPage.SetColor(bg and $FFFFFF, False);
   FPage.DrawRect(0, pp.H, pp.W, pp.H, 0, True, False);
+  BgData := '';
+  if S.HasBg then begin BgData := S.BgImage; bgm := S.BgImageMime; bgg := S.BgGrad; end
+  else if m <> nil then begin BgData := m.BgImage; bgm := m.BgImageMime; bgg := m.BgGrad; end
+  else bgg := NoGradient;
+  full.X := 0; full.Y := 0; full.W := Deck.Width; full.H := Deck.Height;
+  if BgData <> '' then DrawData(BgData, bgm, full)
+  else if bgg.Active then GradFill(bgg, okRect, full);
 
   if m <> nil then
-    for i := 0 to m.Decor.Count - 1 do Obj(Deck, nil, TSlideObject(m.Decor[i]));
+    for i := 0 to m.Decor.Count - 1 do
+      if (TSlideObject(m.Decor[i]).DecorLayout = '') or (TSlideObject(m.Decor[i]).DecorLayout = S.Layout) then
+        Obj(Deck, nil, TSlideObject(m.Decor[i]));
   for i := 0 to S.Objects.Count - 1 do Obj(Deck, S, TSlideObject(S.Objects[i]));
 end;
 
@@ -515,7 +588,7 @@ begin
   Fonts := TPdfFonts.Create;
   W := TSlideWriter.Create(Pdf, Fonts);
   try
-    Pdf.Options := [poPageOriginAtTop, poCompressText, poCompressFonts, poSubsetFont];
+    Pdf.Options := [poPageOriginAtTop, poCompressText, poCompressFonts, poSubsetFont, poUseImageTransparency, poCompressImages];
     Pdf.Infos.Producer := 'mkpresent';
     Pdf.Infos.Title := Deck.Title;
     Pdf.Infos.CreationDate := Now;

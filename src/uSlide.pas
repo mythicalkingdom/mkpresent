@@ -58,6 +58,21 @@ type
   end;
   TLayoutArray = array of TLayoutDef;
 
+  { a gradient fill: up to eight colour stops along a line (linear) or from the middle out (radial) }
+  TGradStop = record
+    Pos: Integer;                       { 0 .. 100000 }
+    Color: Cardinal;                    { $RRGGBB }
+    Slot: Integer;                      { as FillSlot }
+  end;
+
+  TGradient = record
+    Active: Boolean;
+    Radial: Boolean;
+    Angle: Integer;                     { linear: degrees clockwise, 0 = from left to right, 90 = from top to bottom }
+    Count: Integer;
+    Stops: array[0..7] of TGradStop;
+  end;
+
   TSlideObject = class
   public
     Kind: TObjKind;
@@ -72,6 +87,8 @@ type
     Inset: Integer;
     HasFill, HasLine: Boolean;
     FillColor, LineColor: Cardinal;     { $RRGGBB: always the colour to draw }
+    Grad: TGradient;                    { HasFill and Grad.Active: the fill is this gradient (FillColor keeps its first colour) }
+    DecorLayout: string;                { an object of a master's Decor: '' = on every slide of the master, else only on slides of this layout }
     FillSlot, LineSlot: Integer;        { -1: the colour is its own; 0..7: it is that colour of the theme, and FillColor
                                           (LineColor) is kept equal to it when the theme changes }
     LineWidth: Integer;                 { 1/100 mm }
@@ -120,6 +137,9 @@ type
     Name: string;
     Background: Cardinal;               { $RRGGBB }
     BackgroundSlot: Integer;            { as FillSlot: -1 or a colour of the theme }
+    BgGrad: TGradient;                  { a gradient instead of the colour }
+    BgImage: RawByteString;             { a picture (PNG or JPEG) stretched over the slide, instead of the colour }
+    BgImageMime: string;
     { the colour of the text on this master (a dark master needs light text): the paragraph styles that have no colour of
       their own, or the Text colour of the theme, take it for the slides of this master }
     HasTextColor: Boolean;
@@ -154,6 +174,9 @@ type
     HasBg: Boolean;
     Bg: Cardinal;
     BgSlot: Integer;                    { as FillSlot }
+    BgGrad: TGradient;                  { with HasBg: a gradient instead of the colour }
+    BgImage: RawByteString;             { with HasBg: a picture stretched over the slide }
+    BgImageMime: string;
     Tag: Integer;                       { for the program's own use (not saved); copied with the slide }
     constructor Create;
     destructor Destroy; override;
@@ -1017,6 +1040,8 @@ begin
   Result.HasLine := O.HasLine;
   Result.FillColor := O.FillColor;
   Result.FillSlot := O.FillSlot;
+  Result.Grad := O.Grad;
+  Result.DecorLayout := O.DecorLayout;
   Result.PlaceOptional := O.PlaceOptional;
   Result.LineSlot := O.LineSlot;
   Result.LineColor := O.LineColor;
@@ -1074,6 +1099,9 @@ begin
   Result.HasBg := S.HasBg;
   Result.Bg := S.Bg;
   Result.BgSlot := S.BgSlot;
+  Result.BgGrad := S.BgGrad;
+  Result.BgImage := S.BgImage;
+  Result.BgImageMime := S.BgImageMime;
   Result.Tag := S.Tag;
   for i := 0 to S.Objects.Count - 1 do Result.Objects.Add(CloneObject(TSlideObject(S.Objects[i])));
   Result.Notes.Free;
@@ -1091,6 +1119,9 @@ begin
   Result := TMaster.Create(M.Name);
   Result.Background := M.Background;
   Result.BackgroundSlot := M.BackgroundSlot;
+  Result.BgGrad := M.BgGrad;
+  Result.BgImage := M.BgImage;
+  Result.BgImageMime := M.BgImageMime;
   Result.HasTextColor := M.HasTextColor;
   Result.TextColor := M.TextColor;
   Result.TextColorSlot := M.TextColorSlot;

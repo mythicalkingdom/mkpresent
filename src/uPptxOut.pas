@@ -21,7 +21,7 @@ procedure SavePptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia, uTable, uShapes, uRotate;
+uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia, uTable, uShapes, uRotate, uGradient;
 
 type
   TPart = record
@@ -86,7 +86,8 @@ type
     function SectionsXml: string;
     function ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObject; InMaster: Boolean): string;
     function PhXml(M: TMaster; LayoutIdx: Integer; const Kind: string; Index: Integer): string;
-    function BgXml(RGB: Cardinal; Slot: Integer): string;
+    function BgXml(RGB: Cardinal; Slot: Integer; const G: TGradient; const Image: RawByteString; const Mime: string): string;
+    function GradXml(const G: TGradient): string;
     { parts }
     function ThemeXml(const AName: string): string;
     function MasterXml(M: TMaster; MasterNo: Integer; FirstLayoutId: Int64): string;
@@ -610,7 +611,9 @@ end;
 { --------------------------------------------------------------------------------------------------- shapes }
 function TPptx.FillXml(O: TSlideObject): string;
 begin
-  if O.HasFill then Result := ColorXml(O.FillColor, O.FillSlot) else Result := '<a:noFill/>';
+  if O.HasFill and O.Grad.Active then Result := GradXml(O.Grad)
+  else if O.HasFill then Result := ColorXml(O.FillColor, O.FillSlot)
+  else Result := '<a:noFill/>';
 end;
 
 function TPptx.LineXml(O: TSlideObject): string;
@@ -850,9 +853,47 @@ begin
   end;
 end;
 
-function TPptx.BgXml(RGB: Cardinal; Slot: Integer): string;
+{ a gradient fill: stops, and a line at an angle or a path from the middle }
+function TPptx.GradXml(const G: TGradient): string;
+var
+  i: Integer;
+  c: string;
 begin
-  Result := '<p:bg><p:bgPr>' + ColorXml(RGB, Slot) + '<a:effectLst/></p:bgPr></p:bg>';
+  Result := '<a:gradFill rotWithShape="1"><a:gsLst>';
+  for i := 0 to G.Count - 1 do
+  begin
+    c := ColorXml(G.Stops[i].Color, G.Stops[i].Slot);       { <a:solidFill>X</a:solidFill> }
+    c := Copy(c, Length('<a:solidFill>') + 1, Length(c) - Length('<a:solidFill></a:solidFill>'));
+    Result := Result + '<a:gs pos="' + IntToStr(G.Stops[i].Pos) + '">' + c + '</a:gs>';
+  end;
+  Result := Result + '</a:gsLst>';
+  if G.Radial then
+    Result := Result + '<a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>'
+  else
+    Result := Result + '<a:lin ang="' + IntToStr((G.Angle mod 360) * 60000) + '" scaled="0"/>';
+  Result := Result + '</a:gradFill>';
+end;
+
+function TPptx.BgXml(RGB: Cardinal; Slot: Integer; const G: TGradient; const Image: RawByteString; const Mime: string): string;
+var
+  pic: TSlideObject;
+  rid: string;
+begin
+  if (Image <> '') and (FRels <> nil) then
+  begin
+    pic := TSlideObject.Create(okPicture);
+    try
+      pic.ImageData := Image;
+      pic.ImageMime := Mime;
+      rid := FRels.Add('image', '../media/' + MediaFor(pic));
+    finally
+      pic.Free;
+    end;
+    Result := '<p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="' + rid +
+      '"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>';
+  end
+  else if G.Active then Result := '<p:bg><p:bgPr>' + GradXml(G) + '<a:effectLst/></p:bgPr></p:bg>'
+  else Result := '<p:bg><p:bgPr>' + ColorXml(RGB, Slot) + '<a:effectLst/></p:bgPr></p:bg>';
 end;
 
 { --------------------------------------------------------------------------------------------------- parts }
@@ -941,7 +982,8 @@ begin
   def[3] := Frac(3300, 9300, 3400, 550); def[4] := Frac(8000, 9300, 1500, 550);
   sps := '';
   { decor first, the master's own places on top of it do not matter: they have no text of a slide }
-  for i := 0 to M.Decor.Count - 1 do sps := sps + ObjectXml(nil, M, -1, TSlideObject(M.Decor[i]), True);
+  for i := 0 to M.Decor.Count - 1 do
+    if TSlideObject(M.Decor[i]).DecorLayout = '' then sps := sps + ObjectXml(nil, M, -1, TSlideObject(M.Decor[i]), True);
   for k := 0 to 4 do
   begin
     if FindPlaceRect(FDeck, M, Kinds[k], r) then else r := FDeck.FracToRect(def[k]);
@@ -973,7 +1015,7 @@ begin
   ts := '<p:txStyles><p:titleStyle>' + LvlXml('lvl1pPr', M, 'Title') + '</p:titleStyle><p:bodyStyle>';
   for i := 1 to 5 do ts := ts + LvlXml('lvl' + IntToStr(i) + 'pPr', M, 'Body ' + IntToStr(i));
   ts := ts + '</p:bodyStyle><p:otherStyle>' + LvlXml('lvl1pPr', M, 'Normal') + '</p:otherStyle></p:txStyles>';
-  Result := XmlHead + '<p:sldMaster ' + NsA + ' ' + NsR + ' ' + NsP + '><p:cSld name="' + EscA(M.Name) + '">' + BgXml(M.Background, M.BackgroundSlot) +
+  Result := XmlHead + '<p:sldMaster ' + NsA + ' ' + NsR + ' ' + NsP + '><p:cSld name="' + EscA(M.Name) + '">' + BgXml(M.Background, M.BackgroundSlot, M.BgGrad, M.BgImage, M.BgImageMime) +
     '<p:spTree>' + GrpHead + sps + '</p:spTree></p:cSld>' + cm + ls + ts + '</p:sldMaster>';
 end;
 
@@ -990,6 +1032,8 @@ begin
   FNextId := 1;
   FSlideNo := 0;
   sps := '';
+  for p := 0 to M.Decor.Count - 1 do
+    if TSlideObject(M.Decor[p]).DecorLayout = M.Layouts[Idx].Name then sps := sps + ObjectXml(nil, M, Idx, TSlideObject(M.Decor[p]), True);
   for p := 0 to High(M.Layouts[Idx].Places) do
   begin
     pd := M.Layouts[Idx].Places[p];
@@ -1042,7 +1086,7 @@ begin
   sps := '';
   sps := GroupRangeXml(S, m, li, 0, S.Objects.Count - 1, 0);
   bg := '';
-  if S.HasBg then bg := BgXml(S.Bg, S.BgSlot);
+  if S.HasBg then bg := BgXml(S.Bg, S.BgSlot, S.BgGrad, S.BgImage, S.BgImageMime);
   show := '';
   if S.Hidden then show := ' show="0"';
   Result := XmlHead + '<p:sld ' + NsA + ' ' + NsR + ' ' + NsP + show + '><p:cSld>' + bg + '<p:spTree>' + GrpHead + sps + '</p:spTree></p:cSld>' +

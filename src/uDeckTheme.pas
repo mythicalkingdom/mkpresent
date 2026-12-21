@@ -4,7 +4,7 @@ unit uDeckTheme;
 
 interface
 
-uses SysUtils, uRich, uSlide;
+uses SysUtils, uRich, uSlide, uGradient;
 
 function ThemeEqual(const A, B: TDeckTheme): Boolean;
 function ThemeToStr(const T: TDeckTheme): string;                   { for the file: RRGGBB,...|head font|body font }
@@ -87,6 +87,7 @@ var
 begin
   if (O.FillSlot >= 0) and (O.FillSlot <= 7) then O.FillColor := T.Colors[O.FillSlot];
   if (O.LineSlot >= 0) and (O.LineSlot <= 7) then O.LineColor := T.Colors[O.LineSlot];
+  if O.Grad.Active then GradientApplyTheme(O.Grad, T.Colors);
   if O.Cells <> nil then
     for i := 0 to O.Cells.Count - 1 do Resolve(T, TSlideObject(O.Cells[i]));
 end;
@@ -138,6 +139,7 @@ begin
   begin
     ms := Deck.Masters[k];
     if (ms.BackgroundSlot >= 0) and (ms.BackgroundSlot <= 7) then ms.Background := NewTheme.Colors[ms.BackgroundSlot];
+    if ms.BgGrad.Active then GradientApplyTheme(ms.BgGrad, NewTheme.Colors);
     if (ms.TextColorSlot >= 0) and (ms.TextColorSlot <= 7) then ms.TextColor := NewTheme.Colors[ms.TextColorSlot];
     for j := 0 to ms.Decor.Count - 1 do Resolve(NewTheme, TSlideObject(ms.Decor[j]));
   end;
@@ -145,6 +147,7 @@ begin
   begin
     sl := Deck.Slides[k];
     if sl.HasBg and (sl.BgSlot >= 0) and (sl.BgSlot <= 7) then sl.Bg := NewTheme.Colors[sl.BgSlot];
+    if sl.BgGrad.Active then GradientApplyTheme(sl.BgGrad, NewTheme.Colors);
     for j := 0 to sl.Objects.Count - 1 do Resolve(NewTheme, TSlideObject(sl.Objects[j]));
   end;
   Deck.Theme := NewTheme;

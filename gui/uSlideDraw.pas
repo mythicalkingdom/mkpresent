@@ -9,7 +9,7 @@ unit uSlideDraw;
 
 interface
 
-uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit, uMedia, uShapes, uRotate;
+uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit, uMedia, uShapes, uRotate, uGradient;
 
 type
   { the layout of one text frame, for drawing it and for the caret of the editor }
@@ -96,9 +96,105 @@ begin
   Pics.AddObject(k, Result);
 end;
 
+function PictureOfData(const Data: RawByteString): TBGRABitmap;
+var
+  k: string;
+  i, n, h: Integer;
+  ms: TMemoryStream;
+begin
+  if Pics = nil then begin Pics := TStringList.Create; Pics.Sorted := False; end;
+  h := 0;
+  n := Length(Data);
+  i := 1;
+  while i <= n do
+  begin
+    h := (h * 31 + Byte(Data[i])) and $7FFFFFF;
+    Inc(i, Max(1, n div 4096));
+  end;
+  k := 'D' + IntToStr(n) + ':' + IntToStr(h);
+  i := Pics.IndexOf(k);
+  if i >= 0 then Exit(TBGRABitmap(Pics.Objects[i]));
+  Result := nil;
+  if n = 0 then Exit;
+  ms := TMemoryStream.Create;
+  try
+    ms.WriteBuffer(Data[1], n);
+    ms.Position := 0;
+    try
+      Result := TBGRABitmap.Create(ms);
+    except
+      Result := nil;
+    end;
+  finally
+    ms.Free;
+  end;
+  Pics.AddObject(k, Result);
+end;
+
+{ the gradient laid over the box (x1, y1)-(x2, y2), inside the shape of Kind }
+procedure PaintGradient(B: TBGRABitmap; x1, y1, x2, y2: Integer; Kind: TObjKind; const G: TGradient);
+var
+  px: TCardinalArray;
+  tmp: TBGRABitmap;
+  w, h, x, y: Integer;
+  p: PBGRAPixel;
+  c: Cardinal;
+begin
+  w := x2 - x1;
+  h := y2 - y1;
+  if (w < 1) or (h < 1) then Exit;
+  px := GradientPixels(G, w, h, Kind);
+  if px = nil then Exit;
+  tmp := TBGRABitmap.Create(w, h, BGRAPixelTransparent);
+  try
+    for y := 0 to h - 1 do
+    begin
+      p := tmp.ScanLine[y];
+      for x := 0 to w - 1 do
+      begin
+        c := px[y * w + x];
+        p^ := BGRA((c shr 16) and $FF, (c shr 8) and $FF, c and $FF, (c shr 24) and $FF);
+        Inc(p);
+      end;
+    end;
+    tmp.InvalidateBitmap;
+    B.PutImage(x1, y1, tmp, dmDrawWithTransparency);
+  finally
+    tmp.Free;
+  end;
+end;
+
+{ the background of a slide area: colour, gradient or picture }
+procedure PaintBackground(B: TBGRABitmap; x1, y1, x2, y2: Integer; Color: Cardinal; const G: TGradient; const Image: RawByteString);
+var
+  pic, sc: TBGRABitmap;
+begin
+  B.FillRect(x1, y1, x2, y2, BGRA((Color shr 16) and $FF, (Color shr 8) and $FF, Color and $FF), dmSet);
+  if Image <> '' then
+  begin
+    pic := PictureOfData(Image);
+    if pic <> nil then
+    begin
+      sc := pic.Resample(Max(1, x2 - x1), Max(1, y2 - y1), rmFineResample) as TBGRABitmap;
+      try
+        B.PutImage(x1, y1, sc, dmSet);
+      finally
+        sc.Free;
+      end;
+    end;
+  end
+  else if G.Active then PaintGradient(B, x1, y1, x2, y2, okRect, G);
+end;
+
 function Pix(c: Cardinal): TBGRAPixel;
 begin
   Result := BGRA((c shr 16) and $FF, (c shr 8) and $FF, c and $FF);
+end;
+
+procedure FillObj(B: TBGRABitmap; O: TSlideObject; x1, y1, x2, y2: Integer);
+begin
+  if O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, okRect, O.Grad)
+  else B.FillRect(x1, y1, x2, y2, Pix(O.FillColor), dmDrawWithTransparency);
 end;
 
 function LayoutFrame(Deck: TDeck; S: TSlide; O: TSlideObject): TFrameLayout;
@@ -308,7 +404,7 @@ begin
         { a frame's own fill and outline (cells of a table draw theirs themselves) }
         if O.Owner = nil then
         begin
-          if O.HasFill then B.FillRect(x1, y1, x2, y2, Pix(O.FillColor), dmDrawWithTransparency);
+          if O.HasFill then FillObj(B, O, x1, y1, x2, y2);
           if O.HasLine then B.RectangleAntialias(x1, y1, x2, y2, Pix(O.LineColor), Max(1, Round(O.LineWidth * Scale)));
         end;
         if (not SkipText) and (O.Text <> nil) and not O.Text.IsEmpty then
@@ -340,18 +436,20 @@ begin
         case O.Kind of
           okRect:
             begin
-              if O.HasFill then B.FillRect(x1, y1, x2, y2, Pix(O.FillColor), dmDrawWithTransparency);
+              if O.HasFill then FillObj(B, O, x1, y1, x2, y2);
               if O.HasLine then B.RectangleAntialias(x1, y1, x2, y2, Pix(O.LineColor), lw);
             end;
           okEllipse:
             begin
-              if O.HasFill then B.FillEllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.FillColor));
+              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, okEllipse, O.Grad)
+              else if O.HasFill then B.FillEllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.FillColor));
               if O.HasLine then B.EllipseAntialias((x1 + x2) / 2, (y1 + y2) / 2, (x2 - x1) / 2, (y2 - y1) / 2, Pix(O.LineColor), lw);
             end;
           okRoundRect:
             begin
               rad := Min(x2 - x1, y2 - y1) * 0.16667;
-              if O.HasFill then B.FillRoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.FillColor));
+              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, okRoundRect, O.Grad)
+              else if O.HasFill then B.FillRoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.FillColor));
               if O.HasLine then B.RoundRectAntialias(x1, y1, x2, y2, rad, rad, Pix(O.LineColor), lw);
             end;
           okTriangle, okDiamond, okRightArrow, okStar, okCross:
@@ -359,7 +457,8 @@ begin
               poly := ShapePoly(O.Kind, x2 - x1, y2 - y1);
               SetLength(pts, Length(poly));
               for k := 0 to High(poly) do pts[k] := PointF(x1 + poly[k].X, y1 + poly[k].Y);
-              if O.HasFill then B.FillPolyAntialias(pts, Pix(O.FillColor));
+              if O.HasFill and O.Grad.Active then PaintGradient(B, x1, y1, x2, y2, O.Kind, O.Grad)
+              else if O.HasFill then B.FillPolyAntialias(pts, Pix(O.FillColor));
               if O.HasLine then B.DrawPolygonAntialias(pts, Pix(O.LineColor), lw);
             end;
           okLine, okArrow:
@@ -398,9 +497,13 @@ begin
   if S.HasBg then bg := S.Bg
   else if m <> nil then bg := m.Background
   else bg := $FFFFFF;
-  B.FillRect(OX, OY, OX + Round(Deck.Width * Scale), OY + Round(Deck.Height * Scale), Pix(bg), dmSet);
+  if S.HasBg then PaintBackground(B, OX, OY, OX + Round(Deck.Width * Scale), OY + Round(Deck.Height * Scale), bg, S.BgGrad, S.BgImage)
+  else if m <> nil then PaintBackground(B, OX, OY, OX + Round(Deck.Width * Scale), OY + Round(Deck.Height * Scale), bg, m.BgGrad, m.BgImage)
+  else PaintBackground(B, OX, OY, OX + Round(Deck.Width * Scale), OY + Round(Deck.Height * Scale), bg, NoGradient, '');
   if m <> nil then
-    for i := 0 to m.Decor.Count - 1 do DrawObj(B, Deck, nil, TSlideObject(m.Decor[i]), OX, OY, Scale, False);
+    for i := 0 to m.Decor.Count - 1 do
+      if (TSlideObject(m.Decor[i]).DecorLayout = '') or (TSlideObject(m.Decor[i]).DecorLayout = S.Layout) then
+        DrawObj(B, Deck, nil, TSlideObject(m.Decor[i]), OX, OY, Scale, False);
   for i := 0 to S.Objects.Count - 1 do
     DrawObj(B, Deck, S, TSlideObject(S.Objects[i]), OX, OY, Scale, TSlideObject(S.Objects[i]) = SkipText);
 end;

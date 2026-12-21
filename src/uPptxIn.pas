@@ -19,7 +19,7 @@ procedure LoadPptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia, uShapes, uRotate;
+uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia, uShapes, uRotate, uGradient;
 
 const
   NoVal = -2147483647;
@@ -29,6 +29,16 @@ type
     Has: Boolean;
     RGB: Cardinal;
     Slot: Integer;           { -1 or a slot of our theme }
+  end;
+
+  { a background as a file says it: a colour, a gradient or a picture }
+  TBg = record
+    Has: Boolean;
+    RGB: Cardinal;
+    Slot: Integer;
+    Grad: TGradient;
+    Image: RawByteString;
+    Mime: string;
   end;
 
   { everything a level of text can say, each field unset until some level of the chain says it }
@@ -84,6 +94,8 @@ type
     procedure ReadClrMap(Master: TDOMNode);
     function SchemeToRGB(const Name: string; out RGB: Cardinal; out Slot: Integer): Boolean;
     function ReadColor(Parent: TDOMNode): TCol;
+    procedure ReadGrad(Node: TDOMNode; out G: TGradient);
+    function ReadBg(Root: TDOMNode; const Part: string): TBg;
     function MakeChain(const Items: array of TDOMNode): TNodes;
     procedure ReadPPr(N: TDOMNode; var L: TLvl; Override: Boolean);
     procedure ReadRPr(N: TDOMNode; var L: TLvl; Override: Boolean);
@@ -494,6 +506,85 @@ begin
   end;
   sl := Result.Slot;
   Result.Slot := sl;
+end;
+
+{ a:gradFill: the stops, the angle of a linear one, a path one is drawn from the middle out }
+procedure TImporter.ReadGrad(Node: TDOMNode; out G: TGradient);
+var
+  lst, gs: TDOMNode;
+  c: TCol;
+begin
+  G := NoGradient;
+  if Node = nil then Exit;
+  lst := El(Node, 'a:gsLst');
+  if lst <> nil then
+  begin
+    gs := lst.FirstChild;
+    while gs <> nil do
+    begin
+      if gs.NodeName = 'a:gs' then
+      begin
+        c := ReadColor(gs);
+        if c.Has then GradientAddStop(G, Round(AtInt(gs, 'pos', 0)), c.RGB, c.Slot);
+      end;
+      gs := gs.NextSibling;
+    end;
+  end;
+  if El(Node, 'a:path') <> nil then G.Radial := True
+  else G.Angle := (Round(AtInt(El(Node, 'a:lin'), 'ang', 0) / 60000) + 360) mod 360;
+end;
+
+function TImporter.ReadBg(Root: TDOMNode; const Part: string): TBg;
+var
+  bg, pr, gf, bf, blip: TDOMNode;
+  c: TCol;
+  data: RawByteString;
+begin
+  Result.Has := False;
+  Result.RGB := 0;
+  Result.Slot := -1;
+  Result.Grad := NoGradient;
+  Result.Image := '';
+  Result.Mime := '';
+  bg := El(El(Root, 'p:cSld'), 'p:bg');
+  if bg = nil then Exit;
+  pr := El(bg, 'p:bgPr');
+  if pr = nil then
+  begin
+    c := ReadColor(El(bg, 'p:bgRef'));
+    if c.Has then begin Result.Has := True; Result.RGB := c.RGB; Result.Slot := c.Slot; end;
+    Exit;
+  end;
+  c := ReadColor(El(pr, 'a:solidFill'));
+  if c.Has then begin Result.Has := True; Result.RGB := c.RGB; Result.Slot := c.Slot; Exit; end;
+  gf := El(pr, 'a:gradFill');
+  if gf <> nil then
+  begin
+    ReadGrad(gf, Result.Grad);
+    if Result.Grad.Count > 0 then
+    begin
+      Result.Has := True;
+      Result.RGB := Result.Grad.Stops[0].Color;
+      if not Result.Grad.Active then Result.Slot := Result.Grad.Stops[0].Slot;
+      Exit;
+    end;
+  end;
+  bf := El(pr, 'a:blipFill');
+  if bf <> nil then
+  begin
+    blip := El(bf, 'a:blip');
+    data := BlobOf(RelTarget(Part, At(blip, 'r:embed')));
+    if (Length(data) > 8) and (Copy(data, 2, 3) = 'PNG') then Result.Mime := 'image/png'
+    else if (Length(data) > 8) and (Byte(data[1]) = $FF) and (Byte(data[2]) = $D8) then Result.Mime := 'image/jpeg';
+    if Result.Mime <> '' then
+    begin
+      Result.Has := True;
+      Result.Image := data;
+      Result.RGB := $FFFFFF;
+      Exit;
+    end;
+  end;
+  Warn('A background that is a pattern or a picture of a kind not known here was read as the theme background.');
 end;
 
 { ------------------------------------------------------------------------------------------------ text properties }
@@ -1000,7 +1091,7 @@ end;
 
 procedure TImporter.ReadShapes(Tree: TDOMNode; S: TSlide; M: TMaster; Decor: TList; Dx, Dy: Int64; const Part: string);
 var
-  n, ph, tx, bp, sppr, fillN, lnN, blip, off, ext, choff, chext, grp, tbl: TDOMNode;
+  n, ph, tx, bp, sppr, fillN, gradN, lnN, blip, off, ext, choff, chext, grp, tbl: TDOMNode;
   o: TSlideObject;
   r: TRect100;
   phType, phIdx, rid, target, mime, prst, anc: string;
@@ -1008,6 +1099,7 @@ var
   pt: string;
   chainN: TNodes;
   c: TCol;
+  gr: TGradient;
   isPh, hasText, fill: Boolean;
   tn: TDOMNode;
   pk: TObjKind;
@@ -1159,6 +1251,8 @@ begin
       if isPh and (S = nil) then begin n := n.NextSibling; Continue; end;
       prst := At(El(sppr, 'a:prstGeom'), 'prst');
       fillN := El(sppr, 'a:solidFill');
+      gradN := nil;
+      if fillN = nil then gradN := El(sppr, 'a:gradFill');
       lnN := El(sppr, 'a:ln');
       { a place takes fill and outline from its layout and master when it has none of its own }
       if isPh and (fillN = nil) and (El(sppr, 'a:noFill') = nil) then
@@ -1171,7 +1265,7 @@ begin
         lnN := El(El(lp, 'p:spPr'), 'a:ln');
         if lnN = nil then lnN := El(El(mp, 'p:spPr'), 'a:ln');
       end;
-      fill := fillN <> nil;
+      fill := (fillN <> nil) or (gradN <> nil);
       if (not isPh) and (not hasText) and (not fill) and ((lnN = nil) or (El(lnN, 'a:solidFill') = nil)) then
       begin
         n := n.NextSibling;
@@ -1235,7 +1329,18 @@ begin
         o.Text.ClearUndo;
       end;
       if o.Kind <> okText then begin o.HasFill := False; end;
-      if fill then
+      if fill and (gradN <> nil) then
+      begin
+        ReadGrad(gradN, gr);
+        if gr.Count > 0 then
+        begin
+          o.HasFill := True;
+          o.FillColor := gr.Stops[0].Color;
+          o.FillSlot := gr.Stops[0].Slot;
+          if gr.Active then begin o.Grad := gr; o.FillSlot := -1; end;
+        end;
+      end
+      else if fill then
       begin
         c := ReadColor(fillN);
         if c.Has then begin o.HasFill := True; o.FillColor := c.RGB; o.FillSlot := c.Slot; end;
@@ -1268,7 +1373,8 @@ var
   root, bg, tree, sp, ph, bp, mp, idN: TDOMNode;
   m: TMaster;
   c: TCol;
-  decor: TList;
+  bgi: TBg;
+  decor, ldecor: TList;
   i, li, k: Integer;
   nm, lpart, lname, phType, kind, anc: string;
   r: TRect100;
@@ -1288,13 +1394,14 @@ begin
   FMasterNames.Values[Name] := nm;
   m.Background := FThemeRGB[1];
   m.BackgroundSlot := 1;
-  bg := El(El(root, 'p:cSld'), 'p:bg');
-  if bg <> nil then
+  bgi := ReadBg(root, Name);
+  if bgi.Has then
   begin
-    if El(bg, 'p:bgPr') <> nil then c := ReadColor(El(El(bg, 'p:bgPr'), 'a:solidFill'))
-    else c := ReadColor(El(bg, 'p:bgRef'));
-    if c.Has then begin m.Background := c.RGB; m.BackgroundSlot := c.Slot; end
-    else if El(bg, 'p:bgPr') <> nil then Warn('A background that is a picture or a gradient was read as the theme background.');
+    m.Background := bgi.RGB;
+    m.BackgroundSlot := bgi.Slot;
+    m.BgGrad := bgi.Grad;
+    m.BgImage := bgi.Image;
+    m.BgImageMime := bgi.Mime;
   end;
   decor := TList.Create;
   try
@@ -1354,10 +1461,23 @@ begin
                 (kind = 'footer') or (kind = 'date') or (kind = 'number'));
             end;
           end;
-        end
-        else if ((sp.NodeName = 'p:sp') or (sp.NodeName = 'p:pic')) and (ph = nil) then
-          Warn('Shapes on a layout (not on the master or a slide) are not imported.');
+        end;
         sp := sp.NextSibling;
+      end;
+      { the other shapes of a layout (logos, bars, frames) are drawn under the slides of that layout }
+      if tree <> nil then
+      begin
+        ldecor := TList.Create;
+        try
+          ReadShapes(tree, nil, m, ldecor, 0, 0, lpart);
+          for k := 0 to ldecor.Count - 1 do
+          begin
+            TSlideObject(ldecor[k]).DecorLayout := lname;
+            m.Decor.Add(TSlideObject(ldecor[k]));
+          end;
+        finally
+          ldecor.Free;
+        end;
       end;
     end;
   finally
@@ -1368,6 +1488,7 @@ end;
 
 procedure TImporter.ReadSlide(const Name: string; Idx: Integer; var NoteCount: Integer);
 var
+  bgi: TBg;
   d: TXMLDocument;
   root, bg, tree, tr, kid, sp, ph, tx: TDOMNode;
   nd: TXMLDocument;
@@ -1398,12 +1519,16 @@ begin
   sl.Layout := FLayoutNames.Values[lpart];
   if not m.FindLayout(sl.Layout, li) then sl.Layout := m.Layouts[0].Name;
   sl.Hidden := At(root, 'show') = '0';
-  bg := El(El(root, 'p:cSld'), 'p:bg');
-  if bg <> nil then
+  bgi := ReadBg(root, Name);
+  if (not bgi.Has) and (FLayoutNode <> nil) then bgi := ReadBg(FLayoutNode, lpart);     { the layout's own background }
+  if bgi.Has then
   begin
-    if El(bg, 'p:bgPr') <> nil then c := ReadColor(El(El(bg, 'p:bgPr'), 'a:solidFill'))
-    else c := ReadColor(El(bg, 'p:bgRef'));
-    if c.Has then begin sl.HasBg := True; sl.Bg := c.RGB; sl.BgSlot := c.Slot; end;
+    sl.HasBg := True;
+    sl.Bg := bgi.RGB;
+    sl.BgSlot := bgi.Slot;
+    sl.BgGrad := bgi.Grad;
+    sl.BgImage := bgi.Image;
+    sl.BgImageMime := bgi.Mime;
   end;
   FDeck.AdoptSlide(sl);
   FDeck.PrepareDoc(sl.Notes);

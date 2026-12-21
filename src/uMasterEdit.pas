@@ -130,6 +130,9 @@ begin
   w.Background := FMaster.Background;
   e.BackgroundSlot := FMaster.BackgroundSlot;
   w.BackgroundSlot := FMaster.BackgroundSlot;
+  e.BgGrad := FMaster.BgGrad; w.BgGrad := FMaster.BgGrad;
+  e.BgImage := FMaster.BgImage; w.BgImage := FMaster.BgImage;
+  e.BgImageMime := FMaster.BgImageMime; w.BgImageMime := FMaster.BgImageMime;
   e.HasTextColor := FMaster.HasTextColor;
   e.TextColor := FMaster.TextColor;
   e.TextColorSlot := FMaster.TextColorSlot;
@@ -291,6 +294,8 @@ begin
   WorkM.Background := C;
   EditM.BackgroundSlot := Slot;
   WorkM.BackgroundSlot := Slot;
+  EditM.BgGrad.Active := False; WorkM.BgGrad.Active := False;      { a colour chosen replaces a gradient or picture }
+  EditM.BgImage := ''; WorkM.BgImage := '';
 end;
 
 function TMasterSession.UniqueName(const Base: string): string;
@@ -384,6 +389,9 @@ var
 begin
   FMaster.Background := EditM.Background;
   FMaster.BackgroundSlot := EditM.BackgroundSlot;
+  FMaster.BgGrad := EditM.BgGrad;
+  FMaster.BgImage := EditM.BgImage;
+  FMaster.BgImageMime := EditM.BgImageMime;
   FMaster.HasTextColor := EditM.HasTextColor;
   FMaster.TextColor := EditM.TextColor;
   FMaster.TextColorSlot := EditM.TextColorSlot;

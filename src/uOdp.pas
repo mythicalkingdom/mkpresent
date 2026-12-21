@@ -25,7 +25,7 @@ procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil)
 
 implementation
 
-uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia, uShapes, uRotate;
+uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia, uShapes, uRotate, uGradient;
 
 const
   MIME = 'application/vnd.oasis.opendocument.presentation';
@@ -406,6 +406,7 @@ type
     SlotOf: TStringList;         { object address -> slot number }
     SlotText: array of string;   { the paragraphs of each slot as XML, cut out of the carrier }
     Images: TList;               { the picture objects, written to Pictures/ }
+    BgPics: TList;               { objects made to carry the picture of a background (owned here) }
     GrNames, GrXml: TStringList; { graphic styles in use: key -> name, and their XML }
     DpXml: string;               { drawing page styles of slides that differ from their master }
     procedure Warn(const msg: string);
@@ -414,6 +415,7 @@ type
     function TableStyle(const Family, Key, Props: string): string;
     function CellStyle(C: TSlideObject): string;
     function PicName(O: TSlideObject): string;
+    function BgAttrs(Color: Cardinal; ASlot: Integer; const G: TGradient; const Image: RawByteString; const Mime: string): string;
     function Geometry(const R: TRect100): string;
     function GeometryRot(const R: TRect100; O: TSlideObject): string;
     function ObjectXml(S: TSlide; O: TSlideObject; InMaster: Boolean): string;
@@ -439,12 +441,14 @@ var
 begin
   key := Format('%d|%d|%d|%d|%d|%d|%d|%d|%d|%d', [Ord(O.Kind = okText), Ord(O.Anchor), O.Inset, Ord(O.HasFill), Integer(O.FillColor),
     Ord(O.HasLine), Integer(O.LineColor), O.LineWidth, O.FillSlot, O.LineSlot]);
+  if O.Grad.Active then key := key + '|' + GradientToStr(O.Grad);
   k := GrNames.IndexOf(key);
   if k >= 0 then Exit(GrNames.ValueFromIndex[k]);
   Result := 'mkpgr' + IntToStr(GrNames.Count + 1);
   GrNames.Add(key + '=' + Result);
   x := '<style:style style:name="' + Result + '" style:family="graphic"><style:graphic-properties';
-  if O.HasFill then x := x + ' draw:fill="solid" draw:fill-color="' + ColorStr(O.FillColor) + '"' else x := x + ' draw:fill="none"';
+  if O.HasFill then x := x + ' draw:fill="solid" draw:fill-color="' + ColorStr(IfThen(O.Grad.Active, GradientAverage(O.Grad), O.FillColor)) + '"' else x := x + ' draw:fill="none"';
+  if O.HasFill and O.Grad.Active then x := x + ' mkp:grad="' + GradientToStr(O.Grad) + '"';
   if O.HasFill and (O.FillSlot >= 0) then x := x + ' mkp:fillslot="' + IntToStr(O.FillSlot) + '"';
   if O.HasLine and (O.LineSlot >= 0) then x := x + ' mkp:lineslot="' + IntToStr(O.LineSlot) + '"';
   if O.HasLine then
@@ -490,6 +494,24 @@ begin
   k := Images.IndexOf(O);
   if k < 0 then k := Images.Add(O);
   Result := 'Pictures/img' + IntToStr(k + 1) + '.' + ImageExt(O.ImageMime);
+end;
+
+{ the attributes of a drawing page for a background: colour (the middle colour of a gradient), and our own gradient and picture }
+function TSaver.BgAttrs(Color: Cardinal; ASlot: Integer; const G: TGradient; const Image: RawByteString; const Mime: string): string;
+var
+  o: TSlideObject;
+begin
+  if G.Active then Color := GradientAverage(G);
+  Result := ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(Color) + '" mkp:bgslot="' + IntToStr(ASlot) + '"';
+  if G.Active then Result := Result + ' mkp:grad="' + GradientToStr(G) + '"';
+  if Image <> '' then
+  begin
+    o := TSlideObject.Create(okPicture);
+    o.ImageData := Image;
+    o.ImageMime := Mime;
+    BgPics.Add(o);
+    Result := Result + ' mkp:bgimage="' + PicName(o) + '"';
+  end;
 end;
 
 function DotFs: TFormatSettings;
@@ -600,7 +622,7 @@ var
   m: TMaster;
   pd: TPlaceholderDef;
   r: TRect100;
-  cls, dp: string;
+  cls, dp, dx: string;
 begin
   Result := '';
   for mi := 0 to Deck.MasterCount - 1 do
@@ -608,8 +630,7 @@ begin
     m := Deck.Masters[mi];
     dp := 'mkpdpM' + IntToStr(mi + 1);
     DpXml := DpXml + '<style:style style:name="' + dp + '" style:family="drawing-page"><style:drawing-page-properties' +
-      ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(m.Background) + '"' +
-      ' mkp:bgslot="' + IntToStr(m.BackgroundSlot) + '"' +
+      BgAttrs(m.Background, m.BackgroundSlot, m.BgGrad, m.BgImage, m.BgImageMime) +
       IfThen(m.HasTextColor, ' mkp:textcolor="' + IntToHex(m.TextColor, 6) + '" mkp:textslot="' + IntToStr(m.TextColorSlot) + '"', '') +
       '/></style:style>';
     for li := 0 to High(m.Layouts) do
@@ -617,7 +638,14 @@ begin
       Result := Result + '<style:master-page style:name="' + EncName(m.Name + '-' + m.Layouts[li].Name) + '"' +
         ' style:display-name="' + XmlEsc(m.Name + ' - ' + m.Layouts[li].Name, True) + '" style:page-layout-name="mkpPM1"' +
         ' draw:style-name="' + dp + '" mkp:master="' + XmlEsc(m.Name, True) + '" mkp:layout="' + XmlEsc(m.Layouts[li].Name, True) + '">';
-      for oi := 0 to m.Decor.Count - 1 do Result := Result + ObjectXml(nil, TSlideObject(m.Decor[oi]), True);
+      for oi := 0 to m.Decor.Count - 1 do
+        if TSlideObject(m.Decor[oi]).DecorLayout = '' then Result := Result + ObjectXml(nil, TSlideObject(m.Decor[oi]), True)
+        else if TSlideObject(m.Decor[oi]).DecorLayout = m.Layouts[li].Name then
+        begin
+          dx := ObjectXml(nil, TSlideObject(m.Decor[oi]), True);
+          if Pos(' ', dx) > 0 then Insert(' mkp:dl="1"', dx, Pos(' ', dx));
+          Result := Result + dx;
+        end;
       for pi := 0 to High(m.Layouts[li].Places) do
       begin
         pd := m.Layouts[li].Places[pi];
@@ -666,7 +694,7 @@ begin
       if s.AdvanceSecs > 0 then
         DpXml := DpXml + ' presentation:transition-type="automatic" presentation:duration="PT' + FormatFloat('00', s.AdvanceSecs div 3600) + 'H' +
           FormatFloat('00', s.AdvanceSecs div 60 mod 60) + 'M' + FormatFloat('00', s.AdvanceSecs mod 60) + 'S"';
-      if s.HasBg then DpXml := DpXml + ' draw:background-size="border" draw:fill="solid" draw:fill-color="' + ColorStr(s.Bg) + '" mkp:bgslot="' + IntToStr(s.BgSlot) + '"';
+      if s.HasBg then DpXml := DpXml + BgAttrs(s.Bg, s.BgSlot, s.BgGrad, s.BgImage, s.BgImageMime);
       DpXml := DpXml + '/></style:style>';
     end;
     pg := '<draw:page draw:name="page' + IntToStr(si + 1) + '"';
@@ -744,6 +772,7 @@ begin
     sv.Slots := TList.Create;
     sv.SlotOf := TStringList.Create;
     sv.Images := TList.Create;
+    sv.BgPics := TList.Create;
     sv.GrNames := TStringList.Create;
     sv.GrXml := TStringList.Create;
 
@@ -870,6 +899,8 @@ begin
     if FileExists(tmp) then DeleteFile(tmp);
     if sv.Slots <> nil then sv.Slots.Free;
     sv.SlotOf.Free;
+    for i := 0 to sv.BgPics.Count - 1 do TSlideObject(sv.BgPics[i]).Free;
+    sv.BgPics.Free;
     sv.Images.Free;
     sv.GrNames.Free;
     sv.GrXml.Free;
@@ -898,6 +929,7 @@ type
     function Props(const StyleName, Tag: string): TDOMElement;
     procedure ReadObject(el: TDOMNode; Slide: TSlide; Decor: TList; Master: TMaster);
     procedure ReadTable(Frame: TDOMNode; Slide: TSlide; Decor: TList);
+    procedure ReadBgExtras(Gp: TDOMNode; out G: TGradient; out Image: RawByteString; out Mime: string);
     function AddRef(O: TSlideObject; Notes: TRichDoc; Frame: TDOMNode): Integer;
   end;
 
@@ -1000,6 +1032,28 @@ begin
   tb := ChildEl(Frame, 'draw:text-box');
   Refs[n].Text := InnerStr(tb);
   Result := n;
+end;
+
+procedure TLoader.ReadBgExtras(Gp: TDOMNode; out G: TGradient; out Image: RawByteString; out Mime: string);
+var
+  href: string;
+  ims: TStream;
+begin
+  G := NoGradient;
+  Image := '';
+  Mime := '';
+  if HasAttr(Gp, 'mkp:grad') then G := GradientFromStr(Attr(Gp, 'mkp:grad'));
+  href := Attr(Gp, 'mkp:bgimage');
+  if href <> '' then
+  begin
+    ims := Zip.Get(href);
+    if ims <> nil then
+    begin
+      SetLength(Image, ims.Size);
+      if ims.Size > 0 then ims.ReadBuffer(Image[1], ims.Size);
+      if LowerCase(ExtractFileExt(href)) = '.png' then Mime := 'image/png' else Mime := 'image/jpeg';
+    end;
+  end;
 end;
 
 procedure TLoader.ReadTable(Frame: TDOMNode; Slide: TSlide; Decor: TList);
@@ -1220,6 +1274,11 @@ var
     if ParseColor(Attr(gp, 'svg:stroke-color'), c) then O.LineColor := c;
     if ParseMm100(Attr(gp, 'svg:stroke-width'), v) then O.LineWidth := v;
     if HasAttr(gp, 'mkp:fillslot') then O.FillSlot := StrToIntDef(Attr(gp, 'mkp:fillslot'), -1);
+    if O.HasFill and HasAttr(gp, 'mkp:grad') then
+    begin
+      O.Grad := GradientFromStr(Attr(gp, 'mkp:grad'));
+      if O.Grad.Active then begin O.FillColor := O.Grad.Stops[0].Color; O.FillSlot := -1; end;
+    end;
     if HasAttr(gp, 'mkp:lineslot') then O.LineSlot := StrToIntDef(Attr(gp, 'mkp:lineslot'), -1);
     if HasAttr(gp, 'draw:textarea-vertical-align') then O.Anchor := ParseAnchor(Attr(gp, 'draw:textarea-vertical-align'));
     if ParseMm100(Attr(gp, 'fo:padding-left'), v) then O.Inset := v;
@@ -1397,6 +1456,7 @@ var
     tt, tw: Integer;
     first: Boolean;
     dl: TList;
+    c0: Integer;
     q: Integer;
     gp2: TDOMElement;
   begin
@@ -1422,6 +1482,7 @@ var
     begin
       mm.Background := col;
       mm.BackgroundSlot := StrToIntDef(Attr(gp2, 'mkp:bgslot'), -1);
+      ld.ReadBgExtras(gp2, mm.BgGrad, mm.BgImage, mm.BgImageMime);
     end;
     if (gp2 <> nil) and HasAttr(gp2, 'mkp:textcolor') and TryStrToInt64('$' + Attr(gp2, 'mkp:textcolor'), tcv) then
     begin
@@ -1430,7 +1491,7 @@ var
       mm.TextColorSlot := StrToIntDef(Attr(gp2, 'mkp:textslot'), -1);
     end;
     L := mm.AddLayout(ln);
-    if first then dl := TList.Create else dl := nil;
+    dl := TList.Create;
     try
       f := mpEl.FirstChild;
       while f <> nil do
@@ -1476,13 +1537,25 @@ var
             SetLength(mm.Layouts[L].Places, Length(mm.Layouts[L].Places) + 1);
             mm.Layouts[L].Places[High(mm.Layouts[L].Places)] := pdef;
           end
-          else if first then ld.ReadObject(f, nil, dl, mm);
+          else if first or HasAttr(f, 'mkp:dl') then
+          begin
+            c0 := dl.Count;
+            ld.ReadObject(f, nil, dl, mm);
+            if HasAttr(f, 'mkp:dl') then
+              for q := c0 to dl.Count - 1 do TSlideObject(dl[q]).DecorLayout := ln;
+          end;
         end
-        else if first and ((TagOf(f) = 'draw:rect') or (TagOf(f) = 'draw:ellipse')) then ld.ReadObject(f, nil, dl, mm);
+        else if (first or HasAttr(f, 'mkp:dl')) and ((TagOf(f) = 'draw:rect') or (TagOf(f) = 'draw:ellipse') or (TagOf(f) = 'draw:custom-shape') or
+          (TagOf(f) = 'draw:line')) then
+        begin
+          c0 := dl.Count;
+          ld.ReadObject(f, nil, dl, mm);
+          if HasAttr(f, 'mkp:dl') then
+            for q := c0 to dl.Count - 1 do TSlideObject(dl[q]).DecorLayout := ln;
+        end;
         f := f.NextSibling;
       end;
-      if dl <> nil then
-        for q := 0 to dl.Count - 1 do mm.Decor.Add(TSlideObject(dl[q]));
+      for q := 0 to dl.Count - 1 do mm.Decor.Add(TSlideObject(dl[q]));
     finally
       dl.Free;
     end;
@@ -1617,6 +1690,7 @@ begin
             sl.HasBg := True;
             sl.Bg := col;
             sl.BgSlot := StrToIntDef(Attr(gp, 'mkp:bgslot'), -1);
+            ld.ReadBgExtras(gp, sl.BgGrad, sl.BgImage, sl.BgImageMime);
           end;
         end;
         { Deck owns slides through its list: add before reading so the objects can refer to it }
