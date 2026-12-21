@@ -418,3 +418,5 @@ Lines and arrows can be flipped (`FlipH`/`FlipV`, Arrange > Flip Line...); ODP x
 Not done: playing inside the show window, trimming, a poster taken from the video, rotation.
 
 Import fixes (after phase 7d): placeholders take a fill and outline from their layout or master when they have none; text frames with a fill or outline of their own are drawn with them in the editor, the show and the PDF.
+
+Clipboard: Paste takes a picture from the system clipboard (image/png or image/jpeg as it is, else a bitmap re-encoded as PNG) and makes a picture object. Objects copied in one deck paste into another (the object clipboard is shared by the tabs).

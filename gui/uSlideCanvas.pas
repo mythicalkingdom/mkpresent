@@ -7,8 +7,8 @@ unit uSlideCanvas;
 interface
 
 uses
-  Classes, SysUtils, Graphics, Controls, Forms, ExtCtrls, Math, Types, LCLType, Clipbrd,
-  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw, uTable;
+  Classes, SysUtils, Graphics, Controls, Forms, ExtCtrls, Math, Types, LCLType, LCLIntf, Clipbrd,
+  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw, uTable, uImage;
 
 type
   TSlideCanvas = class(TBGRAVirtualScreen)
@@ -94,6 +94,7 @@ type
     function CaretPara: Integer;
     function SelectionText: string;
     function InsertHelperParas(const Paras: TParaArray; EditFirst, EditCount: Integer): Boolean;
+    function PastePicture: Boolean;
     procedure Clip(Op: Char);                 { 'c' copy, 'x' cut, 'v' paste: text while editing, else objects }
     property OnFormatState: TNotifyEvent read FOnFormat write FOnFormat;
   end;
@@ -712,6 +713,63 @@ begin
   Result := True;
 end;
 
+{ a picture on the system clipboard (a screenshot, a copied image) becomes a picture object }
+function TSlideCanvas.PastePicture: Boolean;
+var
+  pic: TPicture;
+  png: TPortableNetworkGraphic;
+  ms: TMemoryStream;
+  data, mime, fmtName: string;
+  w, h, k: Integer;
+  fmt: TClipboardFormat;
+  got: Boolean;
+begin
+  Result := False;
+  ms := TMemoryStream.Create;
+  try
+    got := False;
+    { a PNG or JPEG as it is: nothing is re-encoded }
+    for k := 0 to 1 do
+    begin
+      if k = 0 then fmtName := 'image/png' else fmtName := 'image/jpeg';
+      fmt := RegisterClipboardFormat(fmtName);
+      if Clipboard.HasFormat(fmt) then
+      begin
+        ms.Clear;
+        got := Clipboard.GetFormat(fmt, ms) and (ms.Size > 0);
+        if got then Break;
+      end;
+    end;
+    if not got then
+    begin
+      if not Clipboard.HasPictureFormat then Exit;
+      pic := TPicture.Create;
+      png := TPortableNetworkGraphic.Create;
+      try
+        try
+          pic.LoadFromClipboardFormat(PredefinedClipboardFormat(pcfBitmap));
+        except
+          Exit;
+        end;
+        if (pic.Graphic = nil) or pic.Graphic.Empty then Exit;
+        png.Assign(pic.Graphic);
+        ms.Clear;
+        png.SaveToStream(ms);
+      finally
+        png.Free;
+        pic.Free;
+      end;
+    end;
+    SetLength(data, ms.Size);
+    if ms.Size > 0 then Move(ms.Memory^, data[1], ms.Size);
+    if not ImageInfo(data, mime, w, h) then Exit;
+    FEd.AddPicture(data, w, h, 'Pasted picture');
+    Result := True;
+  finally
+    ms.Free;
+  end;
+end;
+
 procedure TSlideCanvas.Clip(Op: Char);
 var
   a, b: TDocPos;
@@ -744,6 +802,9 @@ begin
     'v':
       begin
         if FEd.HasObjectClip then FEd.PasteObject
+        else if PastePicture then
+        begin
+        end
         else
         begin
           { text from outside becomes a text box }
