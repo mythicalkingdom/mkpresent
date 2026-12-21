@@ -14,6 +14,9 @@ unit uSlideMd;
     Notes: ...               the lines after it, up to the next slide, are the speaker notes
     <!-- hidden -->          the next slide is hidden
     **bold**  *italic*       the character styles Strong and Emphasis
+    [text](address)          a link (web or mail address, or #5 for slide 5)
+    ![alt](picture.png)      a PNG or JPEG picture, found next to the outline file. With text on the slide it goes to the
+                             right of it, otherwise it fills the body. Export writes the pictures to a folder name_files.
 
   MaxBodyLines > 0 splits a slide that has more paragraphs than that into several with the same title (Title + ContSuffix).
   Export writes the same form, so that a deck round-trips (what has no place in an outline is left out: pictures, shapes,
@@ -29,6 +32,7 @@ type
     MaxBodyLines: Integer;      { 0 = no limit }
     ContSuffix: string;         { added to the title of a continuation slide }
     MasterName: string;         { '' = the first master }
+    BaseDir: string;            { where the pictures of ![alt](file) are looked for; '' = the current folder }
   end;
 
 function DefaultOutlineOptions: TOutlineOptions;
@@ -36,14 +40,15 @@ function DefaultOutlineOptions: TOutlineOptions;
 { add the slides of the outline Text (UTF-8) to the end of Deck }
 procedure ImportOutline(Deck: TDeck; const Text: string; const Opt: TOutlineOptions; Warnings: TStrings = nil);
 procedure ImportOutlineFile(Deck: TDeck; const FileName: string; const Opt: TOutlineOptions; Warnings: TStrings = nil);
-function ExportOutline(Deck: TDeck): string;
+function ExportOutline(Deck: TDeck; const ImageDir: string = ''): string;
 procedure ExportOutlineFile(Deck: TDeck; const FileName: string);
 
 implementation
 
-uses Math, uRich, uTable;
+uses Math, StrUtils, uRich, uTable, uImage;
 
 const
+  LinkStyle = 'Hyperlink';
   StrongStyle = 'Strong';
   EmphasisStyle = 'Emphasis';
   RefStyle = 'Bible Reference';
@@ -54,6 +59,7 @@ begin
   Result.MaxBodyLines := 0;
   Result.ContSuffix := ' (cont.)';
   Result.MasterName := '';
+  Result.BaseDir := '';
 end;
 
 { ===================================================================== inline markup }
@@ -65,13 +71,35 @@ begin
   Result.Fmt.Style := Style;
 end;
 
+{ [text](address) at S[I]: its text, address and the place of the closing bracket }
+function LinkAhead(const S: string; I: Integer; out Txt, Url: string; out EndAt: Integer): Boolean;
+var
+  j, k: Integer;
+begin
+  Result := False;
+  j := I + 1;
+  while (j <= Length(S)) and (S[j] <> ']') do
+  begin
+    if S[j] = '\' then Inc(j);
+    Inc(j);
+  end;
+  if (j >= Length(S)) or (S[j + 1] <> '(') then Exit;
+  k := PosEx(')', S, j + 2);
+  if k = 0 then Exit;
+  Txt := StringReplace(Copy(S, I + 1, j - I - 1), '\', '', [rfReplaceAll]);
+  Url := Trim(Copy(S, j + 2, k - j - 2));
+  EndAt := k;
+  Result := (Txt <> '') and (Url <> '');
+end;
+
 { **bold** and *italic* (or _italic_ at word edges) become runs with the character styles Strong and Emphasis }
 function ParseInline(const S: string): TRunArray;
 var
   buf: string;
   bold, ital: Boolean;
-  i: Integer;
+  i, le: Integer;
   c, prev, nxt: Char;
+  lt, lu: string;
 
   procedure Flush;
   var
@@ -95,7 +123,16 @@ begin
     c := S[i];
     if i > 1 then prev := S[i - 1] else prev := ' ';
     if i < Length(S) then nxt := S[i + 1] else nxt := ' ';
-    if (c = '\') and (i < Length(S)) and (S[i + 1] in ['\', '*', '_', '#', '>', '-']) then
+    if (c = '[') and LinkAhead(S, i, lt, lu, le) then
+    begin
+      Flush;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Run(lt, LinkStyle);
+      Result[High(Result)].Fmt.Link := lu;
+      i := le + 1;
+      Continue;
+    end;
+    if (c = '\') and (i < Length(S)) and (S[i + 1] in ['\', '*', '_', '#', '>', '-', '[', ']']) then
     begin
       buf := buf + S[i + 1];
       Inc(i, 2);
@@ -132,12 +169,12 @@ end;
 { ===================================================================== import }
 
 type
-  TItemKind = (ikText, ikBullet, ikQuote, ikTable);
+  TItemKind = (ikText, ikBullet, ikQuote, ikTable, ikPicture);
 
   TItem = record
     Kind: TItemKind;
     Level: Integer;             { bullets: 0 .. 4 }
-    Text: string;               { quotes: one paragraph, the reference not yet taken off; tables: the rows, #10 between rows and #1 between cells }
+    Text: string;               { pictures: the file name (Ref is its alt text); quotes: one paragraph, the reference not yet taken off; tables: the rows, #10 between rows and #1 between cells }
     Ref: string;                { quotes: its reference, '' = none }
     BreakAfter: Boolean;        { quotes: a blank > line follows (a new paragraph) }
   end;
@@ -161,6 +198,7 @@ type
     HideNext: Boolean;
     InNotes: Boolean;
     Master: TMaster;
+    BaseDir: string;
     procedure Warn(const msg: string);
     procedure Reset;
     procedure Flush;
@@ -171,6 +209,7 @@ type
     procedure PutNotes(S: TSlide);
     procedure Tidy(S: TSlide);
     procedure EmitTable(const Title: string; const Item: TItem; Cont: Boolean);
+    procedure PlacePictures(S: TSlide; const Items: array of TItem; First, Last: Integer);
     procedure Emit(const Title: string; const Items: array of TItem; First, Last: Integer; Cont: Boolean);
   end;
 
@@ -275,6 +314,69 @@ begin
   if Result and ((Pos('. ', t) > 0) and (Pos('. ', t) < i - 3)) then Result := False;
 end;
 
+{ the pictures of Items[First..Last] on slide S: in the body's place when there is no text, else right of the text }
+procedure TImporter.PlacePictures(S: TSlide; const Items: array of TItem; First, Last: Integer);
+var
+  i, n, k, pw, ph, w, h, cw, ch: Integer;
+  fn, mime: string;
+  data: RawByteString;
+  fs: TFileStream;
+  body, o: TSlideObject;
+  r, cell: TRect100;
+  hasText: Boolean;
+begin
+  n := 0;
+  for i := First to Last do if Items[i].Kind = ikPicture then Inc(n);
+  if n = 0 then Exit;
+  body := S.FindPlaceholder('body', 0);
+  hasText := (body <> nil) and (body.Text <> nil) and not body.Text.IsEmpty;
+  if body <> nil then r := Deck.RectOf(S, body) else r := Rect100(Deck.Width div 20, Deck.Height div 4, Deck.Width * 9 div 10, Deck.Height div 2);
+  if hasText then
+  begin
+    { the text keeps the left 55%, the pictures share the rest }
+    body.HasGeom := True;
+    body.Geom := Rect100(r.X, r.Y, r.W * 55 div 100, r.H);
+    r := Rect100(r.X + r.W * 58 div 100, r.Y, r.W * 42 div 100, r.H);
+  end
+  else if body <> nil then S.Objects.Remove(body);
+  k := 0;
+  for i := First to Last do
+  begin
+    if Items[i].Kind <> ikPicture then Continue;
+    fn := Items[i].Text;
+    if (fn <> '') and not FileExists(fn) and not (fn[1] in ['/', '\']) and not ((Length(fn) > 1) and (fn[2] = ':')) then
+      fn := IncludeTrailingPathDelimiter(BaseDir) + fn;
+    if not FileExists(fn) then begin Warn('The picture "' + Items[i].Text + '" was not found'); Continue; end;
+    try
+      fs := TFileStream.Create(fn, fmOpenRead or fmShareDenyNone);
+      try
+        SetLength(data, fs.Size);
+        if fs.Size > 0 then fs.ReadBuffer(data[1], fs.Size);
+      finally
+        fs.Free;
+      end;
+    except
+      Warn('The picture "' + Items[i].Text + '" could not be read');
+      Continue;
+    end;
+    if not ImageInfo(data, mime, pw, ph) or ((mime <> 'image/png') and (mime <> 'image/jpeg')) then
+    begin
+      Warn('The picture "' + Items[i].Text + '" is not a PNG or JPEG file');
+      Continue;
+    end;
+    { n pictures side by side or one above the other, the long way of the box }
+    if r.W >= r.H then begin cw := r.W div n; ch := r.H; cell := Rect100(r.X + cw * k, r.Y, cw, ch); end
+    else begin cw := r.W; ch := r.H div n; cell := Rect100(r.X, r.Y + ch * k, cw, ch); end;
+    w := cell.W;
+    h := Round(w * ph / Max(1, pw));
+    if h > cell.H then begin h := cell.H; w := Round(h * pw / Max(1, ph)); end;
+    o := Deck.AddPicture(S, data, Rect100(cell.X + (cell.W - w) div 2, cell.Y + (cell.H - h) div 2, w, h), Items[i].Ref);
+    o.ImagePxW := pw;
+    o.ImagePxH := ph;
+    Inc(k);
+  end;
+end;
+
 { one slide, or several when the body is longer than MaxBodyLines }
 procedure TImporter.Emit(const Title: string; const Items: array of TItem; First, Last: Integer; Cont: Boolean);
 var
@@ -284,16 +386,17 @@ var
   it: TItem;
   runs: TRunArray;
   st: string;
-  hasQuote, hasBullet, hasText: Boolean;
+  hasQuote, hasBullet, hasText, hasPic: Boolean;
   lay: string;
   lines, startAt, stopAt, chunk: Integer;
   ti: string;
 begin
-  hasQuote := False; hasBullet := False; hasText := False;
+  hasQuote := False; hasBullet := False; hasText := False; hasPic := False;
   for i := First to Last do
     case Items[i].Kind of
       ikQuote: hasQuote := True;
       ikBullet: hasBullet := True;
+      ikPicture: hasPic := True;
     else
       hasText := True;
     end;
@@ -314,6 +417,7 @@ begin
     if (chunk > 0) and (ti <> '') then ti := ti + Opt.ContSuffix;
     { which layout }
     if ti <> '' then lay := 'Title and Body'
+    else if hasPic then lay := 'Title and Body'
     else if hasQuote and not hasBullet and not hasText then lay := 'Scripture'
     else if hasText and not hasBullet and not hasQuote then lay := 'Lyrics'
     else lay := 'Title and Body';
@@ -323,6 +427,7 @@ begin
     for i := startAt to stopAt do
     begin
       it := Items[i];
+      if it.Kind = ikPicture then Continue;
       SetLength(paras, Length(paras) + 1);
       case it.Kind of
         ikBullet:
@@ -344,6 +449,7 @@ begin
       end;
     end;
     Fill(s, 'body', paras);
+    PlacePictures(s, Items, startAt, stopAt);
     if chunk = 0 then PutNotes(s);
     Tidy(s);
     startAt := stopAt + 1;
@@ -658,6 +764,20 @@ begin
     end;
     Exit;
   end;
+  { a picture on a line of its own }
+  rest := Trim(t);
+  if (Copy(rest, 1, 2) = '![') and (rest[Length(rest)] = ')') then
+  begin
+    i := Pos('](', rest);
+    if i > 2 then
+    begin
+      it.Kind := ikPicture; it.Level := 0; it.BreakAfter := False;
+      it.Ref := Copy(rest, 3, i - 3);
+      it.Text := Trim(Copy(rest, i + 2, Length(rest) - i - 2));
+      Add(it);
+      Exit;
+    end;
+  end;
   { a list item: indent, a marker, the text }
   indent := 0;
   i := 1;
@@ -702,6 +822,7 @@ begin
   try
     imp.Deck := Deck;
     imp.Opt := Opt;
+    imp.BaseDir := Opt.BaseDir;
     imp.Warnings := Warnings;
     if Opt.MasterName <> '' then imp.Master := Deck.FindMaster(Opt.MasterName) else imp.Master := Deck.Masters[0];
     if imp.Master = nil then raise Exception.Create('No master ' + Opt.MasterName);
@@ -723,11 +844,14 @@ end;
 procedure ImportOutlineFile(Deck: TDeck; const FileName: string; const Opt: TOutlineOptions; Warnings: TStrings);
 var
   sl: TStringList;
+  o: TOutlineOptions;
 begin
   sl := TStringList.Create;
   try
     sl.LoadFromFile(FileName);
-    ImportOutline(Deck, sl.Text, Opt, Warnings);
+    o := Opt;
+    if o.BaseDir = '' then o.BaseDir := ExtractFilePath(ExpandFileName(FileName));
+    ImportOutline(Deck, sl.Text, o, Warnings);
   finally
     sl.Free;
   end;
@@ -741,7 +865,7 @@ var
 begin
   Result := '';
   for i := 1 to Length(S) do
-    if S[i] in ['\', '*'] then Result := Result + '\' + S[i] else Result := Result + S[i];
+    if S[i] in ['\', '*', '[', ']'] then Result := Result + '\' + S[i] else Result := Result + S[i];
 end;
 
 { the runs of a paragraph as inline Markdown; runs of the reference style are left out (the caller writes them) }
@@ -764,6 +888,11 @@ begin
     if SkipRef and SameText(st, RefStyle) then begin Ref := Trim(t); Continue; end;
     if t = '' then Continue;
     t := EscapeInline(t);
+    if r.Fmt.Link <> '' then
+    begin
+      Result := Result + '[' + t + '](' + StringReplace(r.Fmt.Link, ')', '%29', [rfReplaceAll]) + ')';
+      Continue;
+    end;
     if SameText(st, StrongStyle) or (cfBold in r.Fmt.Props.Has) and (ffBold in r.Fmt.Props.Flags) then t := '**' + t + '**'
     else if SameText(st, EmphasisStyle) or (cfItalic in r.Fmt.Props.Has) and (ffItalic in r.Fmt.Props.Flags) then t := '*' + t + '*';
     Result := Result + t;
@@ -780,7 +909,7 @@ begin
   Result := InlineOf(O.Text, 0, False, r);
 end;
 
-function ExportOutline(Deck: TDeck): string;
+function ExportOutline(Deck: TDeck; const ImageDir: string): string;
 var
   i, j, k: Integer;
   s: TSlide;
@@ -792,9 +921,11 @@ var
   lvl: Integer;
   wroteHead: Boolean;
   prevQuote: Boolean;
-  m: Integer;
-  cellTxt: string;
+  m, nPic: Integer;
+  cellTxt, fn, ext: string;
+  fs: TFileStream;
 begin
+  nPic := 0;
   out_ := TStringList.Create;
   try
     for i := 0 to Deck.SlideCount - 1 do
@@ -876,6 +1007,25 @@ begin
           end;
         end;
       end;
+      { pictures }
+      for j := 0 to s.Objects.Count - 1 do
+      begin
+        o := TSlideObject(s.Objects[j]);
+        if (o.Kind <> okPicture) or (ImageDir = '') or (o.ImageData = '') then Continue;
+        Inc(nPic);
+        if o.ImageMime = 'image/png' then ext := '.png' else ext := '.jpg';
+        ForceDirectories(ImageDir);
+        fn := 'image' + IntToStr(nPic) + ext;
+        fs := TFileStream.Create(IncludeTrailingPathDelimiter(ImageDir) + fn, fmCreate);
+        try
+          fs.WriteBuffer(o.ImageData[1], Length(o.ImageData));
+        finally
+          fs.Free;
+        end;
+        if out_.Count > 0 then out_.Add('');
+        out_.Add('![' + StringReplace(StringReplace(o.Alt, '[', '', [rfReplaceAll]), ']', '', [rfReplaceAll]) + '](' +
+          ExtractFileName(ExcludeTrailingPathDelimiter(ImageDir)) + '/' + fn + ')');
+      end;
       if (s.Notes <> nil) and not s.Notes.IsEmpty then
       begin
         out_.Add('');
@@ -899,7 +1049,7 @@ var
 begin
   sl := TStringList.Create;
   try
-    sl.Text := ExportOutline(Deck);
+    sl.Text := ExportOutline(Deck, ChangeFileExt(FileName, '') + '_files');
     sl.SaveToFile(FileName);
   finally
     sl.Free;

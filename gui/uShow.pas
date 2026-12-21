@@ -30,6 +30,8 @@ type
     procedure KeyDownH(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure KeyPressH(Sender: TObject; var Key: Char);
     procedure MouseDownH(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure MouseMoveH(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+    procedure MouseLeaveH(Sender: TObject);
     procedure ResizeH(Sender: TObject);
     procedure ShowH(Sender: TObject);
   end;
@@ -79,7 +81,14 @@ type
     CurSmall: TBGRABitmap;
     CacheKey: string;
     LastSec: QWord;
+    LaserOn: Boolean;            { the pointer is a red dot (key L), clicks do not go on }
+    LaserIn: Boolean;            { the pointer is over a slide picture }
+    LaserX, LaserY: Double;      { where it is on the slide, 0 .. 1 }
+    PresPic: TRect;              { where the presenter view draws the current slide }
     destructor Destroy; override;
+    procedure LaserAt(Fx, Fy: Double; Inside: Boolean);
+    procedure LaserDraw(B: TBGRABitmap; const R: TRect);
+    function SlideBox(W, H: Integer): TRect;
     procedure AnimSetup(Fully: Boolean);
     function AnimGateFn(O: TSlideObject; out Lo, Hi: Integer): Boolean;
     function AnimOffsetFn(O: TSlideObject; out Fx, Fy: Double): Boolean;
@@ -167,6 +176,42 @@ procedure TShow.Invalidate;
 begin
   if Aud <> nil then Aud.VS.DiscardBitmap;
   if Pres <> nil then Pres.VS.DiscardBitmap;
+end;
+
+{ the red dot: a glow round a bright core, in the box R of the slide picture }
+procedure TShow.LaserDraw(B: TBGRABitmap; const R: TRect);
+var
+  x, y, rad: Double;
+begin
+  if (not LaserOn) or (not LaserIn) then Exit;
+  x := R.Left + LaserX * (R.Right - R.Left);
+  y := R.Top + LaserY * (R.Bottom - R.Top);
+  rad := Max(4.0, (R.Right - R.Left) / 150);
+  B.FillEllipseAntialias(x, y, rad * 3.2, rad * 3.2, BGRA(255, 0, 0, 40));
+  B.FillEllipseAntialias(x, y, rad * 2, rad * 2, BGRA(255, 0, 0, 90));
+  B.FillEllipseAntialias(x, y, rad, rad, BGRA(255, 30, 30, 255));
+  B.FillEllipseAntialias(x, y, rad * 0.45, rad * 0.45, BGRA(255, 190, 190, 255));
+end;
+
+{ where the slide is in a W x H screen (it keeps its shape) }
+function TShow.SlideBox(W, H: Integer): TRect;
+var
+  sc: Double;
+  sw, sh: Integer;
+begin
+  sc := Min(W / Deck.Width, H / Deck.Height);
+  sw := Round(Deck.Width * sc);
+  sh := Round(Deck.Height * sc);
+  Result := Rect((W - sw) div 2, (H - sh) div 2, (W - sw) div 2 + sw, (H - sh) div 2 + sh);
+end;
+
+procedure TShow.LaserAt(Fx, Fy: Double; Inside: Boolean);
+begin
+  if not LaserOn then Exit;
+  LaserIn := Inside;
+  LaserX := Max(0, Min(1, Fx));
+  LaserY := Max(0, Min(1, Fy));
+  Invalidate;
 end;
 
 procedure TShow.RehearseLeave;
@@ -622,6 +667,7 @@ begin
     'N': Next;
     'P': Prev;
     'Q': Quit;
+    'L': begin LaserOn := not LaserOn; LaserIn := False; end;
   else Exit;
   end;
   Invalidate;
@@ -947,6 +993,7 @@ begin
     AudCopy := B.Duplicate as TBGRABitmap;
     Inc(AudGen);
   end;
+  if (Pos < Length(Vis)) and LaserOn then LaserDraw(B, SlideBox(w, h));
 end;
 
 { what the next click does, for the presenter }
@@ -1091,6 +1138,8 @@ begin
     if Pos + 1 < Length(Vis) then NextBmp := RenderSlide(Vis[Pos + 1], nw, nh) else NextBmp := TBGRABitmap.Create(nw, nh, BGRA(20, 20, 20));
   end;
   B.PutImage(20, 60, CurSmall, dmSet);
+  PresPic := Rect(20, 60, 20 + cw, 60 + ch);
+  if (Pos < Length(Vis)) and (Mode = 0) then LaserDraw(B, PresPic);
   B.PutImage(w - nw - 20, 60, NextBmp, dmSet);
   secs := Integer((GetTickCount64 - Started) div 1000);
   st := FormatDateTime('hh:nn', Now) + '     elapsed ' + Format('%d:%.2d:%.2d', [secs div 3600, secs div 60 mod 60, secs mod 60]);
@@ -1100,6 +1149,7 @@ begin
   B.TextOut(w - 20 - B.TextSize(st).cx, 14, st, BGRA(180, 220, 180), taLeftJustify);
   if NumBuf <> '' then B.TextOut(w div 2, 14, 'go to: ' + NumBuf, BGRA(240, 200, 80), taCenter);
   B.TextOut(w - nw - 20, 60 + nh + 6, 'Next', BGRA(160, 160, 160), taLeftJustify);
+  if LaserOn then B.TextOut(w div 2, h - fh * 2, 'Laser pointer: move over the slide, L turns it off', BGRA(255, 110, 110), taCenter);
   st := NextClickText;
   if st <> '' then B.TextOut(20, 60 + ch + 4, 'Next ' + st, BGRA(240, 200, 80), taLeftJustify);
   s := SlideAt(Pos);
@@ -1126,8 +1176,33 @@ begin
   Key := #0;
 end;
 
+procedure TShowForm.MouseMoveH(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+var
+  r: TRect;
+begin
+  if not Ctl.LaserOn then Exit;
+  if IsPresenter then
+  begin
+    r := Ctl.PresPic;
+    Ctl.LaserAt((X - r.Left) / Max(1, r.Right - r.Left), (Y - r.Top) / Max(1, r.Bottom - r.Top),
+      (X >= r.Left) and (X < r.Right) and (Y >= r.Top) and (Y < r.Bottom));
+  end
+  else
+  begin
+    r := Ctl.SlideBox(ClientWidth, ClientHeight);
+    Ctl.LaserAt((X - r.Left) / Max(1, r.Right - r.Left), (Y - r.Top) / Max(1, r.Bottom - r.Top),
+      (X >= r.Left) and (X < r.Right) and (Y >= r.Top) and (Y < r.Bottom));
+  end;
+end;
+
+procedure TShowForm.MouseLeaveH(Sender: TObject);
+begin
+  if Ctl.LaserOn then Ctl.LaserAt(Ctl.LaserX, Ctl.LaserY, False);
+end;
+
 procedure TShowForm.MouseDownH(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 begin
+  if Ctl.LaserOn then Exit;          { pointing is not for going on }
   if IsPresenter then Ctl.Click(Button = mbRight) else Ctl.ClickAt(X, Y, ClientWidth, ClientHeight, Button = mbRight);
 end;
 
@@ -1153,6 +1228,8 @@ begin
   Result.VS.Align := alClient;
   Result.VS.OnRedraw := @Result.Redraw;
   Result.VS.OnMouseDown := @Result.MouseDownH;
+  Result.VS.OnMouseMove := @Result.MouseMoveH;
+  Result.VS.OnMouseLeave := @Result.MouseLeaveH;
   Result.OnKeyDown := @Result.KeyDownH;
   Result.OnKeyPress := @Result.KeyPressH;
   Result.OnMouseDown := @Result.MouseDownH;
