@@ -446,3 +446,7 @@ Diamond, Block Arrow, Star and Cross join the triangle as polygon shapes (`src/u
 ## Phase 7j: groups
 
 A group is a number (`TSlideObject.Group`, 0 = none, unique on its slide) shared by objects that lie next to each other in the z-order; there are no nested groups. Selecting one member selects them all (click, Shift+click, rubber band), so move, resize, delete, copy and the formats act on the group as one; double click still edits the text of one frame. Arrange > Group (Ctrl+G) brings the selected objects together at the place of the topmost of them; Ungroup (Ctrl+Shift+G). Placeholders are not grouped (PowerPoint does not allow it). A pasted group gets a number of its own. ODP: `mkp:group` on the objects (LibreOffice shows them ungrouped); PPTX: a real `p:grpSp` around each run of members, with the group's space equal to the slide's, so the members keep their places; import turns a `p:grpSp` into a group (a group in a group becomes one). PowerPoint opens an exported group without complaint. Not done: turning a group (only single objects turn), nested groups, resizing a group's text with the shape.
+
+## Phase 7k: links to a slide
+
+A link whose address is `#N` jumps to slide N (1-based, deck order) in the show; a hidden target goes to the next shown slide. The link dialog already takes `#3`. PPTX: `a:hlinkClick action="ppaction://hlinksldjump"` with a relationship to the slide part, on export and import. ODP keeps `#N` as the href. PowerPoint opens the exported file; the jump itself was not clicked in a running show.

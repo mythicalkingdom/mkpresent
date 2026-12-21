@@ -59,6 +59,7 @@ type
     procedure Invalidate;
     procedure ResetCaches;
     procedure GoTo_(NewPos: Integer; Animate: Boolean);
+    procedure GoToSlideNumber(N: Integer);   { N: 0-based number in the deck; the next shown slide at or after it }
     procedure Next;
     procedure Prev;
     procedure Quit;
@@ -127,6 +128,14 @@ begin
   Deadline := 0;
   s := SlideAt(Pos);
   if (s <> nil) and (s.AdvanceSecs > 0) then Deadline := GetTickCount64 + QWord(s.AdvanceSecs) * 1000;
+end;
+
+procedure TShow.GoToSlideNumber(N: Integer);
+var
+  i: Integer;
+begin
+  for i := 0 to High(Vis) do
+    if Vis[i] >= N then begin GoTo_(i, True); Break; end;
 end;
 
 procedure TShow.GoTo_(NewPos: Integer; Animate: Boolean);
@@ -278,6 +287,11 @@ begin
         end;
         { a click on a link opens it (web and mail addresses only) }
         url := LinkAtSlidePoint(Deck, sl, o, sx, sy);
+        if (Copy(url, 1, 1) = '#') and (StrToIntDef(Copy(url, 2, MaxInt), 0) > 0) then
+        begin
+          GoToSlideNumber(StrToInt(Copy(url, 2, MaxInt)) - 1);
+          Exit;
+        end;
         if (Copy(LowerCase(url), 1, 7) = 'http://') or (Copy(LowerCase(url), 1, 8) = 'https://') or (Copy(LowerCase(url), 1, 7) = 'mailto:') then
         begin
           OpenURL(url);

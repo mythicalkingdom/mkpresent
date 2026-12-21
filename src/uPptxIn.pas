@@ -71,6 +71,7 @@ type
     FLayoutNode: TDOMNode;             { the layout of the slide being read, else nil }
     FCurMaster: TMaster;
     FCurPart: string;
+    FSlideParts: TStringList;   { the slide parts in deck order, for links that jump to a slide }
     FGroupSeq: Integer;
     FMasterNames, FLayoutNames: TStringList;
     procedure Warn(const Msg: string);
@@ -791,7 +792,12 @@ begin
               if (hl <> nil) and HasAt(hl, 'r:id') then
               begin
                 k := Rels(FCurPart).Ids.IndexOf(At(hl, 'r:id'));
-                if (k >= 0) and (Rels(FCurPart).Raw[k] <> '') and (Rels(FCurPart).Targets[k] = '') then
+                if (k >= 0) and (FSlideParts <> nil) and (Rels(FCurPart).Targets[k] <> '') and (FSlideParts.IndexOf(Rels(FCurPart).Targets[k]) >= 0) then
+                begin
+                  para.Runs[High(para.Runs)].Fmt.Link := '#' + IntToStr(FSlideParts.IndexOf(Rels(FCurPart).Targets[k]) + 1);
+                  para.Runs[High(para.Runs)].Fmt.Style := 'Hyperlink';
+                end
+                else if (k >= 0) and (Rels(FCurPart).Raw[k] <> '') and (Rels(FCurPart).Targets[k] = '') then
                 begin
                   para.Runs[High(para.Runs)].Fmt.Link := Rels(FCurPart).Raw[k];
                   para.Runs[High(para.Runs)].Fmt.Style := 'Hyperlink';
@@ -1520,7 +1526,9 @@ begin
     FDeck.ClearContent;
     for i := 0 to mparts.Count - 1 do ReadMaster(mparts[i], i);
     notes := 0;
+    FSlideParts := sparts;
     for i := 0 to sparts.Count - 1 do ReadSlide(sparts[i], i, notes);
+    FSlideParts := nil;
     { sections: the first slide of each names it }
     n := El(El(El(root, 'p:extLst'), 'p:ext'), 'p14:sectionLst');
     if n <> nil then

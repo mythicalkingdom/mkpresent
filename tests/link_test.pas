@@ -61,6 +61,27 @@ begin
     finally
       d2.Free;
     end;
+    { a link to a slide: #2 }
+    d.AddSlide('Default', 'Title and Body');
+    o.Text.SetLink(DocPos(0, 18), DocPos(0, 26), '#2');
+    Check(FindLink(d) = '#2|our site', 'slide link made: ' + FindLink(d));
+    SaveOdp(d, 'build/test/link2.odp');
+    d2 := TDeck.Create;
+    try
+      LoadOdp(d2, 'build/test/link2.odp', w);
+      Check(FindLink(d2) = '#2|our site', 'slide link odp: ' + FindLink(d2));
+    finally
+      d2.Free;
+    end;
+    w.Clear;
+    SavePptx(d, 'build/test/link2.pptx', w);
+    d2 := TDeck.Create;
+    try
+      LoadPptx(d2, 'build/test/link2.pptx', w);
+      Check(FindLink(d2) = '#2|our site', 'slide link pptx: ' + FindLink(d2));
+    finally
+      d2.Free;
+    end;
   finally
     w.Free;
     d.Free;

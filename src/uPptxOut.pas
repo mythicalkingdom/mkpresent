@@ -322,9 +322,19 @@ end;
 { <a:rPr> (or defRPr, endParaRPr) of resolved attributes }
 { the link of a run: a relationship of the part being written, out to the address }
 function TPptx.LinkXml(const URL: string): string;
+var
+  n: Integer;
 begin
   Result := '';
-  if (URL = '') or (FRels = nil) or (Copy(URL, 1, 1) = '#') then Exit;
+  if (URL = '') or (FRels = nil) then Exit;
+  if Copy(URL, 1, 1) = '#' then
+  begin
+    { a jump to slide N }
+    n := StrToIntDef(Copy(URL, 2, MaxInt), 0);
+    if n > 0 then
+      Result := '<a:hlinkClick r:id="' + FRels.Add('slide', '../slides/slide' + IntToStr(n) + '.xml') + '" action="ppaction://hlinksldjump"/>';
+    Exit;
+  end;
   Result := '<a:hlinkClick r:id="' + FRels.Add('http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink', StringReplace(URL, '|', '%7C', [rfReplaceAll]), True) + '"/>';
 end;
 
