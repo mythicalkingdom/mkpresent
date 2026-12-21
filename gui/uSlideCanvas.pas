@@ -8,7 +8,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, ExtCtrls, Math, Types, LCLType, Clipbrd,
-  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw;
+  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw, uTable;
 
 type
   TSlideCanvas = class(TBGRAVirtualScreen)
@@ -27,6 +27,7 @@ type
     FMarqX, FMarqY, FMarqX2, FMarqY2: Integer;
     { editing the text of a frame }
     FEditObj: TSlideObject;
+    FClickX, FClickY: Integer;          { where the mouse last went down, on the slide: picks the cell of a table }
     FCaret, FAnchor: TDocPos;
     FGoalX: Integer;
     FFl: TFrameLayout;
@@ -69,6 +70,11 @@ type
     procedure SetEditor(AEd: TDeckEditor);
     procedure Refresh;                       { the deck changed: draw again, and leave text editing if its frame is gone }
     procedure BeginEdit(Select: Boolean);
+    function EditObjAlive: Boolean;
+    { the cell of the table that is being edited (or the first one when only the table is selected) }
+    function CellRC(out Row, Col: Integer): Boolean;
+    procedure MoveCell(Step: Integer);
+    procedure GoCell(T: TSlideObject; Idx: Integer);
     procedure EndEdit;
     function Editing: Boolean;
     property Editor: TDeckEditor read FEd;
@@ -146,9 +152,67 @@ begin
   Result := FEditObj <> nil;
 end;
 
+function TSlideCanvas.EditObjAlive: Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  if (FEditObj = nil) or (FEd.CurrentSlide = nil) then Exit;
+  if FEditObj.Owner = nil then Exit(FEd.CurrentSlide.Objects.IndexOf(FEditObj) >= 0);
+  for i := 0 to FEd.CurrentSlide.Objects.Count - 1 do
+    if (TSlideObject(FEd.CurrentSlide.Objects[i]).Cells <> nil) and (TSlideObject(FEd.CurrentSlide.Objects[i]).Cells.IndexOf(FEditObj) >= 0) then Exit(True);
+end;
+
+{ in a table: the cell Step cells on (Tab = 1, Shift+Tab = -1); Tab in the last cell adds a row }
+function TSlideCanvas.CellRC(out Row, Col: Integer): Boolean;
+var
+  t: TSlideObject;
+  k: Integer;
+begin
+  Result := False;
+  Row := 0; Col := 0;
+  if (FEditObj <> nil) and (FEditObj.Owner <> nil) then t := FEditObj.Owner
+  else t := FEd.SelectedObject;
+  if (t = nil) or (t.Kind <> okTable) then Exit;
+  k := 0;
+  if FEditObj <> nil then k := Max(0, t.Cells.IndexOf(FEditObj));
+  Row := k div t.Cols;
+  Col := k mod t.Cols;
+  Result := True;
+end;
+
+procedure TSlideCanvas.MoveCell(Step: Integer);
+var
+  t: TSlideObject;
+  k: Integer;
+begin
+  if (FEditObj = nil) or (FEditObj.Owner = nil) then Exit;
+  t := FEditObj.Owner;
+  k := t.Cells.IndexOf(FEditObj) + Step;
+  if k < 0 then k := t.Cells.Count - 1;
+  if k >= t.Cells.Count then
+  begin
+    EndEdit;
+    FEd.TableOp(toRowBelow, t.Rows - 1, 0);
+    k := t.Cells.Count - t.Cols;
+  end;
+  GoCell(t, k);
+end;
+
+procedure TSlideCanvas.GoCell(T: TSlideObject; Idx: Integer);
+var
+  g: TRect100;
+begin
+  EndEdit;
+  g := TSlideObject(T.Cells[Idx]).Geom;
+  FClickX := g.X + 1;
+  FClickY := g.Y + 1;
+  BeginEdit(False);
+end;
+
 procedure TSlideCanvas.Refresh;
 begin
-  if (FEditObj <> nil) and ((FEd.CurrentSlide = nil) or (FEd.CurrentSlide.Objects.IndexOf(FEditObj) < 0)) then EndEdit;
+  if (FEditObj <> nil) and not EditObjAlive then EndEdit;
   FFlValid := False;
   DiscardBitmap;
 end;
@@ -416,6 +480,7 @@ begin
   begin
     FCaret := FEditObj.Text.Clamp(FCaret);
     FAnchor := FEditObj.Text.Clamp(FAnchor);
+    if FEditObj.Owner <> nil then LayoutTable(FEd.Deck, FEditObj.Owner);
   end;
   DiscardBitmap;
 end;
@@ -700,8 +765,15 @@ end;
 procedure TSlideCanvas.BeginEdit(Select: Boolean);
 var
   o: TSlideObject;
+  k: Integer;
 begin
   o := FEd.SelectedObject;
+  if (o <> nil) and (o.Kind = okTable) then
+  begin
+    k := CellIndexAt(o, FClickX, FClickY);
+    if k < 0 then k := 0;
+    o := TSlideObject(o.Cells[k]);
+  end;
   if (o = nil) or (o.Kind <> okText) then Exit;
   if FEditObj = o then Exit;
   EndEdit;
@@ -769,6 +841,12 @@ begin
     Exit;
   end;
   { editing the text }
+  if (FEditObj.Owner <> nil) and (Key = VK_TAB) then
+  begin
+    if ext then MoveCell(-1) else MoveCell(1);
+    Key := 0;
+    Exit;
+  end;
   case Key of
     VK_ESCAPE: begin EndEdit; Key := 0; Exit; end;
     VK_LEFT: begin MoveCaret(StepLeft(FCaret), ext, False); Key := 0; end;
@@ -885,6 +963,8 @@ begin
   sx := ToSlideX(X);
   sy := ToSlideY(Y);
   if Button <> mbLeft then Exit;
+  FClickX := sx;
+  FClickY := sy;
   if FEditObj <> nil then
   begin
     { a click inside the frame places the caret; outside it ends the editing and goes on as a click on the slide }
@@ -894,6 +974,22 @@ begin
       MoveCaret(PosAtPoint(X, Y), ssShift in Shift, False);
       FSelDrag := True;
       Exit;
+    end;
+    if FEditObj.Owner <> nil then
+    begin
+      { another cell of the same table }
+      rr := FEditObj.Owner.Geom;
+      if (sx >= rr.X) and (sx <= rr.X + rr.W) and (sy >= rr.Y) and (sy <= rr.Y + rr.H) then
+      begin
+        i := CellIndexAt(FEditObj.Owner, sx, sy);
+        if i >= 0 then
+        begin
+          GoCell(FEditObj.Owner, i);
+          MoveCaret(PosAtPoint(X, Y), False, False);
+          FSelDrag := True;
+          Exit;
+        end;
+      end;
     end;
     EndEdit;
   end;

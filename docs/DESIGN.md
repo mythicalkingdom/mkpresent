@@ -392,3 +392,18 @@ A line runs from the top left to the bottom right of its box (no flipping yet); 
 within 2.5 mm. ODP: `draw:custom-shape` (round-rectangle, isosceles-triangle, plus `mkp:shape`) and `draw:line` (`mkp:arrow`); PPTX:
 `roundRect`, `triangle`, `<p:cxnSp>` with `prst="line"` and `tailEnd`; PPTX import reads them back (flipped lines are drawn unflipped and reported).
 Still to do in phase 7: tables, media, line flipping/rotation, more preset shapes.
+
+## Phase 7c: tables (built)
+`okTable` (`src/uTable.pas`): a grid of cells; every cell is a text frame (`TSlideObject` okText with `Owner` = the table, own
+fill, border, anchor and inset) whose place on the slide `LayoutTable` keeps up to date from the column widths (`ColW`, together
+`Geom.W`) and the text height of each row (`RowMin` is the least). The table's height follows its text; resizing the table
+scales columns and row minimums. Because a cell is an ordinary text frame, the canvas edits it unchanged (caret, selection, styles,
+undo): the editor's edit object is the cell; Tab/Shift+Tab move between cells (Tab in the last cell adds a row); a click in another
+cell of the table switches cells. Table menu: row above/below, column left/right, delete row/column. Insert > Table... asks for
+rows and columns. The first row is a header (first accent fill, white bold text).
+Formats: ODP `table:table` inside `draw:frame` with table-column/row/cell styles (`mkp:fillslot/lineslot` keep theme slots);
+PPTX `p:graphicFrame` + `a:tbl` (cell fill, four borders, margins, anchor; checked in real PowerPoint: the wrap matches);
+PPTX import reads grids, text, fills and borders (a table style's look is approximated: header row = first accent; merged
+cells come in as separate cells).
+Not done: merged cells, resizing single columns/rows by dragging, per-cell formatting UI (cell fill/border), Markdown tables,
+text formatting of several cells at once.

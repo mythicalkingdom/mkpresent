@@ -19,7 +19,7 @@ procedure LoadPptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, Zipper, DOM, XMLRead, uRich;
+uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable;
 
 const
   NoVal = -2147483647;
@@ -89,6 +89,7 @@ type
     function StyleFor(const PhType: string; Level: Integer): string;
     function TextParas(TxBody: TDOMNode; const Chain: TNodes; const PhType: string; IsPh: Boolean): TParaArray;
     function GeomOf(Sp, LayoutPh, MasterPh: TDOMNode; Dx, Dy: Int64; out R: TRect100): Boolean;
+    procedure ReadTable(Frame, Tbl: TDOMNode; S: TSlide; Decor: TList; Dx, Dy: Int64);
     procedure ReadShapes(Tree: TDOMNode; S: TSlide; M: TMaster; Decor: TList; Dx, Dy: Int64; const Part: string);
     procedure ReadMaster(const Name: string; Idx: Integer);
     procedure ReadSlide(const Name: string; Idx: Integer; var NoteCount: Integer);
@@ -844,9 +845,131 @@ begin
   else Result := 'body';
 end;
 
+procedure TImporter.ReadTable(Frame, Tbl: TDOMNode; S: TSlide; Decor: TList; Dx, Dy: Int64);
+var
+  t, cell: TSlideObject;
+  xf, off, ext, g, tr, tc, tx, pr, ln, sf: TDOMNode;
+  r: TRect100;
+  nr, nc, i: Integer;
+  header: Boolean;
+  c: TCol;
+  paras: TParaArray;
+  merged: Boolean;
+  props: TCharProps;
+  p: Integer;
+begin
+  xf := El(Frame, 'p:xfrm');
+  off := El(xf, 'a:off');
+  ext := El(xf, 'a:ext');
+  if (off = nil) or (ext = nil) then Exit;
+  r := Rect100(EmuTo100(AtInt(off, 'x', 0) + Dx), EmuTo100(AtInt(off, 'y', 0) + Dy), EmuTo100(AtInt(ext, 'cx', 0)), EmuTo100(AtInt(ext, 'cy', 0)));
+  t := TSlideObject.Create(okTable);
+  t.HasGeom := True;
+  t.Geom := r;
+  nc := 0;
+  g := El(Tbl, 'a:tblGrid');
+  if g <> nil then g := g.FirstChild;
+  while g <> nil do
+  begin
+    if g.NodeName = 'a:gridCol' then
+    begin
+      SetLength(t.ColW, nc + 1);
+      t.ColW[nc] := Max(100, EmuTo100(AtInt(g, 'w', 914400)));
+      Inc(nc);
+    end;
+    g := g.NextSibling;
+  end;
+  header := At(El(Tbl, 'a:tblPr'), 'firstRow') = '1';
+  nr := 0;
+  merged := False;
+  tr := Tbl.FirstChild;
+  while tr <> nil do
+  begin
+    if tr.NodeName = 'a:tr' then
+    begin
+      SetLength(t.RowMin, nr + 1);
+      t.RowMin[nr] := Max(500, EmuTo100(AtInt(tr, 'h', 370840)));
+      i := 0;
+      tc := tr.FirstChild;
+      while tc <> nil do
+      begin
+        if (tc.NodeName = 'a:tc') and (i < nc) then
+        begin
+          cell := TSlideObject.Create(okText);
+          cell.Owner := t;
+          cell.HasGeom := True;
+          cell.Anchor := vaTop;
+          cell.Inset := 91;
+          FDeck.PrepareFrame(cell, FCurMaster);
+          if HasAt(tc, 'gridSpan') or HasAt(tc, 'rowSpan') or HasAt(tc, 'hMerge') or HasAt(tc, 'vMerge') then merged := True;
+          tx := El(tc, 'a:txBody');
+          paras := TextParas(tx, MakeChain([El(tx, 'a:lstStyle'), FPresDefault]), 'other', False);
+          for p := 0 to High(paras) do paras[p].StyleName := 'Normal';
+          cell.Text.ReplaceAll(paras);
+          cell.Text.ClearUndo;
+          pr := El(tc, 'a:tcPr');
+          if HasAt(pr, 'marL') then cell.Inset := Max(0, EmuTo100(AtInt(pr, 'marL', 91440)));
+          if At(pr, 'anchor') = 'ctr' then cell.Anchor := vaMiddle else if At(pr, 'anchor') = 'b' then cell.Anchor := vaBottom;
+          sf := El(pr, 'a:solidFill');
+          if sf <> nil then
+          begin
+            c := ReadColor(sf);
+            if c.Has then begin cell.HasFill := True; cell.FillColor := c.RGB; cell.FillSlot := c.Slot; end;
+          end
+          else if (nr = 0) and header and (El(pr, 'a:noFill') = nil) then
+          begin
+            { the table style's header: the first accent, white bold text }
+            cell.HasFill := True;
+            cell.FillColor := FThemeRGB[4];
+            cell.FillSlot := 2;
+            props := PropsThemeColor(1, FThemeRGB[1]);
+            cell.Text.ApplyChar(DocPos(0, 0), cell.Text.DocEnd, props, []);
+            cell.Text.ApplyChar(DocPos(0, 0), cell.Text.DocEnd, PropsFlag(ffBold, True), []);
+          end;
+          ln := El(pr, 'a:lnL');
+          if ln = nil then ln := El(pr, 'a:lnT');
+          if (ln <> nil) and (El(ln, 'a:solidFill') <> nil) then
+          begin
+            c := ReadColor(El(ln, 'a:solidFill'));
+            if c.Has then
+            begin
+              cell.HasLine := True; cell.LineColor := c.RGB; cell.LineSlot := c.Slot;
+              cell.LineWidth := Max(10, EmuTo100(AtInt(ln, 'w', 12700)));
+            end;
+          end
+          else if ln = nil then
+          begin
+            cell.HasLine := True; cell.LineColor := $808080; cell.LineSlot := -1; cell.LineWidth := 25;
+          end;
+          t.Cells.Add(cell);
+          Inc(i);
+        end;
+        tc := tc.NextSibling;
+      end;
+      while i < nc do
+      begin
+        cell := TSlideObject.Create(okText);
+        cell.Owner := t;
+        cell.HasGeom := True;
+        FDeck.PrepareFrame(cell, FCurMaster);
+        t.Cells.Add(cell);
+        Inc(i);
+      end;
+      Inc(nr);
+    end;
+    tr := tr.NextSibling;
+  end;
+  if (nr = 0) or (nc = 0) then begin t.Free; Exit; end;
+  t.Rows := nr;
+  t.Cols := nc;
+  if merged then Warn('Merged table cells are shown as separate cells.');
+  Warn('The look of a table style is approximated.');
+  if S <> nil then S.Objects.Add(t) else Decor.Add(t);
+end;
+
 procedure TImporter.ReadShapes(Tree: TDOMNode; S: TSlide; M: TMaster; Decor: TList; Dx, Dy: Int64; const Part: string);
 var
-  n, ph, tx, bp, sppr, fillN, lnN, blip, off, ext, choff, chext, grp: TDOMNode;
+  n, ph, tx, bp, sppr, fillN, lnN, blip, off, ext, choff, chext, grp, tbl: TDOMNode;
   o: TSlideObject;
   r: TRect100;
   phType, phIdx, rid, target, mime, prst, anc: string;
@@ -864,6 +987,7 @@ var
   txtStyle: TDOMNode;
   inset: Int64;
 begin
+  FCurMaster := M;
   n := Tree.FirstChild;
   while n <> nil do
   begin
@@ -884,7 +1008,11 @@ begin
       ReadShapes(n, S, M, Decor, gx, gy, Part);
     end
     else if n.NodeName = 'p:graphicFrame' then
-      Warn('Tables, charts and diagrams are not imported.')
+    begin
+      tbl := El(El(El(n, 'a:graphic'), 'a:graphicData'), 'a:tbl');
+      if tbl <> nil then ReadTable(n, tbl, S, Decor, Dx, Dy)
+      else Warn('Charts and diagrams are not imported.');
+    end
     else if n.NodeName = 'p:cxnSp' then
     begin
       sppr := El(n, 'p:spPr');
@@ -1322,6 +1450,7 @@ begin
     sparts.Free;
   end;
   FDeck.SyncStyles;
+  LayoutAllTables(FDeck);
 end;
 
 procedure LoadPptx(Deck: TDeck; const FileName: string; Report: TStrings);

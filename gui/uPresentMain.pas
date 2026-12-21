@@ -8,7 +8,7 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp, uPptxIn,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uShow;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uShow;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
@@ -18,7 +18,8 @@ type
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
-    cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow, cmPicture,
+    cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow, cmPicture, cmTable,
+    cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol,
     cmFront, cmBack, cmForward, cmBackward, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
@@ -383,6 +384,14 @@ begin
   Item('Shape Fill...', cmShapeFill);
   Item('Shape Outline...', cmShapeLine);
   FMenu.AddCheck('Shrink Text on Overflow', Ord(cmAutofit));
+  FMenu.AddMenu('Table', 'T');
+  Item('Row Above', cmRowAbove);
+  Item('Row Below', cmRowBelow);
+  Item('Column Left', cmColLeft);
+  Item('Column Right', cmColRight);
+  FMenu.AddSep;
+  Item('Delete Row', cmDelRow);
+  Item('Delete Column', cmDelCol);
   FMenu.AddMenu('Insert', 'I');
   Item('Text Box', cmTextBox);
   Item('Rectangle', cmRect);
@@ -391,6 +400,7 @@ begin
   Item('Triangle', cmTriangle);
   Item('Line', cmLine);
   Item('Arrow', cmArrow);
+  Item('Table...', cmTable);
   Item('Picture...', cmPicture);
   FMenu.AddSep;
   Item('Header and Footer...', cmHeaderFooter);
@@ -798,7 +808,7 @@ var
   sd: TSaveDialog;
   nd: TDeck;
   w: TStringList;
-  i, k: Integer;
+  i, j, k: Integer;
   m: TMaster;
   sheet: TStyleDefArray;
   renames: TStyleRenames;
@@ -987,6 +997,36 @@ begin
         UpdateAll;
       end;
     cmPicture: begin FCanvas.EndEdit; InsertPicture; end;
+    cmTable:
+      begin
+        FCanvas.EndEdit;
+        i := 3;
+        j := 3;
+        if TableDialog(Self, i, j) then
+        begin
+          ed.AddTable(i, j);
+          t.Modified := True;
+          UpdateAll;
+          FCanvas.BeginEdit(False);
+        end;
+      end;
+    cmRowAbove..cmDelCol:
+      begin
+        if FCanvas.CellRC(i, j) then
+        begin
+          FCanvas.EndEdit;
+          case Cmd of
+            cmRowAbove: ed.TableOp(toRowAbove, i, j);
+            cmRowBelow: ed.TableOp(toRowBelow, i, j);
+            cmColLeft: ed.TableOp(toColLeft, i, j);
+            cmColRight: ed.TableOp(toColRight, i, j);
+            cmDelRow: ed.TableOp(toDelRow, i, j);
+            cmDelCol: ed.TableOp(toDelCol, i, j);
+          end;
+          t.Modified := True;
+          UpdateAll;
+        end;
+      end;
     cmFront: begin ed.BringToFront; t.Modified := True; UpdateAll; end;
     cmBack: begin ed.SendToBack; t.Modified := True; UpdateAll; end;
     cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;

@@ -82,9 +82,13 @@ end;
 
 { an object, a background: what refers to the theme gets the colour of its slot }
 procedure Resolve(const T: TDeckTheme; O: TSlideObject);
+var
+  i: Integer;
 begin
   if (O.FillSlot >= 0) and (O.FillSlot <= 7) then O.FillColor := T.Colors[O.FillSlot];
   if (O.LineSlot >= 0) and (O.LineSlot <= 7) then O.LineColor := T.Colors[O.LineSlot];
+  if O.Cells <> nil then
+    for i := 0 to O.Cells.Count - 1 do Resolve(T, TSlideObject(O.Cells[i]));
 end;
 
 procedure ApplyTheme(Deck: TDeck; const NewTheme: TDeckTheme);
@@ -155,7 +159,8 @@ begin
   begin
     Deck.Slides[k].Notes.ApplyThemeColors(cols);
     for j := 0 to Deck.Slides[k].Objects.Count - 1 do
-      if TSlideObject(Deck.Slides[k].Objects[j]).Text <> nil then TSlideObject(Deck.Slides[k].Objects[j]).Text.ApplyThemeColors(cols);
+      for i := 0 to TSlideObject(Deck.Slides[k].Objects[j]).FrameCount - 1 do
+        TSlideObject(Deck.Slides[k].Objects[j]).FrameText(i).ApplyThemeColors(cols);
   end;
 end;
 

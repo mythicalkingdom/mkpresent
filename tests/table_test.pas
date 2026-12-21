@@ -1,0 +1,129 @@
+program table_test;
+{$mode objfpc}{$H+}
+{ tables: building, editing (rows and columns), layout, undo snapshots, ODP and PPTX round trips, PDF }
+uses SysUtils, Classes, uRich, uSlide, uSlideEdit, uTable, uOdp, uPptxOut, uPptxIn, uSlidePdf;
+
+var
+  fails: Integer = 0;
+
+procedure Check(c: Boolean; const msg: string);
+begin
+  if not c then begin Inc(fails); WriteLn('FAIL: ', msg); end;
+end;
+
+procedure SetCell(T: TSlideObject; R, C: Integer; const S: string);
+begin
+  T.CellAt(R, C).Text.SetPlainText(UnicodeString(S));
+end;
+
+function Find(S: TSlide): TSlideObject;
+var
+  i: Integer;
+begin
+  Result := nil;
+  for i := 0 to S.Objects.Count - 1 do
+    if TSlideObject(S.Objects[i]).Kind = okTable then Exit(TSlideObject(S.Objects[i]));
+end;
+
+var
+  d, d2, d3: TDeck;
+  s: TSlide;
+  t, t2: TSlideObject;
+  ed: TDeckEditor;
+  h0, i: Integer;
+  w: TStringList;
+begin
+  ForceDirectories('build/test');
+  d := TDeck.Create;
+  w := TStringList.Create;
+  try
+    s := d.AddSlide('Default', 'Title and Body');
+    t := AddTable(d, s, 3, 2, Rect100(2000, 4000, 20000, 3000));
+    Check((t.Rows = 3) and (t.Cols = 2) and (t.Cells.Count = 6), 'a table of 3 x 2');
+    Check(t.CellAt(0, 0).HasFill and (t.CellAt(1, 0).Geom.W > 0), 'header cells are filled');
+    Check(t.CellAt(1, 1).Geom.X = 2000 + t.ColW[0], 'cell places follow the columns');
+    Check(t.CellAt(2, 0).Geom.Y > t.CellAt(1, 0).Geom.Y, 'rows follow each other');
+    h0 := t.Geom.H;
+    SetCell(t, 1, 0, 'a long long long long long long long long long long long long long long long long long long long long text');
+    LayoutTable(d, t);
+    Check(t.Geom.H > h0, 'a row grows with its text');
+    SetCell(t, 0, 0, 'Name');
+    SetCell(t, 0, 1, 'Role');
+    SetCell(t, 2, 1, 'Teacher');
+
+    ed := TDeckEditor.Create(d);
+    try
+      ed.SlideIndex := 0;
+      ed.Selected := s.Objects.IndexOf(t);
+      ed.TableOp(toRowBelow, 1, 0);
+      Check(t.Rows = 4, 'row added');
+      Check(t.CellAt(2, 0).Text.IsEmpty, 'the new row is empty');
+      Check(t.CellAt(3, 1).Text.PlainText = 'Teacher', 'the rows below moved down');
+      ed.TableOp(toColRight, 0, 0);
+      Check((t.Cols = 3) and (t.Cells.Count = 12), 'column added');
+      Check(t.CellAt(0, 0).Text.PlainText = 'Name', 'the first column stayed');
+      Check(t.CellAt(0, 2).Text.PlainText = 'Role', 'the next column moved right');
+      ed.TableOp(toDelCol, 0, 1);
+      Check(t.Cols = 2, 'column deleted');
+      ed.TableOp(toDelRow, 2, 0);
+      Check(t.Rows = 3, 'row deleted');
+      ed.Undo;
+      Check(Find(d.Slides[0]).Rows = 4, 'undo restores the row ' + IntToStr(Find(d.Slides[0]).Rows));
+      ed.Undo;
+      ed.Undo;
+      ed.Undo;
+      Check((Find(d.Slides[0]).Rows = 3) and (Find(d.Slides[0]).Cols = 2), 'undo back to the start');
+      Check(Find(d.Slides[0]).CellAt(0, 0).Text.PlainText = 'Name', 'text survives undo');
+    finally
+      ed.Free;
+    end;
+    t := Find(d.Slides[0]);
+
+    { ODP }
+    SaveOdp(d, 'build/test/table.odp');
+    d2 := TDeck.Create;
+    try
+      LoadOdp(d2, 'build/test/table.odp', w);
+      t2 := Find(d2.Slides[0]);
+      Check(t2 <> nil, 'odp: the table is back');
+      if t2 <> nil then
+      begin
+        Check((t2.Rows = 3) and (t2.Cols = 2), 'odp: size');
+        Check(t2.CellAt(0, 1).Text.PlainText = 'Role', 'odp: text');
+        Check(t2.CellAt(0, 0).HasFill and (t2.CellAt(0, 0).FillSlot = 2), 'odp: header fill and its theme slot');
+        Check(t2.CellAt(1, 0).HasLine, 'odp: borders');
+        Check(Abs(t2.Geom.H - t.Geom.H) < 100, 'odp: height ' + IntToStr(t2.Geom.H) + ' / ' + IntToStr(t.Geom.H));
+      end;
+    finally
+      d2.Free;
+    end;
+
+    { PPTX out and in }
+    w.Clear;
+    SavePptx(d, 'build/test/table.pptx', w);
+    d3 := TDeck.Create;
+    try
+      w.Clear;
+      LoadPptx(d3, 'build/test/table.pptx', w);
+      t2 := Find(d3.Slides[0]);
+      Check(t2 <> nil, 'pptx: the table is back');
+      if t2 <> nil then
+      begin
+        Check((t2.Rows = 3) and (t2.Cols = 2), 'pptx: size');
+        Check(t2.CellAt(2, 1).Text.PlainText = 'Teacher', 'pptx: text');
+        Check(t2.CellAt(0, 0).HasFill, 'pptx: header fill');
+        Check(Abs(t2.ColW[0] - t.ColW[0]) < 50, 'pptx: column widths');
+      end;
+    finally
+      d3.Free;
+    end;
+
+    { PDF }
+    ExportDeckPdf(d, 'build/test/table.pdf');
+    Check(FileExists('build/test/table.pdf'), 'pdf written');
+  finally
+    w.Free;
+    d.Free;
+  end;
+  if fails = 0 then WriteLn('table_test: all passed') else begin WriteLn('table_test: ', fails, ' FAILED'); Halt(1); end;
+end.

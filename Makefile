@@ -34,6 +34,8 @@ test:
 	build/test/outline_test
 	$(FPC) -obuild/test/pptx_test tests/pptx_test.pas
 	build/test/pptx_test
+	$(FPC) -obuild/test/table_test tests/table_test.pas
+	build/test/table_test
 
 gui:
 	mkdir -p build

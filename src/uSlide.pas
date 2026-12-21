@@ -25,7 +25,7 @@ const
   DefaultFontName = 'Liberation Sans';
 
 type
-  TObjKind = (okText, okPicture, okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow);   { a line runs from the top left to the bottom right of its box }
+  TObjKind = (okText, okPicture, okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okTable);   { a line runs from the top left to the bottom right of its box }
 
 const
   ShapeKinds = [okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow];
@@ -80,7 +80,18 @@ type
     ImageMime: string;
     ImagePxW, ImagePxH: Integer;
     Alt: string;
+    { okTable: a grid of cells, each a text frame of its own (a TSlideObject of kind okText with Owner = the table) whose place on
+      the slide is kept up to date by uTable.LayoutTable. The table's Geom has the width and the top left; its height follows the
+      text. Fill, line and anchor of a cell are the cell's own. }
+    Owner: TSlideObject;                { a cell: its table }
+    Rows, Cols: Integer;
+    ColW: array of Integer;             { 1/100 mm, they add up to Geom.W }
+    RowMin: array of Integer;           { the least height of a row; a row grows with its text }
+    Cells: TObjectList;                 { row by row }
     constructor Create(AKind: TObjKind);
+    function CellAt(Row, Col: Integer): TSlideObject;
+    function FrameCount: Integer;       { how many text frames: 1, or the cells of a table, or 0 }
+    function FrameText(I: Integer): TRichDoc;
     destructor Destroy; override;
   end;
 
@@ -445,10 +456,31 @@ begin
   FillSlot := -1;
   LineSlot := -1;
   if AKind = okText then Text := TRichDoc.Create;
+  if AKind = okTable then Cells := TObjectList.Create(True);
+end;
+
+function TSlideObject.CellAt(Row, Col: Integer): TSlideObject;
+begin
+  Result := nil;
+  if (Cells = nil) or (Row < 0) or (Col < 0) or (Row >= Rows) or (Col >= Cols) then Exit;
+  Result := TSlideObject(Cells[Row * Cols + Col]);
+end;
+
+function TSlideObject.FrameCount: Integer;
+begin
+  if Kind = okTable then Result := Cells.Count
+  else if Text <> nil then Result := 1
+  else Result := 0;
+end;
+
+function TSlideObject.FrameText(I: Integer): TRichDoc;
+begin
+  if Kind = okTable then Result := TSlideObject(Cells[I]).Text else Result := Text;
 end;
 
 destructor TSlideObject.Destroy;
 begin
+  Cells.Free;
   Text.Free;
   inherited Destroy;
 end;
@@ -723,8 +755,12 @@ begin
 end;
 
 procedure TDeck.PrepareFrame(O: TSlideObject; M: TMaster);
+var
+  i: Integer;
 begin
-  PrepareDoc(O.Text, M);
+  if O.Kind = okTable then
+    for i := 0 to O.Cells.Count - 1 do PrepareDoc(TSlideObject(O.Cells[i]).Text, M)
+  else PrepareDoc(O.Text, M);
 end;
 
 procedure TDeck.SyncSlide(S: TSlide);
@@ -901,6 +937,16 @@ begin
   Result.ImagePxW := O.ImagePxW;
   Result.ImagePxH := O.ImagePxH;
   Result.Alt := O.Alt;
+  Result.Rows := O.Rows;
+  Result.Cols := O.Cols;
+  Result.ColW := Copy(O.ColW);
+  Result.RowMin := Copy(O.RowMin);
+  if O.Cells <> nil then
+    for i := 0 to O.Cells.Count - 1 do
+    begin
+      Result.Cells.Add(CloneObject(TSlideObject(O.Cells[i])));
+      TSlideObject(Result.Cells[i]).Owner := Result;
+    end;
   if O.Text <> nil then
   begin
     Result.Text.Free;
@@ -1014,7 +1060,7 @@ end;
 
 procedure TDeck.ApplyStyleSheet(const Sheet: TStyleDefArray; const Renames: TStyleRenames);
 var
-  i, j: Integer;
+  i, j, k: Integer;
   m: TMaster;
 begin
   Styles.ApplyStyleSheet(Sheet, Renames);
@@ -1022,7 +1068,8 @@ begin
   for i := 0 to SlideCount - 1 do
   begin
     for j := 0 to Slides[i].Objects.Count - 1 do
-      if TSlideObject(Slides[i].Objects[j]).Text <> nil then TSlideObject(Slides[i].Objects[j]).Text.ApplyStyleSheet(Sheet, Renames);
+      for k := 0 to TSlideObject(Slides[i].Objects[j]).FrameCount - 1 do
+        TSlideObject(Slides[i].Objects[j]).FrameText(k).ApplyStyleSheet(Sheet, Renames);
     Slides[i].Notes.ApplyStyleSheet(Sheet, Renames);
   end;
   for i := 0 to MasterCount - 1 do
@@ -1147,6 +1194,11 @@ begin
       begin
         o := TSlideObject(Slides[i].Objects[j]);
         if o.HasGeom then Scale(o.Geom);
+        if o.Kind = okTable then
+        begin
+          for k := 0 to High(o.ColW) do o.ColW[k] := Round(o.ColW[k] * sx);
+          for k := 0 to High(o.RowMin) do o.RowMin[k] := Round(o.RowMin[k] * sy);
+        end;
       end;
     for i := 0 to MasterCount - 1 do
       for k := 0 to Masters[i].Decor.Count - 1 do

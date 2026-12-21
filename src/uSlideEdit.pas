@@ -15,6 +15,7 @@ uses Classes, SysUtils, Contnrs, uSlide;
 
 type
   TAlignMode = (amLeft, amCenter, amRight, amTop, amMiddle, amBottom);
+  TTableOp = (toRowAbove, toRowBelow, toColLeft, toColRight, toDelRow, toDelCol);
 
   THandle = (hdNone, hdBody, hdNW, hdN, hdNE, hdE, hdSE, hdS, hdSW, hdW);
 
@@ -96,6 +97,9 @@ type
     procedure Forward;
     procedure Backward;
     function AddTextBox(const R: TRect100): TSlideObject;
+    function AddTable(ARows, ACols: Integer): TSlideObject;
+    { Row and Col: the cell the command is about }
+    procedure TableOp(Op: TTableOp; Row, Col: Integer);
     function AddShape(Kind: TObjKind; const R: TRect100): TSlideObject;
     { fill or outline of the selected shapes: a colour of the theme (Slot 0..7), or its own (Slot -1, Color), or none }
     procedure SetShapeColor(Fill: Boolean; Slot: Integer; Color: Cardinal; None: Boolean);
@@ -122,7 +126,7 @@ type
 
 implementation
 
-uses Math, uRich;
+uses Math, uRich, uTable;
 
 var
   ObjClip: TObjectList = nil;       { the copied objects, owned here }
@@ -150,6 +154,7 @@ end;
 
 procedure TDeckEditor.Changed;
 begin
+  if CurrentSlide <> nil then LayoutTables(FDeck, CurrentSlide);
   if Assigned(FOnChange) then FOnChange(Self);
 end;
 
@@ -606,7 +611,7 @@ end;
 
 procedure TDeckEditor.DragTo(const NewUnion: TRect100);
 var
-  k: Integer;
+  k, j: Integer;
   o: TSlideObject;
   r: TRect100;
   u: TRect100;
@@ -623,6 +628,8 @@ begin
       r.W := Max(1, Round(FDragStarts[k].W * NewUnion.W / u.W));
       r.H := Max(1, Round(FDragStarts[k].H * NewUnion.H / u.H));
     end;
+    if (o.Kind = okTable) and (o.Geom.H > 0) and (r.H <> o.Geom.H) then
+      for j := 0 to High(o.RowMin) do o.RowMin[j] := Max(500, Round(o.RowMin[j] * r.H / o.Geom.H));
     o.HasGeom := True;
     o.Geom := r;
   end;
@@ -868,6 +875,35 @@ begin
   Push;
   Result := FDeck.AddText(CurrentSlide, R, 'Normal');
   SetSel(CurrentSlide.Objects.Count - 1);
+  Changed;
+end;
+
+function TDeckEditor.AddTable(ARows, ACols: Integer): TSlideObject;
+var
+  w: Integer;
+begin
+  Push;
+  w := FDeck.Width * 3 div 4;
+  Result := uTable.AddTable(FDeck, CurrentSlide, ARows, ACols, Rect100((FDeck.Width - w) div 2, FDeck.Height div 4, w, 800 * ARows));
+  SetSel(CurrentSlide.Objects.Count - 1);
+  Changed;
+end;
+
+procedure TDeckEditor.TableOp(Op: TTableOp; Row, Col: Integer);
+var
+  t: TSlideObject;
+begin
+  t := SelectedObject;
+  if (t = nil) or (t.Kind <> okTable) then Exit;
+  Push;
+  case Op of
+    toRowAbove: InsertRow(FDeck, CurrentSlide, t, Row);
+    toRowBelow: InsertRow(FDeck, CurrentSlide, t, Row + 1);
+    toColLeft: InsertColumn(FDeck, CurrentSlide, t, Col);
+    toColRight: InsertColumn(FDeck, CurrentSlide, t, Col + 1);
+    toDelRow: DeleteRow(t, Row);
+    toDelCol: DeleteColumn(t, Col);
+  end;
   Changed;
 end;
 

@@ -80,6 +80,7 @@ type
     function FillXml(O: TSlideObject): string;
     function LineXml(O: TSlideObject): string;
     function XfrmXml(const R: TRect100): string;
+    function CellXml(C: TSlideObject; M: TMaster): string;
     function ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObject; InMaster: Boolean): string;
     function PhXml(M: TMaster; LayoutIdx: Integer; const Kind: string; Index: Integer): string;
     function BgXml(RGB: Cardinal; Slot: Integer): string;
@@ -634,10 +635,30 @@ begin
   Result := Result + '/>';
 end;
 
+function TPptx.CellXml(C: TSlideObject; M: TMaster): string;
+  function Edge(const Tag: string): string;
+  begin
+    if C.HasLine then
+      Result := '<a:' + Tag + ' w="' + IntToStr(Max(1, Emu(C.LineWidth))) + '">' + ColorXml(C.LineColor, C.LineSlot) + '</a:' + Tag + '>'
+    else Result := '<a:' + Tag + ' w="0"><a:noFill/></a:' + Tag + '>';
+  end;
+begin
+  MeasureGeom(C.Text, Mm100ToTwips(Max(C.Geom.W - 2 * C.Inset, 100)));
+  FSpace := 1.0;
+  Result := '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>' + ParasXml(C.Text, M) + '</a:txBody><a:tcPr marL="' + IntToStr(Emu(C.Inset)) +
+    '" marR="' + IntToStr(Emu(C.Inset)) + '" marT="' + IntToStr(Emu(C.Inset)) + '" marB="' + IntToStr(Emu(C.Inset)) + '" anchor="' +
+    IfThen(C.Anchor = vaMiddle, 'ctr', IfThen(C.Anchor = vaBottom, 'b', 't')) + '">' + Edge('lnL') + Edge('lnR') + Edge('lnT') + Edge('lnB');
+  if C.HasFill then Result := Result + ColorXml(C.FillColor, C.FillSlot) else Result := Result + '<a:noFill/>';
+  Result := Result + '</a:tcPr></a:tc>';
+  SetLength(FGeom, 0);
+  FGeomPara := -1;
+end;
+
 function TPptx.ObjectXml(S: TSlide; M: TMaster; LayoutIdx: Integer; O: TSlideObject; InMaster: Boolean): string;
 var
   r: TRect100;
   id, nm, rid, media, ptag: string;
+  ri, ci: Integer;
   sc: Double;
   isPh, hasPos: Boolean;
 begin
@@ -660,6 +681,23 @@ begin
           '<p:spPr>' + XfrmXml(r) + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
         if O.HasLine then Result := Result + LineXml(O);
         Result := Result + '</p:spPr></p:pic>';
+      end;
+    okTable:
+      begin
+        Result := '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvGraphicFramePr>' +
+          '<a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="' + IntToStr(Emu(r.X)) +
+          '" y="' + IntToStr(Emu(r.Y)) + '"/><a:ext cx="' + IntToStr(Emu(Max(r.W, 1))) + '" cy="' + IntToStr(Emu(Max(r.H, 1))) +
+          '"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid>';
+        for ci := 0 to O.Cols - 1 do Result := Result + '<a:gridCol w="' + IntToStr(Emu(O.ColW[ci])) + '"/>';
+        Result := Result + '</a:tblGrid>';
+        for ri := 0 to O.Rows - 1 do
+        begin
+          Result := Result + '<a:tr h="' + IntToStr(Emu(O.CellAt(ri, 0).Geom.H)) + '">';
+          for ci := 0 to O.Cols - 1 do
+            Result := Result + CellXml(O.CellAt(ri, ci), M);
+          Result := Result + '</a:tr>';
+        end;
+        Result := Result + '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>';
       end;
     okLine, okArrow:
       begin

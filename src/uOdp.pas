@@ -25,7 +25,7 @@ procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil)
 
 implementation
 
-uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt;
+uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable;
 
 const
   MIME = 'application/vnd.oasis.opendocument.presentation';
@@ -409,6 +409,8 @@ type
     procedure Warn(const msg: string);
     function Slot(Doc: TRichDoc): Integer;
     function GraphicStyle(O: TSlideObject): string;
+    function TableStyle(const Family, Key, Props: string): string;
+    function CellStyle(C: TSlideObject): string;
     function PicName(O: TSlideObject): string;
     function Geometry(const R: TRect100): string;
     function ObjectXml(S: TSlide; O: TSlideObject; InMaster: Boolean): string;
@@ -453,6 +455,31 @@ begin
   GrXml.Add(x);
 end;
 
+{ an automatic style of a table's column, row or cell, one per distinct Key }
+function TSaver.TableStyle(const Family, Key, Props: string): string;
+var
+  k: Integer;
+begin
+  k := GrNames.IndexOf(Family + '|' + Key);
+  if k >= 0 then Exit(GrNames.ValueFromIndex[k]);
+  Result := 'mkpt' + IntToStr(GrNames.Count + 1);
+  GrNames.Add(Family + '|' + Key + '=' + Result);
+  GrXml.Add('<style:style style:name="' + Result + '" style:family="' + Family + '">' + Props + '</style:style>');
+end;
+
+function TSaver.CellStyle(C: TSlideObject): string;
+var
+  x: string;
+begin
+  x := '<style:table-cell-properties style:vertical-align="' + AnchorStr(C.Anchor) + '" fo:padding="' + Mm(C.Inset) + '"';
+  if C.HasFill then x := x + ' fo:background-color="' + ColorStr(C.FillColor) + '" mkp:fillslot="' + IntToStr(C.FillSlot) + '"'
+  else x := x + ' fo:background-color="transparent"';
+  if C.HasLine then x := x + ' fo:border="' + Mm(C.LineWidth) + ' solid ' + ColorStr(C.LineColor) + '" mkp:lineslot="' + IntToStr(C.LineSlot) + '"'
+  else x := x + ' fo:border="none"';
+  x := x + '/>';
+  Result := TableStyle('table-cell', x, x);
+end;
+
 function TSaver.PicName(O: TSlideObject): string;
 var
   k: Integer;
@@ -471,7 +498,7 @@ function TSaver.ObjectXml(S: TSlide; O: TSlideObject; InMaster: Boolean): string
 var
   r: TRect100;
   layer, cls, x: string;
-  n: Integer;
+  n, k, j: Integer;
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   if InMaster then layer := 'backgroundobjects' else layer := 'layout';
@@ -490,6 +517,23 @@ begin
         if O.Autofit then Result := Result + ' mkp:autofit="1"';
         n := Slot(O.Text);
         Result := Result + '><draw:text-box>@@SLOT' + IntToStr(n) + '@@</draw:text-box></draw:frame>';
+      end;
+    okTable:
+      begin
+        Result := '<draw:frame' + x + Geometry(r) + '><table:table>';
+        for k := 0 to O.Cols - 1 do
+          Result := Result + '<table:table-column table:style-name="' +
+            TableStyle('table-column', IntToStr(O.ColW[k]), '<style:table-column-properties style:column-width="' + Mm(O.ColW[k]) + '"/>') + '"/>';
+        for k := 0 to O.Rows - 1 do
+        begin
+          Result := Result + '<table:table-row table:style-name="' +
+            TableStyle('table-row', IntToStr(O.RowMin[k]), '<style:table-row-properties style:min-row-height="' + Mm(O.RowMin[k]) + '"/>') + '">';
+          for j := 0 to O.Cols - 1 do
+            Result := Result + '<table:table-cell table:style-name="' + CellStyle(O.CellAt(k, j)) + '" office:value-type="string">@@SLOT' +
+              IntToStr(Slot(O.CellAt(k, j).Text)) + '@@</table:table-cell>';
+          Result := Result + '</table:table-row>';
+        end;
+        Result := Result + '</table:table></draw:frame>';
       end;
     okPicture:
       Result := '<draw:frame' + x + Geometry(r) + '><draw:image xlink:href="' + PicName(O) +
@@ -811,6 +855,7 @@ type
     procedure IndexStyles(root: TDOMNode);
     function Props(const StyleName, Tag: string): TDOMElement;
     procedure ReadObject(el: TDOMNode; Slide: TSlide; Decor: TList; Master: TMaster);
+    procedure ReadTable(Frame: TDOMNode; Slide: TSlide; Decor: TList);
     function AddRef(O: TSlideObject; Notes: TRichDoc; Frame: TDOMNode): Integer;
   end;
 
@@ -854,13 +899,16 @@ begin
     if nm = '' then Exit;
     k := -1;
     fi := 0;
-    while (k < 0) and (fi <= 2) do
+    while (k < 0) and (fi <= 5) do
     begin
       case fi of
         0: fam := 'graphic';
         1: fam := 'drawing-page';
+        2: fam := 'presentation';
+        3: fam := 'table-cell';
+        4: fam := 'table-column';
       else
-        fam := 'presentation';
+        fam := 'table-row';
       end;
       k := Styles.IndexOf(fam + '/' + nm);
       Inc(fi);
@@ -910,6 +958,135 @@ begin
   tb := ChildEl(Frame, 'draw:text-box');
   Refs[n].Text := InnerStr(tb);
   Result := n;
+end;
+
+procedure TLoader.ReadTable(Frame: TDOMNode; Slide: TSlide; Decor: TList);
+var
+  tbl, n, rowN, cellN: TDOMNode;
+  t, cell: TSlideObject;
+  gp: TDOMElement;
+  widths, rowmins: array of Integer;
+  cells: TList;
+  nrow, ncol, v, rep, i, k: Integer;
+  r: TRect100;
+  c: Cardinal;
+  b: string;
+  parts: TStringList;
+begin
+  tbl := ChildEl(Frame, 'table:table');
+  r := Rect100(0, 0, 0, 0);
+  if ParseMm100(Attr(Frame, 'svg:x'), v) then r.X := v;
+  if ParseMm100(Attr(Frame, 'svg:y'), v) then r.Y := v;
+  if ParseMm100(Attr(Frame, 'svg:width'), v) then r.W := v;
+  if ParseMm100(Attr(Frame, 'svg:height'), v) then r.H := v;
+  widths := nil;
+  rowmins := nil;
+  cells := TList.Create;
+  nrow := 0;
+  try
+    n := tbl.FirstChild;
+    while n <> nil do
+    begin
+      if TagOf(n) = 'table:table-column' then
+      begin
+        gp := Props(Attr(n, 'table:style-name'), 'style:table-column-properties');
+        v := 1000;
+        if gp <> nil then ParseMm100(Attr(gp, 'style:column-width'), v);
+        rep := StrToIntDef(Attr(n, 'table:number-columns-repeated'), 1);
+        for i := 1 to Min(rep, 64) do
+        begin
+          SetLength(widths, Length(widths) + 1);
+          widths[High(widths)] := v;
+        end;
+      end
+      else if TagOf(n) = 'table:table-row' then
+      begin
+        gp := Props(Attr(n, 'table:style-name'), 'style:table-row-properties');
+        v := 900;
+        if gp <> nil then
+          if not ParseMm100(Attr(gp, 'style:min-row-height'), v) then ParseMm100(Attr(gp, 'style:row-height'), v);
+        SetLength(rowmins, Length(rowmins) + 1);
+        rowmins[High(rowmins)] := v;
+        Inc(nrow);
+        cellN := n.FirstChild;
+        while cellN <> nil do
+        begin
+          if (TagOf(cellN) = 'table:table-cell') or (TagOf(cellN) = 'table:covered-table-cell') then
+          begin
+            cell := TSlideObject.Create(okText);
+            cell.HasGeom := True;
+            cell.Anchor := vaMiddle;
+            cell.Inset := 150;
+            gp := Props(Attr(cellN, 'table:style-name'), 'style:table-cell-properties');
+            if gp <> nil then
+            begin
+              cell.Anchor := ParseAnchor(Attr(gp, 'style:vertical-align'));
+              if ParseMm100(Attr(gp, 'fo:padding'), v) then cell.Inset := v;
+              if ParseColor(Attr(gp, 'fo:background-color'), c) then
+              begin
+                cell.HasFill := True;
+                cell.FillColor := c;
+                cell.FillSlot := StrToIntDef(Attr(gp, 'mkp:fillslot'), -1);
+              end;
+              b := Attr(gp, 'fo:border');
+              if (b <> '') and (b <> 'none') then
+              begin
+                parts := TStringList.Create;
+                try
+                  parts.Delimiter := ' ';
+                  parts.StrictDelimiter := True;
+                  parts.DelimitedText := b;
+                  if parts.Count >= 3 then
+                  begin
+                    cell.HasLine := True;
+                    if ParseMm100(parts[0], v) then cell.LineWidth := v;
+                    if ParseColor(parts[2], c) then cell.LineColor := c;
+                    cell.LineSlot := StrToIntDef(Attr(gp, 'mkp:lineslot'), -1);
+                  end;
+                finally
+                  parts.Free;
+                end;
+              end;
+            end;
+            cells.Add(cell);
+            { the cell's text is dealt out with the other frames }
+            k := Length(Refs);
+            SetLength(Refs, k + 1);
+            Refs[k].O := cell;
+            Refs[k].Notes := nil;
+            Refs[k].Text := InnerStr(cellN);
+          end;
+          cellN := cellN.NextSibling;
+        end;
+      end;
+      n := n.NextSibling;
+    end;
+    ncol := Length(widths);
+    if (nrow = 0) or (ncol = 0) or (cells.Count <> nrow * ncol) then
+    begin
+      Warn('A table that is not a plain grid was left out');
+      for i := 0 to cells.Count - 1 do TSlideObject(cells[i]).Free;
+      { its Refs stay, pointing at freed cells: mark them empty }
+      for i := 0 to High(Refs) do
+        if (Refs[i].O <> nil) and (cells.IndexOf(Refs[i].O) >= 0) then begin Refs[i].O := nil; Refs[i].Notes := nil; Refs[i].Text := ''; end;
+      Exit;
+    end;
+    t := TSlideObject.Create(okTable);
+    t.HasGeom := True;
+    t.Geom := r;
+    t.Rows := nrow;
+    t.Cols := ncol;
+    t.ColW := widths;
+    t.RowMin := rowmins;
+    for i := 0 to cells.Count - 1 do
+    begin
+      TSlideObject(cells[i]).Owner := t;
+      t.Cells.Add(TObject(cells[i]));
+    end;
+    if Slide <> nil then Slide.Objects.Add(t) else Decor.Add(t);
+  finally
+    cells.Free;
+  end;
 end;
 
 procedure TLoader.ReadObject(el: TDOMNode; Slide: TSlide; Decor: TList; Master: TMaster);
@@ -978,6 +1155,10 @@ begin
       o.Geom := r;
       if Slide <> nil then Slide.Objects.Add(o) else Decor.Add(o);
       AddRef(o, nil, el);
+    end
+    else if ChildEl(el, 'table:table') <> nil then
+    begin
+      ReadTable(el, Slide, Decor);
     end
     else if ChildEl(el, 'draw:image') <> nil then
     begin
@@ -1383,6 +1564,7 @@ begin
       if ld.Refs[i].O <> nil then ld.Refs[i].O.Text.ReplaceAll(slotParas[i])
       else ld.Refs[i].Notes.ReplaceAll(slotParas[i]);
     end;
+    LayoutAllTables(Deck);
   finally
     mc.Free; mf.Free; ms2.Free; mmime.Free;
     z.Free;

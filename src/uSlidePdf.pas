@@ -257,11 +257,30 @@ end;
 procedure TSlideWriter.Obj(Deck: TDeck; S: TSlide; O: TSlideObject);
 var
   r: TRect100;
+  cell: TSlideObject;
+  i: Integer;
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   case O.Kind of
     okText: Frame(O, r, Deck);
     okPicture: Pic(O, r);
+    okTable:
+      for i := 0 to O.Cells.Count - 1 do
+      begin
+        cell := TSlideObject(O.Cells[i]);
+        if cell.HasFill then
+        begin
+          FPage.SetColor(cell.FillColor and $FFFFFF, False);
+          FPage.DrawRect(Mm100ToPt(cell.Geom.X), Mm100ToPt(cell.Geom.Y + cell.Geom.H), Mm100ToPt(cell.Geom.W), Mm100ToPt(cell.Geom.H), 0, True, False);
+        end;
+        Frame(cell, cell.Geom, Deck);
+        if cell.HasLine then
+        begin
+          FPage.SetColor(cell.LineColor and $FFFFFF, True);
+          FPage.DrawRect(Mm100ToPt(cell.Geom.X), Mm100ToPt(cell.Geom.Y + cell.Geom.H), Mm100ToPt(cell.Geom.W), Mm100ToPt(cell.Geom.H),
+            Mm100ToPt(cell.LineWidth), False, True);
+        end;
+      end;
     okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow: Shape(O, r);
   end;
 end;

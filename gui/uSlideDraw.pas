@@ -35,6 +35,7 @@ implementation
 var
   Measure: TPdfMeasurer = nil;
   FontSet: TPdfFonts = nil;
+  SkipCell: TSlideObject = nil;     { the cell being edited: the editor draws its text }
   Pics: TStringList = nil;          { 'pointer:length' -> TBGRABitmap }
 
 function LayoutPxToUnits(Px: Integer): Integer;
@@ -208,6 +209,8 @@ var
   pic, sc: TBGRABitmap;
   rad, ang, hl: Double;
   pts: array of TPointF;
+  cell: TSlideObject;
+  i: Integer;
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   x1 := OX + Round(r.X * Scale);
@@ -215,6 +218,18 @@ begin
   x2 := OX + Round((r.X + r.W) * Scale);
   y2 := OY + Round((r.Y + r.H) * Scale);
   case O.Kind of
+    okTable:
+      for i := 0 to O.Cells.Count - 1 do
+      begin
+        cell := TSlideObject(O.Cells[i]);
+        x1 := OX + Round(cell.Geom.X * Scale);
+        y1 := OY + Round(cell.Geom.Y * Scale);
+        x2 := OX + Round((cell.Geom.X + cell.Geom.W) * Scale);
+        y2 := OY + Round((cell.Geom.Y + cell.Geom.H) * Scale);
+        if cell.HasFill then B.FillRect(x1, y1, x2, y2, Pix(cell.FillColor), dmDrawWithTransparency);
+        DrawObj(B, Deck, S, cell, OX, OY, Scale, cell = SkipCell);
+        if cell.HasLine then B.RectangleAntialias(x1, y1, x2, y2, Pix(cell.LineColor), Max(1, Round(cell.LineWidth * Scale)));
+      end;
     okText:
       if (not SkipText) and (O.Text <> nil) and not O.Text.IsEmpty then
       begin
@@ -296,6 +311,7 @@ var
   i: Integer;
 begin
   FieldSlide := S;
+  SkipCell := SkipText;
   m := Deck.FindMaster(S.Master);
   if S.HasBg then bg := S.Bg
   else if m <> nil then bg := m.Background
