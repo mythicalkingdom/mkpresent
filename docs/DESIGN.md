@@ -430,3 +430,7 @@ Clipboard: Paste takes a picture from the system clipboard (image/png or image/j
 ## Phase 7f: hyperlinks in slide text
 
 The text model (mkdoc `TRichDoc.SetLink`, run `Fmt.Link`, character style Hyperlink) already carried links, and ODP already saved them. Added: Format > Link... (Ctrl+K; same dialog as MKWrite, copied to `gui/uLinkDlg.pas`: text and address, Remove link), a click on a link in the slide show opens web and mail addresses (`LinkAtSlidePoint` lays the frame out and finds the character under the click), PPTX export (`a:hlinkClick` with an external relationship; links in masters/layouts are not exported) and import. Open: the dialog should move to mkgui when MKWrite next changes; links to a slide (`#3`) are not followed in the show or exported; PDF has no link annotations.
+
+## Phase 7g: formatting several frames at once
+
+With several text frames selected (and none being edited) the format commands (bold/italic/underline, size, font, colour, paragraph style, alignment) go to all of them, as one undo step. The toolbar shows the state of the first selected text frame. `TSlideCanvas.Targets` lists the frames a format goes to; `TDeckEditor.SelObject(k)` gives the k-th selected object. Shapes in the selection are skipped for text formats.

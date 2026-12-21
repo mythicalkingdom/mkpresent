@@ -53,6 +53,7 @@ type
     function CurrentSlide: TSlide;
     function SelectedObject: TSlideObject;           { the selected object when exactly one is selected }
     function SelCount: Integer;
+    function SelObject(K: Integer): TSlideObject;     { the K-th selected object (0 .. SelCount - 1) }
     function IsSel(i: Integer): Boolean;
     procedure ToggleSel(i: Integer);                 { shift+click }
     procedure SelectAll;
@@ -177,6 +178,13 @@ begin
   if (CurrentSlide = nil) or (v < 0) or (v >= CurrentSlide.Objects.Count) then v := -1;
   FSel := v;
   if v >= 0 then begin SetLength(FMulti, 1); FMulti[0] := v; end;
+end;
+
+function TDeckEditor.SelObject(K: Integer): TSlideObject;
+begin
+  Result := nil;
+  if (CurrentSlide <> nil) and (K >= 0) and (K < Length(FMulti)) and (FMulti[K] < CurrentSlide.Objects.Count) then
+    Result := TSlideObject(CurrentSlide.Objects[FMulti[K]]);
 end;
 
 function TDeckEditor.SelCount: Integer;

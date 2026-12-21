@@ -11,6 +11,8 @@ uses
   BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uRich, uLayout, uSlide, uSlideEdit, uSlideDraw, uTable, uImage;
 
 type
+  TObjArray = array of TSlideObject;
+
   TSlideCanvas = class(TBGRAVirtualScreen)
   private
     FEd: TDeckEditor;
@@ -82,6 +84,7 @@ type
     property OnSelection: TNotifyEvent read FOnSelection write FOnSelection;   { the selected object or slide changed }
     { formatting: what is selected in the frame, or all of the text when a frame is selected but not being edited }
     function TextTarget: TSlideObject;
+    function Targets: TObjArray;
     function ToggleFlag(F: TFontFlag): Boolean;
     function ApplyChar(const P: TCharProps; Drop: TCharFields = []): Boolean;
     function ApplyParaStyle(const StyleName: string): Boolean;
@@ -513,13 +516,44 @@ begin
 end;
 
 function TSlideCanvas.TextTarget: TSlideObject;
+var
+  k: Integer;
 begin
   Result := FEditObj;
   if (Result = nil) and (FEd <> nil) then
   begin
     Result := FEd.SelectedObject;
     if (Result <> nil) and (Result.Kind <> okText) then Result := nil;
+    { several selected: the first text frame stands for the others when the state is shown }
+    if (Result = nil) and (FEd.SelCount > 1) then
+      for k := 0 to FEd.SelCount - 1 do
+        if (FEd.SelObject(k) <> nil) and (FEd.SelObject(k).Kind = okText) and (FEd.SelObject(k).Owner = nil) then
+        begin
+          Result := FEd.SelObject(k);
+          Break;
+        end;
   end;
+end;
+
+{ the frames a format goes to: the one being edited, else every selected text frame }
+function TSlideCanvas.Targets: TObjArray;
+var
+  k: Integer;
+begin
+  SetLength(Result, 0);
+  if FEditObj <> nil then
+  begin
+    SetLength(Result, 1);
+    Result[0] := FEditObj;
+    Exit;
+  end;
+  if FEd = nil then Exit;
+  for k := 0 to FEd.SelCount - 1 do
+    if (FEd.SelObject(k) <> nil) and (FEd.SelObject(k).Kind = okText) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := FEd.SelObject(k);
+    end;
 end;
 
 { the range to format: the selection, or all the text when the frame is only selected; False when there is none }
@@ -540,16 +574,24 @@ end;
 
 function TSlideCanvas.ApplyChar(const P: TCharProps; Drop: TCharFields): Boolean;
 var
+  k: Integer;
   o: TSlideObject;
   a, b: TDocPos;
 begin
   Result := False;
   o := TextTarget;
   if o = nil then Exit;
-  if FEditObj <> nil then OrderedSel(a, b) else a := DocPos(0, 0);
-  if not RangeOf(Self, o, FEditObj <> nil, HasSel, a, b, a, b) then Exit;
-  if FEditObj = nil then FEd.Push;
-  o.Text.ApplyChar(a, b, P, Drop);
+  if FEditObj <> nil then
+  begin
+    OrderedSel(a, b);
+    if not RangeOf(Self, o, True, HasSel, a, b, a, b) then Exit;
+    o.Text.ApplyChar(a, b, P, Drop);
+  end
+  else
+  begin
+    FEd.Push;
+    for k := 0 to High(Targets) do Targets[k].Text.ApplyChar(DocPos(0, 0), Targets[k].Text.DocEnd, P, Drop);
+  end;
   FFlValid := False;
   Notify;
   DiscardBitmap;
@@ -574,6 +616,7 @@ end;
 
 function TSlideCanvas.ApplyParaStyle(const StyleName: string): Boolean;
 var
+  k: Integer;
   o: TSlideObject;
   a, b: TDocPos;
 begin
@@ -587,10 +630,11 @@ begin
   else
   begin
     FEd.Push;
+    for k := 0 to High(Targets) do Targets[k].Text.SetParaStyle(0, Targets[k].Text.ParaCount - 1, StyleName);
     a := DocPos(0, 0);
-    b := o.Text.DocEnd;
+    b := a;
   end;
-  o.Text.SetParaStyle(a.Para, b.Para, StyleName);
+  if FEditObj <> nil then o.Text.SetParaStyle(a.Para, b.Para, StyleName);
   FFlValid := False;
   Notify;
   DiscardBitmap;
@@ -599,15 +643,23 @@ end;
 
 function TSlideCanvas.ApplyAlign(A: TParaAlign): Boolean;
 var
+  k: Integer;
   o: TSlideObject;
   p1, p2: TDocPos;
 begin
   Result := False;
   o := TextTarget;
   if o = nil then Exit;
-  if FEditObj <> nil then OrderedSel(p1, p2)
-  else begin FEd.Push; p1 := DocPos(0, 0); p2 := o.Text.DocEnd; end;
-  o.Text.ApplyPara(p1.Para, p2.Para, ParaAlign(A));
+  if FEditObj <> nil then
+  begin
+    OrderedSel(p1, p2);
+    o.Text.ApplyPara(p1.Para, p2.Para, ParaAlign(A));
+  end
+  else
+  begin
+    FEd.Push;
+    for k := 0 to High(Targets) do Targets[k].Text.ApplyPara(0, Targets[k].Text.ParaCount - 1, ParaAlign(A));
+  end;
   FFlValid := False;
   Notify;
   DiscardBitmap;
