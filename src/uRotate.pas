@@ -1,7 +1,7 @@
 unit uRotate;
 {$mode objfpc}{$H+}
 { Rotation of shapes and pictures: the box of an object (Geom) stays as it was drawn, Rotation turns it around its centre, in
-  degrees, clockwise. Lines and arrows have their two ends instead; text frames, tables and media are not rotated. }
+  degrees, clockwise. Lines and arrows have their two ends instead; placeholders, tables and media are not rotated (a text box is). }
 
 interface
 
@@ -19,7 +19,7 @@ implementation
 
 function Rotatable(O: TSlideObject): Boolean;
 begin
-  Result := (O.Kind = okPicture) or ((O.Kind in ShapeKinds) and not (O.Kind in [okLine, okArrow]));
+  Result := (O.Kind = okPicture) or ((O.Kind = okText) and (O.Placeholder = '')) or ((O.Kind in ShapeKinds) and not (O.Kind in [okLine, okArrow]));
 end;
 
 procedure RotatePoint(Cx, Cy, Deg, X, Y: Double; out RX, RY: Double);

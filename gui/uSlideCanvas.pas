@@ -29,6 +29,7 @@ type
     FMarqX, FMarqY, FMarqX2, FMarqY2: Integer;
     { editing the text of a frame }
     FEditObj: TSlideObject;
+    FEditRot: Integer;               { the rotation of the text box being edited, put back at the end }
     FClickX, FClickY: Integer;          { where the mouse last went down, on the slide: picks the cell of a table }
     FCaret, FAnchor: TDocPos;
     FGoalX: Integer;
@@ -981,6 +982,9 @@ begin
   EndEdit;
   FEd.Push;                       { the whole editing of a frame can be undone as one step }
   FEditObj := o;
+  { a turned text box is shown upright while its text is edited, and turned again when the editing ends }
+  FEditRot := o.Rotation;
+  o.Rotation := 0;
   o.Text.OnChange := @DocChanged;
   FFlValid := False;
   FCaret := o.Text.DocEnd;
@@ -996,6 +1000,7 @@ procedure TSlideCanvas.EndEdit;
 begin
   if FEditObj = nil then Exit;
   FEditObj.Text.OnChange := nil;
+  FEditObj.Rotation := FEditRot;
   FEditObj := nil;
   FTimer.Enabled := False;
   FFlValid := False;

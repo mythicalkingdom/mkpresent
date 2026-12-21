@@ -530,7 +530,7 @@ begin
   case O.Kind of
     okText:
       begin
-        Result := '<draw:frame' + x + Geometry(r);
+        Result := '<draw:frame' + x + GeometryRot(r, O);
         cls := ClassOf(O.Placeholder);
         if cls <> '' then Result := Result + ' presentation:class="' + cls + '"';
         if O.Placeholder <> '' then
@@ -1240,12 +1240,14 @@ begin
       if HasAttr(el, 'mkp:ph') then
       begin
         o.Placeholder := Attr(el, 'mkp:ph');
+        o.Rotation := 0;
         o.PhIndex := StrToIntDef(Attr(el, 'mkp:phindex'), 0);
         o.HasGeom := Attr(el, 'mkp:geom') = 'own';
       end
       else if KindOfClass(cls) <> '' then
       begin
         o.Placeholder := KindOfClass(cls);
+        o.Rotation := 0;
         o.HasGeom := True;
       end
       else o.HasGeom := True;

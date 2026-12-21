@@ -1190,6 +1190,7 @@ begin
       begin
         o := TSlideObject.Create(okText);
         o.HasGeom := True; o.Geom := r;
+        if not isPh then o.Rotation := NormAngle(Round(AtInt(El(El(n, 'p:spPr'), 'a:xfrm'), 'rot', 0) / 60000));
         FDeck.PrepareFrame(o, M);
         o.Inset := DefaultInset;
         bp := El(tx, 'a:bodyPr');

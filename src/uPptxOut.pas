@@ -831,7 +831,7 @@ begin
         if isPh then Result := Result + '<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>' + PhXml(M, LayoutIdx, O.Placeholder, O.PhIndex) + '</p:nvPr>'
         else Result := Result + '<p:cNvSpPr txBox="1"/><p:nvPr/>';
         Result := Result + '</p:nvSpPr><p:spPr>';
-        if hasPos then Result := Result + XfrmXml(r);
+        if hasPos then Result := Result + XfrmXml(r, O.Rotation);
         if not isPh then Result := Result + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
         if O.HasFill or not isPh then Result := Result + FillXml(O);
         if O.HasLine then Result := Result + LineXml(O);

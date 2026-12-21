@@ -44,6 +44,8 @@ test:
 	build/test/shape_test
 	$(FPC) -obuild/test/rotate_test tests/rotate_test.pas
 	build/test/rotate_test
+	$(FPC) -obuild/test/rotate_text_test tests/rotate_text_test.pas
+	build/test/rotate_text_test
 	$(FPC) -obuild/test/group_test tests/group_test.pas
 	build/test/group_test
 

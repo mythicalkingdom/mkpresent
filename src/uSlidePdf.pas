@@ -34,11 +34,15 @@ type
     FPdf: TPDFDocument;
     FFonts: TPdfFonts;
     FMeas: TPdfMeasurer;
+    FRot: Integer;                    { the text box being drawn is turned by this much (degrees clockwise) about (FCx, FCy), in pixels }
+    FCx, FCy: Double;
     FScale: Double;              { autofit of the frame being drawn }
     FPage: TPDFPage;
     FImgCache: TStringList;           { object -> PDF picture number }
     FPageOf: array of Integer;        { slide number in the deck -> page of the file, -1 = not in the file }
     FPageH: Double;                   { height of the slide page in points }
+    procedure Turn(X, Y: Double; out PX, PY: Single);
+    procedure TurnRect(X0, Y0, X1, Y1: Double; Fill, Stroke: Boolean; LW: Double);
     function PdfImage(O: TSlideObject): Integer;
     function FontIndex(const a: TCharAttrs): Integer;
     procedure Lines(const Arr: TLineArray; ox, oy: Integer);
@@ -117,25 +121,57 @@ begin
   FImgCache.AddObject(key, TObject(PtrInt(Result)));
 end;
 
+{ a point of the text (pixels) as a point of the page (points), turned with its text box }
+procedure TSlideWriter.Turn(X, Y: Double; out PX, PY: Single);
+var
+  rx, ry: Double;
+begin
+  if FRot <> 0 then RotatePoint(FCx, FCy, FRot, X, Y, rx, ry) else begin rx := X; ry := Y; end;
+  PX := rx * PxToPt;
+  PY := ry * PxToPt;
+end;
+
+{ a rectangle given by its corners (pixels), as a path: filled or stroked, turned like the text }
+procedure TSlideWriter.TurnRect(X0, Y0, X1, Y1: Double; Fill, Stroke: Boolean; LW: Double);
+var
+  p: array[0..3] of TPDFCoord;
+begin
+  Turn(X0, Y0, p[0].X, p[0].Y);
+  Turn(X1, Y0, p[1].X, p[1].Y);
+  Turn(X1, Y1, p[2].X, p[2].Y);
+  Turn(X0, Y1, p[3].X, p[3].Y);
+  FPage.ResetPath;
+  FPage.MoveTo(p[0].X, p[0].Y);
+  FPage.DrawPolyLine([p[0], p[1], p[2], p[3]], LW);
+  FPage.ClosePath;
+  if Fill and Stroke then FPage.FillStrokePath else if Fill then FPage.FillStrokePath else FPage.StrokePath;
+end;
+
 procedure TSlideWriter.Lines(const Arr: TLineArray; ox, oy: Integer);
 var
   n2: Integer;
   i, n: Integer;
   s: TSeg;
+  tx, ty, tx2, ty2: Single;
 begin
   for i := 0 to High(Arr) do
   begin
     if Arr[i].Shade <> 0 then
     begin
       FPage.SetColor(Arr[i].Shade and $FFFFFF, False);
-      FPage.DrawRect((ox + Arr[i].BdL) * PxToPt, (oy + Arr[i].Y + Arr[i].H) * PxToPt, (Arr[i].BdR - Arr[i].BdL) * PxToPt,
-        Arr[i].H * PxToPt, 0, True, False);
+      FPage.SetColor(Arr[i].Shade and $FFFFFF, True);
+      if FRot <> 0 then
+        TurnRect(ox + Arr[i].BdL, oy + Arr[i].Y, ox + Arr[i].BdR, oy + Arr[i].Y + Arr[i].H, True, False, 0)
+      else
+        FPage.DrawRect((ox + Arr[i].BdL) * PxToPt, (oy + Arr[i].Y + Arr[i].H) * PxToPt, (Arr[i].BdR - Arr[i].BdL) * PxToPt,
+          Arr[i].H * PxToPt, 0, True, False);
     end;
     if Arr[i].Marker <> '' then
     begin
       FPage.SetFont(FontIndex(Arr[i].MarkerAttrs), PdfPoints(ScaledAttrs(Arr[i].MarkerAttrs, FScale)));
       FPage.SetColor(Arr[i].MarkerAttrs.Color and $FFFFFF, False);
-      FPage.WriteText((ox + Arr[i].MarkerX) * PxToPt, (oy + Arr[i].Y + Arr[i].Asc) * PxToPt, UTF8Encode(Arr[i].Marker));
+      Turn(ox + Arr[i].MarkerX, oy + Arr[i].Y + Arr[i].Asc, tx, ty);
+      FPage.WriteText(tx, ty, UTF8Encode(Arr[i].Marker), -FRot);
     end;
     for n := 0 to High(Arr[i].Segs) do
     begin
@@ -145,23 +181,24 @@ begin
       begin
         FPage.SetFont(FontIndex(s.Attrs), PdfPoints(ScaledAttrs(s.Attrs, FScale)));
         FPage.SetColor(s.Attrs.Color and $FFFFFF, False);
-        FPage.WriteText((ox + Arr[i].X0 + s.X + s.LeaderX) * PxToPt, (oy + Arr[i].Y + Arr[i].Asc) * PxToPt,
-          UTF8Encode(s.Leader), 0, False, False);
+        Turn(ox + Arr[i].X0 + s.X + s.LeaderX, oy + Arr[i].Y + Arr[i].Asc, tx, ty);
+        FPage.WriteText(tx, ty, UTF8Encode(s.Leader), -FRot, False, False);
         Continue;
       end;
       if (s.Text = '') or s.IsTab then Continue;
       if (s.Attrs.Highlight <> 0) and (s.W > 0) then
       begin
         FPage.SetColor(s.Attrs.Highlight and $FFFFFF, True);
-        FPage.DrawLine((ox + Arr[i].X0 + s.X) * PxToPt, (oy + Arr[i].Y + Arr[i].H / 2) * PxToPt,
-          (ox + Arr[i].X0 + s.X + s.W) * PxToPt, (oy + Arr[i].Y + Arr[i].H / 2) * PxToPt, Arr[i].H * PxToPt);
+        Turn(ox + Arr[i].X0 + s.X, oy + Arr[i].Y + Arr[i].H / 2, tx, ty);
+        Turn(ox + Arr[i].X0 + s.X + s.W, oy + Arr[i].Y + Arr[i].H / 2, tx2, ty2);
+        FPage.DrawLine(tx, ty, tx2, ty2, Arr[i].H * PxToPt);
       end;
       FPage.SetFont(FontIndex(s.Attrs), PdfPoints(ScaledAttrs(s.Attrs, FScale)));
       FPage.SetColor(s.Attrs.Color and $FFFFFF, False);
-      FPage.WriteText((ox + Arr[i].X0 + s.X) * PxToPt, (oy + Arr[i].Y + Arr[i].Asc - s.Attrs.Rise) * PxToPt,
-        UTF8Encode(s.Text), 0, ffUnderline in s.Attrs.Flags, ffStrike in s.Attrs.Flags);
+      Turn(ox + Arr[i].X0 + s.X, oy + Arr[i].Y + Arr[i].Asc - s.Attrs.Rise, tx, ty);
+      FPage.WriteText(tx, ty, UTF8Encode(s.Text), -FRot, ffUnderline in s.Attrs.Flags, ffStrike in s.Attrs.Flags);
       { a clickable area over the text of a link: web and mail addresses, and a jump to a slide (#N) }
-      if (s.Link <> '') and (s.W > 0) then
+      if (s.Link <> '') and (s.W > 0) and (FRot = 0) then
       begin
         if s.Link[1] = '#' then
         begin
@@ -361,17 +398,27 @@ begin
   case O.Kind of
     okText:
       begin
-        if O.HasFill then
-        begin
-          FPage.SetColor(O.FillColor and $FFFFFF, False);
-          FPage.DrawRect(Mm100ToPt(r.X), Mm100ToPt(r.Y + r.H), Mm100ToPt(r.W), Mm100ToPt(r.H), 0, True, False);
+        FRot := O.Rotation;
+        FCx := Mm100ToPx(r.X) + Mm100ToPx(r.W) / 2;
+        FCy := Mm100ToPx(r.Y) + Mm100ToPx(r.H) / 2;
+        try
+          if O.HasFill then
+          begin
+            FPage.SetColor(O.FillColor and $FFFFFF, False);
+            FPage.SetColor(O.FillColor and $FFFFFF, True);       { the path is filled and stroked: a fill alone is stroked in its own colour }
+            if FRot <> 0 then TurnRect(Mm100ToPx(r.X), Mm100ToPx(r.Y), Mm100ToPx(r.X + r.W), Mm100ToPx(r.Y + r.H), True, False, 0)
+            else FPage.DrawRect(Mm100ToPt(r.X), Mm100ToPt(r.Y + r.H), Mm100ToPt(r.W), Mm100ToPt(r.H), 0, True, False);
+          end;
+          if O.HasLine then
+          begin
+            FPage.SetColor(O.LineColor and $FFFFFF, True);
+            if FRot <> 0 then TurnRect(Mm100ToPx(r.X), Mm100ToPx(r.Y), Mm100ToPx(r.X + r.W), Mm100ToPx(r.Y + r.H), False, True, Mm100ToPt(O.LineWidth))
+            else FPage.DrawRect(Mm100ToPt(r.X), Mm100ToPt(r.Y + r.H), Mm100ToPt(r.W), Mm100ToPt(r.H), Mm100ToPt(O.LineWidth), False, True);
+          end;
+          Frame(O, r, Deck);
+        finally
+          FRot := 0;
         end;
-        if O.HasLine then
-        begin
-          FPage.SetColor(O.LineColor and $FFFFFF, True);
-          FPage.DrawRect(Mm100ToPt(r.X), Mm100ToPt(r.Y + r.H), Mm100ToPt(r.W), Mm100ToPt(r.H), Mm100ToPt(O.LineWidth), False, True);
-        end;
-        Frame(O, r, Deck);
       end;
     okPicture: Pic(O, r);
     okMedia:

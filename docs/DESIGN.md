@@ -462,3 +462,7 @@ Link text in a slide PDF is a clickable area: web and mail addresses open the ad
 ## Phase 7n: PPTX transitions checked in PowerPoint
 
 `vmshare/render-pptx.ps1` now also logs each slide's transition as PowerPoint reads it (EntryEffect, speed, advance time). A deck with every kind and direction was exported: fade, dissolve, push, wipe and cover in all four directions, fast speed, advance times 1-3 s. PowerPoint reads all of them as the intended effect (fade smoothly, dissolve, push/wipe/cover with the direction of movement matching "from the left" = moving right) and keeps speed and advance-after times. Nothing to change in the exporter.
+
+## Phase 7o: rotating text boxes
+
+A text box that is not a placeholder turns like a shape (`Rotatable`): handle, Arrange > Rotate, drag, Shift snaps 15°. ODP: `draw:transform` on the frame (placeholders ignore a rotation read from a file); PPTX: `a:xfrm rot`; GUI: drawn upright on a transparent bitmap and turned, like a shape. While its text is edited the box is shown upright (the caret and mouse positions stay simple) and is turned again when editing ends. PDF: the text is written with the turn about the box centre (`Turn`, `TurnRect` in uSlidePdf), also the fill, outline, paragraph shading, highlights and bullets; link areas are left out of a turned box. Checked against LibreOffice (ODP) and PowerPoint (PPTX): same position and angle. Groups, tables and placeholders do not turn. In the slide show a link in a turned box is not clickable at the turned place (the click is not turned back).
