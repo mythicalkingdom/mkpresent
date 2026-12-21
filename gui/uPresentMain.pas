@@ -58,6 +58,8 @@ type
     FTabBar: TFlatTabs;
     FStatus: TFlatStatus;
     FSorter: TSlideSorter;
+    FCtxList: TFlatList;
+    FCtxItems: TStringList;
     FCanvas: TSlideCanvas;
     FSplit: TSplitter;
     FLayoutBox: TFlatCombo;
@@ -103,6 +105,8 @@ type
     procedure SorterSelect(Sender: TObject);
     procedure SorterMoved(Sender: TObject);
     procedure SorterSection(Sender: TObject);
+    procedure SorterContext(Sender: TObject);
+    procedure SorterPick(Sender: TObject);
     procedure SectionCommand(Cmd: TCmd);
     procedure LayoutPicked(Sender: TObject);
     procedure EdChanged(Sender: TObject);
@@ -199,6 +203,10 @@ begin
   FSorter.OnSelect := @SorterSelect;
   FSorter.OnMoved := @SorterMoved;
   FSorter.OnSection := @SorterSection;
+  FSorter.OnContext := @SorterContext;
+  FCtxList := TFlatList.Create(Self);
+  FCtxList.OnPick := @SorterPick;
+  FCtxItems := TStringList.Create;
   FSplit := TSplitter.Create(Self);
   FSplit.Parent := Self;
   FSplit.Align := alLeft;
@@ -1477,6 +1485,28 @@ begin
   FCanvas.Refresh;
   UpdateStatus;
   CanvasSelection(nil);
+end;
+
+{ the menu of a right click on a slide: the same commands as the Slide menu }
+procedure TMainForm.SorterContext(Sender: TObject);
+const
+  Cmds: array[0..8] of TCmd = (cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown, cmSecAdd, cmTransition, cmShowCurrent);
+  Caps: array[0..8] of string = ('New Slide', 'Duplicate Slide', 'Delete Slide', 'Hide / Show Slide', 'Move Slide Up', 'Move Slide Down',
+    'Add Section Here...', 'Transition...', 'Play From This Slide');
+var
+  i: Integer;
+begin
+  FCanvas.EndEdit;
+  CloseFlatPopups;
+  FCtxItems.Clear;
+  for i := 0 to High(Cmds) do FCtxItems.AddObject(Caps[i], TObject(PtrInt(Ord(Cmds[i]))));
+  FCtxList.Popup(Self, Mouse.CursorPos, S_(210), FCtxItems, -1);
+end;
+
+procedure TMainForm.SorterPick(Sender: TObject);
+begin
+  if (FCtxList.Picked >= 0) and (FCtxList.Picked < FCtxItems.Count) then
+    Run(TCmd(PtrInt(FCtxItems.Objects[FCtxList.Picked])));
 end;
 
 procedure TMainForm.SorterSection(Sender: TObject);

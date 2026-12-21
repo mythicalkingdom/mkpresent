@@ -20,6 +20,7 @@ type
     FOnSelect: TNotifyEvent;
     FOnMoved: TNotifyEvent;
     FOnSection: TNotifyEvent;       { a double click on the name of a section }
+    FOnContext: TNotifyEvent;       { a right click on a slide: it is the current one by then }
     FCache: TList;                  { TBGRABitmap per slide, nil = redraw }
     procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
     procedure DoDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -48,6 +49,7 @@ type
     property OnSelect: TNotifyEvent read FOnSelect write FOnSelect;
     property OnMoved: TNotifyEvent read FOnMoved write FOnMoved;
     property OnSection: TNotifyEvent read FOnSection write FOnSection;
+    property OnContext: TNotifyEvent read FOnContext write FOnContext;
   end;
 
 implementation
@@ -265,9 +267,22 @@ procedure TSlideSorter.DoDown(Sender: TObject; Button: TMouseButton; Shift: TShi
 var
   i: Integer;
 begin
-  if (FEd = nil) or (Button <> mbLeft) then Exit;
+  if (FEd = nil) or not (Button in [mbLeft, mbRight]) then Exit;
   i := IndexAt(Y);
   if i < 0 then Exit;
+  if Button = mbRight then
+  begin
+    { select it, then ask for the menu }
+    FDownIdx := -1;
+    if i <> FEd.SlideIndex then
+    begin
+      FEd.SlideIndex := i;
+      if Assigned(FOnSelect) then FOnSelect(Self);
+    end;
+    DiscardBitmap;
+    if Assigned(FOnContext) then FOnContext(Self);
+    Exit;
+  end;
   FDownIdx := i;
   FDownY := Y;
   FDragging := False;
