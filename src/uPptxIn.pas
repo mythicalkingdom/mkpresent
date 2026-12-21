@@ -1108,6 +1108,17 @@ begin
       prst := At(El(sppr, 'a:prstGeom'), 'prst');
       fillN := El(sppr, 'a:solidFill');
       lnN := El(sppr, 'a:ln');
+      { a place takes fill and outline from its layout and master when it has none of its own }
+      if isPh and (fillN = nil) and (El(sppr, 'a:noFill') = nil) then
+      begin
+        fillN := El(El(lp, 'p:spPr'), 'a:solidFill');
+        if (fillN = nil) and (El(El(lp, 'p:spPr'), 'a:noFill') = nil) then fillN := El(El(mp, 'p:spPr'), 'a:solidFill');
+      end;
+      if isPh and (lnN = nil) then
+      begin
+        lnN := El(El(lp, 'p:spPr'), 'a:ln');
+        if lnN = nil then lnN := El(El(mp, 'p:spPr'), 'a:ln');
+      end;
       fill := fillN <> nil;
       if (not isPh) and (not hasText) and (not fill) and ((lnN = nil) or (El(lnN, 'a:solidFill') = nil)) then
       begin

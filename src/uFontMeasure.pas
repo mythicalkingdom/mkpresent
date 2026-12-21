@@ -86,6 +86,21 @@ begin
   EnsureFontCache;
   Result := gTTFontCache.Find(Name, Bold, Italic);
   if Result = nil then Result := gTTFontCache.Find(Name, False, False);
+  { the metric-compatible free fonts of the common Microsoft ones, so imported decks lay out as they did }
+  if Result = nil then
+  begin
+    fam := '';
+    if SameText(Name, 'Calibri') then fam := 'Carlito'
+    else if SameText(Name, 'Cambria') then fam := 'Caladea'
+    else if SameText(Name, 'Arial') then fam := 'Liberation Sans'
+    else if SameText(Name, 'Times New Roman') then fam := 'Liberation Serif'
+    else if SameText(Name, 'Courier New') then fam := 'Liberation Mono';
+    if fam <> '' then
+    begin
+      Result := gTTFontCache.Find(fam, Bold, Italic);
+      if Result = nil then Result := gTTFontCache.Find(fam, False, False);
+    end;
+  end;
   i := 0;
   while (Result = nil) and (i <= High(Fallbacks)) do
   begin

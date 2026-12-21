@@ -266,7 +266,20 @@ var
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   case O.Kind of
-    okText: Frame(O, r, Deck);
+    okText:
+      begin
+        if O.HasFill then
+        begin
+          FPage.SetColor(O.FillColor and $FFFFFF, False);
+          FPage.DrawRect(Mm100ToPt(r.X), Mm100ToPt(r.Y + r.H), Mm100ToPt(r.W), Mm100ToPt(r.H), 0, True, False);
+        end;
+        if O.HasLine then
+        begin
+          FPage.SetColor(O.LineColor and $FFFFFF, True);
+          FPage.DrawRect(Mm100ToPt(r.X), Mm100ToPt(r.Y + r.H), Mm100ToPt(r.W), Mm100ToPt(r.H), Mm100ToPt(O.LineWidth), False, True);
+        end;
+        Frame(O, r, Deck);
+      end;
     okPicture: Pic(O, r);
     okMedia:
       begin

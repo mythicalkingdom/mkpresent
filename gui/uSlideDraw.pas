@@ -254,13 +254,21 @@ begin
         if cell.HasLine then B.RectangleAntialias(x1, y1, x2, y2, Pix(cell.LineColor), Max(1, Round(cell.LineWidth * Scale)));
       end;
     okText:
-      if (not SkipText) and (O.Text <> nil) and not O.Text.IsEmpty then
       begin
-        fl := LayoutFrame(Deck, S, O);
-        try
-          DrawFrameLines(B, fl, OX, OY, Scale);
-        finally
-          FreeFrameLayout(fl);
+        { a frame's own fill and outline (cells of a table draw theirs themselves) }
+        if O.Owner = nil then
+        begin
+          if O.HasFill then B.FillRect(x1, y1, x2, y2, Pix(O.FillColor), dmDrawWithTransparency);
+          if O.HasLine then B.RectangleAntialias(x1, y1, x2, y2, Pix(O.LineColor), Max(1, Round(O.LineWidth * Scale)));
+        end;
+        if (not SkipText) and (O.Text <> nil) and not O.Text.IsEmpty then
+        begin
+          fl := LayoutFrame(Deck, S, O);
+          try
+            DrawFrameLines(B, fl, OX, OY, Scale);
+          finally
+            FreeFrameLayout(fl);
+          end;
         end;
       end;
     okPicture:

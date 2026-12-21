@@ -416,3 +416,5 @@ ODP: `draw:plugin` + the file in the package; PPTX: a picture with `a:videoFile`
 (poster PNG made here), read back too. Opens in real PowerPoint without repair; python-pptx sees a movie.
 Lines and arrows can be flipped (`FlipH`/`FlipV`, Arrange > Flip Line...); ODP x1/y1/x2/y2, PPTX `flipH/flipV` read and written.
 Not done: playing inside the show window, trimming, a poster taken from the video, rotation.
+
+Import fixes (after phase 7d): placeholders take a fill and outline from their layout or master when they have none; text frames with a fill or outline of their own are drawn with them in the editor, the show and the PDF.
