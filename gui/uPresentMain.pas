@@ -1127,7 +1127,7 @@ begin
       else ShowMessage('Select a video or sound first.');
     cmAnim:
       if not ed.SelectionAnimatable then
-        ShowMessage('Select an object that is not in a group first (a group is animated by its objects one at a time).')
+        ShowMessage('Select one whole group, or objects that are not in a group (a part of a group cannot be animated alone).')
       else
       begin
         ans := ed.SelectedAnims;
@@ -1144,7 +1144,7 @@ begin
                 if TSlideObject(cobj[ci]).Uid = ans[ac].Trigger then ptrig[ac] := ci + 1;
           end;
           if AnimationDialog(Self, ans, apos, ptrig, cand, ed.AnimCount, (ed.SelectedObject <> nil) and (ed.SelectedObject.Kind = okText) and
-            (ed.SelectedObject.Text <> nil), ed.SelCount = 1) then
+            (ed.SelectedObject.Text <> nil), (ed.SelCount = 1) or ed.SelectionIsGroup) then
           begin
             for ac := Low(TAnimClass) to High(TAnimClass) do
               if ptrig[ac] > 0 then ans[ac].Trigger := ed.EnsureUid(TSlideObject(cobj[ptrig[ac] - 1])) else ans[ac].Trigger := 0;

@@ -521,4 +521,6 @@ Also found and fixed on the way: pictures with transparency (rotated pictures, g
 
 **Preview.** Arrange > Preview Animation and Slide Show > Preview Animation of This Slide run the show on the current slide only (`RunSlideShow(..., OnlySlide)`), ending after the last step or on Esc; it is a full-screen show of that one slide, not a small window.
 
-Not done: animation of grouped objects, the presenter view showing the animation state, arc/curve path presets and editing a path on the slide, triggers that replay, ODP animations in LibreOffice.
+**Groups.** A whole group (selected as one: all its objects, nothing else) can be animated: the effect is kept on the group's first object with `TAnim.Grp` = the group number, and acts on every object that has that number in its group chain (`GroupMemberIdx`, `ObjInGroup`); a part of a group still cannot. PPTX: the effect targets the `p:grpSp` id (`FGrpIds`), import maps a group shape id to its first object and group number (`FShapeGrp`); ODP: a last field of `mkp:anim`. In the show the layer holds all members and the effect works on their joint box; no text builds for a group. Checked in PowerPoint (target 'Group 1', wipe from the top) and on screen.
+
+Not done: the presenter view showing the animation state, arc/curve path presets and editing a path on the slide, triggers that replay, ODP animations in LibreOffice.

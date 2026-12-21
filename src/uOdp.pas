@@ -558,7 +558,7 @@ begin
         if Result <> '' then Result := Result + ';';
         Result := Result + ClassName_(c) + ',' + EffectName(Effect) + ',' + IntToStr(Dir) + ',' + StartName(Start) + ',' + IntToStr(DurMs) + ',' +
           IntToStr(DelayMs) + ',' + IntToStr(Order) + ',' + IntToStr(Ord(ByPara)) + ',' + IntToStr(Dist) + ',' + IntToStr(Split) + ',' +
-          IntToStr(SplitPct) + ',' + IntToStr(Trigger) + ',' + IfThen(Path <> '', StringReplace(Path, ' ', '_', [rfReplaceAll]), '-');
+          IntToStr(SplitPct) + ',' + IntToStr(Trigger) + ',' + IfThen(Path <> '', StringReplace(Path, ' ', '_', [rfReplaceAll]), '-') + ',' + IntToStr(Grp);
       end;
 end;
 
@@ -599,6 +599,7 @@ begin
           Trigger := StrToIntDef(f[11], 0);
           if f[12] <> '-' then Path := StringReplace(f[12], '_', ' ', [rfReplaceAll]);
         end;
+        if f.Count >= 14 then Grp := StrToIntDef(f[13], 0);
       end;
     end;
   finally

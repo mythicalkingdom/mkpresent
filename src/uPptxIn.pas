@@ -84,6 +84,7 @@ type
     FSlideParts: TStringList;   { the slide parts in deck order, for links that jump to a slide }
     FGroupSeq: Integer;
     FShapeIds: TStringList;     { shape id -> object, of the slide being read }
+    FShapeGrp: TStringList;     { shape id of a group -> its group number }
     FMasterNames, FLayoutNames: TStringList;
     procedure Warn(const Msg: string);
     function Doc(const Name: string): TXMLDocument;
@@ -248,6 +249,7 @@ begin
   FMasterNames.Free;
   FLayoutNames.Free;
   FShapeIds.Free;
+  FShapeGrp.Free;
   inherited Destroy;
 end;
 
@@ -1154,6 +1156,12 @@ begin
       begin
         Inc(FGroupSeq);
         for gk := gcount to S.Objects.Count - 1 do GroupAppend(TSlideObject(S.Objects[gk]), FGroupSeq);
+        { an animation may be about the group: its first object stands for it }
+        if (FShapeIds <> nil) and (At(El(El(n, 'p:nvGrpSpPr'), 'p:cNvPr'), 'id') <> '') then
+        begin
+          FShapeIds.AddObject(At(El(El(n, 'p:nvGrpSpPr'), 'p:cNvPr'), 'id'), TSlideObject(S.Objects[gcount]));
+          FShapeGrp.Values[At(El(El(n, 'p:nvGrpSpPr'), 'p:cNvPr'), 'id')] := IntToStr(FGroupSeq);
+        end;
       end;
     end
     else if n.NodeName = 'p:graphicFrame' then
@@ -1560,8 +1568,10 @@ var
     if (a.DurMs = 0) and (a.Effect <> aeAppear) then a.DurMs := DefaultAnimMs;
     if a.Effect = aeAppear then a.DurMs := DefaultAnimMs;
     a.Trigger := curTrig;
+    a.Grp := StrToIntDef(FShapeGrp.Values[sid], 0);
+    if a.Grp <> 0 then begin a.ByPara := False; a.Split := 0; end;
     if curTrig = 0 then begin Inc(order); a.Order := order; end;
-    a.ByPara := (para >= 0) and (o.Kind = okText) and (ac = acEntrance) and (curTrig = 0);
+    a.ByPara := (para >= 0) and (o.Kind = okText) and (ac = acEntrance) and (curTrig = 0) and (a.Grp = 0);
     o.Anims[ac] := a;
   end;
 
@@ -1630,7 +1640,7 @@ begin
     seen.Free;
   end;
   if lost > 0 then Warn('Emphasis effects other than spin and grow/shrink are not imported.');
-  if other > 0 then Warn('Some animations are replaced by a fade, and only one animation per object is kept; an animation of a group is not imported.');
+  if other > 0 then Warn('Some animations are replaced by a fade, and only one animation of each kind per object is kept.');
 end;
 
 
@@ -1808,6 +1818,8 @@ begin
   tree := El(El(root, 'p:cSld'), 'p:spTree');
   FreeAndNil(FShapeIds);
   FShapeIds := TStringList.Create;
+  FreeAndNil(FShapeGrp);
+  FShapeGrp := TStringList.Create;
   if tree <> nil then ReadShapes(tree, sl, m, nil, 0, 0, Name);
   ReadTiming(root, sl);
   for i := 0 to sl.Objects.Count - 1 do

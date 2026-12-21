@@ -75,6 +75,7 @@ type
     SplitPct: Integer;                  { the next word or letter starts after this per cent of the duration }
     Dist: Integer;                      { motion path line and circle: its size in per cent of the slide }
     Path: string;                       { motion path custom: "M 0 0 L 0.2 0.1 C ... E", fractions of the slide size, relative to where the object is }
+    Grp: Integer;                       { 0: the object; else the group of this number (it is the group that has the effect, kept on one of its objects) }
     Trigger: Integer;                   { 0: part of the slide's order; else it plays when the object with this Uid is clicked in the show }
   end;
 

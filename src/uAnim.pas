@@ -25,6 +25,7 @@ type
     Units: Integer;              { how many words or letters there are to come }
     Dist: Integer;
     Path: string;
+    Grp: Integer;                { 0: the object is the target; else all objects of the group with this number }
     Trig: Integer;               { 0: in the order of the slide; else the Uid of the object whose click starts it }
   end;
   TAnimItems = array of TAnimItem;
@@ -53,6 +54,9 @@ function EffectFits(C: TAnimClass; E: TAnimEffect): Boolean;
 function TriggerEntries(S: TSlide): TAnimRefs;
 { the Uids that trigger something on the slide }
 function TriggerUids(S: TSlide): TIntArray;
+{ the places (in the slide's list) of the objects that belong to the group G, in z-order }
+function GroupMemberIdx(S: TSlide; G: Integer): TIntArray;
+function ObjInGroup(O: TSlideObject; G: Integer): Boolean;
 { words and letters of a text (or of one paragraph, Para >= 0) }
 function CountUnits(O: TSlideObject; Para, Split: Integer): Integer;
 { motion paths: the text of the path of a motion effect, and where the object is at T (0..1) of it, as fractions of the slide size }
@@ -204,6 +208,30 @@ begin
       Result[High(Result)] := t;
     end;
   end;
+end;
+
+function ObjInGroup(O: TSlideObject; G: Integer): Boolean;
+var
+  ch: TGroupChain;
+  k: Integer;
+begin
+  Result := False;
+  if G = 0 then Exit;
+  ch := GroupChain(O);
+  for k := 0 to High(ch) do if ch[k] = G then Exit(True);
+end;
+
+function GroupMemberIdx(S: TSlide; G: Integer): TIntArray;
+var
+  i: Integer;
+begin
+  Result := nil;
+  for i := 0 to S.Objects.Count - 1 do
+    if ObjInGroup(TSlideObject(S.Objects[i]), G) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := i;
+    end;
 end;
 
 function CountUnits(O: TSlideObject; Para, Split: Integer): Integer;
@@ -466,6 +494,9 @@ var
     It.Dist := a.Dist;
     It.Path := MotionPathText(a);
     It.Trig := a.Trigger;
+    It.Grp := a.Grp;
+    if (It.Grp <> 0) and (Length(GroupMemberIdx(S, It.Grp)) < 2) then It.Grp := 0;
+    if It.Grp <> 0 then begin It.Split := 0; It.Units := 0; It.DurMs := It.UnitMs; end;
   end;
 
   procedure Add(AObj: TSlideObject; ACls: TAnimClass; APara: Integer; AStart: TAnimStart);
@@ -516,7 +547,7 @@ begin
   for i := 0 to High(e) do
   begin
     o := e[i].Obj;
-    if (e[i].Cls = acEntrance) and o.Anims[acEntrance].ByPara and (o.Kind = okText) and (o.Text <> nil) and (o.Text.ParaCount > 1) then
+    if (e[i].Cls = acEntrance) and o.Anims[acEntrance].ByPara and (o.Anims[acEntrance].Grp = 0) and (o.Kind = okText) and (o.Text <> nil) and (o.Text.ParaCount > 1) then
     begin
       np := o.Text.ParaCount;
       for p := 0 to np - 1 do

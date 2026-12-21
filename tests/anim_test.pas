@@ -17,7 +17,8 @@ var
 begin
   Result := nil;
   for i := 0 to S.Objects.Count - 1 do
-    if N = 'G' then begin if TSlideObject(S.Objects[i]).Anims[acEntrance].Trigger <> 0 then Result := TSlideObject(S.Objects[i]); end
+    if N = 'H' then begin if TSlideObject(S.Objects[i]).Anims[acEntrance].Grp <> 0 then Result := TSlideObject(S.Objects[i]); end
+    else if N = 'G' then begin if TSlideObject(S.Objects[i]).Anims[acEntrance].Trigger <> 0 then Result := TSlideObject(S.Objects[i]); end
     else if N = 'D' then begin if TSlideObject(S.Objects[i]).Anims[acEntrance].Split = 1 then Result := TSlideObject(S.Objects[i]); end
     else if N = 'F' then begin if TSlideObject(S.Objects[i]).Anims[acPath].Effect <> aeNone then Result := TSlideObject(S.Objects[i]); end
     else if TSlideObject(S.Objects[i]).Anims[acEntrance].Order = Pos(N, 'ABCE') then Result := TSlideObject(S.Objects[i]);
@@ -26,7 +27,7 @@ end;
 procedure Same(D: TDeck; const What: string);
 var
   s: TSlide;
-  a, b, c, e, dd, f, g: TSlideObject;
+  a, b, c, e, dd, f, g, h: TSlideObject;
 begin
   s := D.Slides[0];
   a := Find(s, 'A'); b := Find(s, 'B'); c := Find(s, 'C'); e := Find(s, 'E');
@@ -40,13 +41,20 @@ begin
   Check((b.Anims[acEmphasis].Effect = aeSpin) and (b.Anims[acEmphasis].DurMs = 1000) and (b.Anims[acEmphasis].Start = asWith), What + ': B spins with previous');
   Check((e.Anims[acEmphasis].Effect = aeGrow) and (e.Anims[acExit].Effect = aeZoom), What + ': E grows, then zooms out');
   dd := Find(s, 'D'); f := Find(s, 'F'); g := Find(s, 'G');
-  Check((dd <> nil) and (f <> nil) and (g <> nil), What + ': D, F and G found');
+  Check((dd <> nil) and (f <> nil) and (g <> nil), What + ': D, F and G found ' + BoolToStr(dd <> nil) + BoolToStr(f <> nil) + BoolToStr(g <> nil));
   if (dd <> nil) and (f <> nil) and (g <> nil) then
   begin
     Check((dd.Anims[acEntrance].Split = 1) and (dd.Anims[acEntrance].SplitPct = 20) and (dd.Anims[acExit].Split = 2), What + ': D by word 20 %, exits by letter');
     Check((f.Anims[acPath].Effect = aeLine) and (f.Anims[acPath].Dir = 2) and (f.Anims[acPath].Dist = 30), What + ': F line to the right, 30 %');
     Check((f.Anims[acEmphasis].Effect = aeNone) and (g.Anims[acEntrance].Effect = aeFade), What + ': G fades');
     Check((g.Anims[acEntrance].Trigger <> 0) and (g.Anims[acEntrance].Trigger = find(s, 'B').Uid), What + ': G starts when B is clicked');
+  end;
+  h := Find(s, 'H');
+  Check(h <> nil, What + ': the animation of a group is kept');
+  if h <> nil then
+  begin
+    Check(Length(GroupMemberIdx(s, h.Anims[acEntrance].Grp)) = 2, What + ': the group has its two objects');
+    Check((h.Anims[acEntrance].Effect = aeWipe) and (h.Anims[acEntrance].Dir = 1), What + ': the group wipes in from the top');
   end;
   Check((a.Anims[acEntrance].Order < b.Anims[acEntrance].Order) and (b.Anims[acEntrance].Order < c.Anims[acEntrance].Order) and (c.Anims[acEntrance].Order < e.Anims[acEntrance].Order), What + ': order');
 end;
@@ -93,15 +101,22 @@ begin
     Check(Abs(Length(MotionPathText(o.Anims[acPath])) - 20) < 8, 'the path text: ' + MotionPathText(o.Anims[acPath]));
     o := d.AddShape(s, okRect, Rect100(12000, 9000, 1500, 1500)); o.Name := 'G';
     o.HasFill := True; o.FillColor := $A0A0FF; o.FillSlot := -1;
-    Find(s, 'B').Uid := 1;
     o.Anims[acEntrance].Effect := aeFade; o.Anims[acEntrance].DurMs := 500; o.Anims[acEntrance].Trigger := 1;
+    o := d.AddShape(s, okRect, Rect100(16000, 9000, 1200, 1200)); o.Name := 'H1';
+    o.HasFill := True; o.FillColor := $FF8080; o.FillSlot := -1;
+    o.Group := 1;
+    o.Anims[acEntrance].Effect := aeWipe; o.Anims[acEntrance].Dir := 1; o.Anims[acEntrance].DurMs := 500; o.Anims[acEntrance].Order := 14; o.Anims[acEntrance].Grp := 1;
+    o := d.AddShape(s, okEllipse, Rect100(17500, 9000, 1200, 1200)); o.Name := 'H2';
+    o.HasFill := True; o.FillColor := $80FF80; o.FillSlot := -1;
+    o.Group := 1;
+    Find(s, 'B').Uid := 1;
     Check(Find(s, 'C').Text.ParaCount = 3, 'C has 3 paragraphs: ' + IntToStr(Find(s, 'C').Text.ParaCount));
     items := BuildTimeline(s, gc);
     { A, B (click 1); C para 0 (click 2), C para 1 (click 3), C para 2 (click 4); E after (click 4);
       then A out (click 5) with B spinning (with it), E grows (click 6) and zooms out after it }
-    Check(Length(items) = 15, 'fifteen effects, got ' + IntToStr(Length(items)));
-    Check(gc = 11, 'eleven groups, got ' + IntToStr(gc));
-    if Length(items) = 15 then
+    Check(Length(items) = 16, 'sixteen effects, got ' + IntToStr(Length(items)));
+    Check(gc = 12, 'twelve groups, got ' + IntToStr(gc));
+    if Length(items) = 16 then
     begin
       Check((items[0].Group = 1) and (items[1].Group = 1) and (items[1].StartMs = 0), 'B starts with A');
       Check((items[2].Group = 2) and (items[2].Para = 0) and (items[3].Group = 3) and (items[4].Group = 4), 'one click for each paragraph');

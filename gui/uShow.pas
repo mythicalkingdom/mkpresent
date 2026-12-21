@@ -76,6 +76,7 @@ type
     function AnimGateFn(O: TSlideObject; out Lo, Hi: Integer): Boolean;
     function AnimOffsetFn(O: TSlideObject; out Fx, Fy: Double): Boolean;
     function IsDone(I: Integer): Boolean;
+    function ItemCovers(I: Integer; O: TSlideObject): Boolean;
     function TriggerAt(X, Y, W, H: Integer): Integer;
     function TriggerStart(Uid: Integer): Boolean;
     procedure AnimFreeRun;
@@ -293,6 +294,12 @@ begin
   else Result := AnimItems[I].Group < AnimDone;
 end;
 
+{ does effect I act on the object (itself, or as a member of the group the effect is about) }
+function TShow.ItemCovers(I: Integer; O: TSlideObject): Boolean;
+begin
+  Result := (AnimItems[I].Obj = O) or ((AnimItems[I].Grp <> 0) and ObjInGroup(O, AnimItems[I].Grp));
+end;
+
 function TShow.AnimGateFn(O: TSlideObject; out Lo, Hi: Integer): Boolean;
 var
   i: Integer;
@@ -304,7 +311,7 @@ begin
   has := False;
   hasIn := False;
   for i := 0 to High(AnimItems) do
-    if AnimItems[i].Obj = O then
+    if ItemCovers(i, O) then
     begin
       has := True;
       if AnimItems[i].Cls = acEntrance then hasIn := True;
@@ -314,7 +321,7 @@ begin
   visible := not hasIn;
   if visible then h := MaxInt else h := -2;
   for i := 0 to High(AnimItems) do
-    if (AnimItems[i].Obj = O) and IsDone(i) then
+    if ItemCovers(i, O) and IsDone(i) then
       case AnimItems[i].Cls of
         acEntrance:
           begin
@@ -337,7 +344,7 @@ begin
   Fy := 0;
   Result := False;
   for i := 0 to High(AnimItems) do
-    if (AnimItems[i].Obj = O) and (AnimItems[i].Cls = acPath) and IsDone(i) then
+    if ItemCovers(i, O) and (AnimItems[i].Cls = acPath) and IsDone(i) then
     begin
       PathPoint(AnimItems[i].Path, 1, x, y);
       Fx := Fx + x;
@@ -406,11 +413,15 @@ procedure TShow.AnimBuildRun(W, H: Integer);
 var
   s: TSlide;
   i, j, k, n, t: Integer;
-  z: array of Integer;
+  z, zl: array of Integer;
   sc: Double;
   ox, oy: Integer;
   lo, hi: Integer;
   fx, fy: Double;
+  gm: TIntArray;
+  m: Integer;
+  ob: TSlideObject;
+  bx: TRect;
 begin
   AnimFreeRun;
   SegW := W;
@@ -423,8 +434,16 @@ begin
     begin
       SetLength(RunIdx, n + 1);
       SetLength(z, n + 1);
+      SetLength(zl, n + 1);
       RunIdx[n] := i;
       z[n] := s.Objects.IndexOf(AnimItems[i].Obj);
+      zl[n] := z[n];
+      if AnimItems[i].Grp <> 0 then
+      begin
+        { a group: from its first object to its last (they lie together) }
+        gm := GroupMemberIdx(s, AnimItems[i].Grp);
+        if Length(gm) > 0 then begin z[n] := gm[0]; zl[n] := gm[High(gm)]; end;
+      end;
       Inc(n);
     end;
   { by place in the slide }
@@ -434,6 +453,7 @@ begin
     while (j > 0) and (z[j - 1] > z[j]) do
     begin
       t := z[j]; z[j] := z[j - 1]; z[j - 1] := t;
+      t := zl[j]; zl[j] := zl[j - 1]; zl[j - 1] := t;
       t := RunIdx[j]; RunIdx[j] := RunIdx[j - 1]; RunIdx[j - 1] := t;
       Dec(j);
     end;
@@ -448,7 +468,7 @@ begin
   begin
     if k = 0 then Segs[k] := TBGRABitmap.Create(W, H, BGRABlack) else Segs[k] := TBGRABitmap.Create(W, H, BGRAPixelTransparent);
     if k = 0 then DrawSlideRange(Segs[k], Deck, s, ox, oy, sc, 0, IfThen(n > 0, z[0] - 1, MaxInt), True)
-    else DrawSlideRange(Segs[k], Deck, s, ox, oy, sc, z[k - 1] + 1, IfThen(k < n, z[k] - 1, MaxInt), False);
+    else DrawSlideRange(Segs[k], Deck, s, ox, oy, sc, zl[k - 1] + 1, IfThen(k < n, z[k] - 1, MaxInt), False);
     { the paragraphs of a text that came on earlier clicks }
     if (k < n) and (AnimItems[RunIdx[k]].Para > 0) then
       DrawObjectAlone(Segs[k], Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc, 0, AnimItems[RunIdx[k]].Para - 1);
@@ -456,16 +476,29 @@ begin
   for k := 0 to n - 1 do
   begin
     Layers[k] := TBGRABitmap.Create(W, H, BGRAPixelTransparent);
-    lo := 0; hi := MaxInt;
-    if AnimItems[RunIdx[k]].Cls = acEntrance then
+    { the objects the effect is about: one, or the members of a group }
+    SetLength(gm, 0);
+    if (AnimItems[RunIdx[k]].Grp <> 0) then gm := GroupMemberIdx(s, AnimItems[RunIdx[k]].Grp);
+    if Length(gm) = 0 then begin SetLength(gm, 1); gm[0] := s.Objects.IndexOf(AnimItems[RunIdx[k]].Obj); end;
+    Boxes[k] := Rect(MaxInt, MaxInt, -MaxInt, -MaxInt);
+    for m := 0 to High(gm) do
     begin
-      if AnimItems[RunIdx[k]].Para >= 0 then begin lo := AnimItems[RunIdx[k]].Para; hi := lo; end;
-      DrawObjectAlone(Layers[k], Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc, lo, hi);
-    end
-    else if AnimGateFn(AnimItems[RunIdx[k]].Obj, lo, hi) then       { it leaves, or does something, as it is now }
-      DrawObjectAlone(Layers[k], Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc, lo, hi);
-    Boxes[k] := ObjectPixelBox(Deck, s, AnimItems[RunIdx[k]].Obj, ox, oy, sc);
-    if AnimOffsetFn(AnimItems[RunIdx[k]].Obj, fx, fy) then OffsetRect(Boxes[k], Round(fx * Deck.Width * sc), Round(fy * Deck.Height * sc));
+      ob := TSlideObject(s.Objects[gm[m]]);
+      lo := 0; hi := MaxInt;
+      if AnimItems[RunIdx[k]].Cls = acEntrance then
+      begin
+        if AnimItems[RunIdx[k]].Para >= 0 then begin lo := AnimItems[RunIdx[k]].Para; hi := lo; end;
+        DrawObjectAlone(Layers[k], Deck, s, ob, ox, oy, sc, lo, hi);
+      end
+      else if AnimGateFn(ob, lo, hi) then       { it leaves, or does something, as it is now }
+        DrawObjectAlone(Layers[k], Deck, s, ob, ox, oy, sc, lo, hi);
+      bx := ObjectPixelBox(Deck, s, ob, ox, oy, sc);
+      if AnimOffsetFn(ob, fx, fy) then OffsetRect(bx, Round(fx * Deck.Width * sc), Round(fy * Deck.Height * sc));
+      if bx.Left < Boxes[k].Left then Boxes[k].Left := bx.Left;
+      if bx.Top < Boxes[k].Top then Boxes[k].Top := bx.Top;
+      if bx.Right > Boxes[k].Right then Boxes[k].Right := bx.Right;
+      if bx.Bottom > Boxes[k].Bottom then Boxes[k].Bottom := bx.Bottom;
+    end;
   end;
 end;
 

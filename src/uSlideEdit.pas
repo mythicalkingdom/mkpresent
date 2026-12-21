@@ -111,6 +111,8 @@ type
     { the other objects of the slide that can be clicked to start an animation: their names, and the objects }
     procedure TriggerCandidates(Names: TStrings; Objs: TList);
     function EnsureUid(O: TSlideObject): Integer;
+    function SelectedGroup: Integer;
+    function SelectionIsGroup: Boolean;
     function SelectedAnims: TAnimSet;
     function AnimCount: Integer;
     function SelectionAnimatable: Boolean;                  { false: a placeholder-less selection is fine; objects of a group cannot be animated }
@@ -918,9 +920,24 @@ end;
 function TDeckEditor.SelectedAnims: TAnimSet;
 var
   c: TAnimClass;
+  g, k: Integer;
+  mem: TIntArray;
+  o: TSlideObject;
 begin
   Result := Default(TAnimSet);
-  if SelectedObject <> nil then Result := SelectedObject.Anims;
+  g := SelectedGroup;
+  if g > 0 then
+  begin
+    { the effects of a group are kept on one of its objects }
+    mem := GroupMemberIdx(CurrentSlide, g);
+    for k := 0 to High(mem) do
+    begin
+      o := TSlideObject(CurrentSlide.Objects[mem[k]]);
+      for c := Low(TAnimClass) to High(TAnimClass) do
+        if (o.Anims[c].Effect <> aeNone) and (o.Anims[c].Grp = g) then Result[c] := o.Anims[c];
+    end;
+  end
+  else if SelectedObject <> nil then Result := SelectedObject.Anims;
   for c := Low(TAnimClass) to High(TAnimClass) do
     if Result[c].DurMs <= 0 then Result[c].DurMs := 500;
 end;
@@ -973,13 +990,46 @@ begin
   Result := Length(AnimEntries(CurrentSlide));
 end;
 
-function TDeckEditor.SelectionAnimatable: Boolean;
+{ the number of the group that the selection is exactly (all of its objects, nothing else); 0 when no object of the selection is grouped,
+  -1 when some are grouped but the selection is not one whole group }
+function TDeckEditor.SelectedGroup: Integer;
 var
-  k: Integer;
+  k, m, a: Integer;
+  ch: TGroupChain;
+  mem: TIntArray;
+  all, inSel: Boolean;
 begin
-  Result := SelCount > 0;
+  Result := 0;
+  a := 0;
   for k := 0 to High(FMulti) do
-    if TSlideObject(CurrentSlide.Objects[FMulti[k]]).Group <> 0 then Result := False;
+    if TSlideObject(CurrentSlide.Objects[FMulti[k]]).Group <> 0 then Inc(a);
+  if a = 0 then Exit;
+  Result := -1;
+  if SelCount < 2 then Exit;
+  ch := GroupChain(TSlideObject(CurrentSlide.Objects[FMulti[0]]));
+  for k := High(ch) downto 0 do
+  begin
+    mem := GroupMemberIdx(CurrentSlide, ch[k]);
+    if Length(mem) <> SelCount then Continue;
+    all := True;
+    for m := 0 to High(mem) do
+    begin
+      inSel := False;
+      for a := 0 to High(FMulti) do if FMulti[a] = mem[m] then inSel := True;
+      if not inSel then all := False;
+    end;
+    if all then Exit(ch[k]);
+  end;
+end;
+
+function TDeckEditor.SelectionAnimatable: Boolean;
+begin
+  Result := (SelCount > 0) and (SelectedGroup >= 0);
+end;
+
+function TDeckEditor.SelectionIsGroup: Boolean;
+begin
+  Result := SelectedGroup > 0;
 end;
 
 procedure TDeckEditor.SetAnims(const A: TAnimSet; const Position: array of Integer);
@@ -989,13 +1039,39 @@ var
   o: TSlideObject;
   e: TAnimRefs;
   r: TAnimRef;
+  g: Integer;
+  mem: TIntArray;
+  targets: array of Integer;
+  hold: TSlideObject;
 begin
   if not SelectionAnimatable then Exit;
   Push;
-  RenumberAnim(CurrentSlide);
-  for k := 0 to High(FMulti) do
+  g := SelectedGroup;
+  if g > 0 then
   begin
-    o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+    { a group: its effects are kept on its first object; the ones kept on the others move there }
+    mem := GroupMemberIdx(CurrentSlide, g);
+    hold := TSlideObject(CurrentSlide.Objects[mem[0]]);
+    for k := 1 to High(mem) do
+      for c := Low(TAnimClass) to High(TAnimClass) do
+        with TSlideObject(CurrentSlide.Objects[mem[k]]) do
+          if (Anims[c].Effect <> aeNone) and (Anims[c].Grp = g) then
+          begin
+            if hold.Anims[c].Effect = aeNone then hold.Anims[c] := Anims[c];
+            Anims[c] := Default(TAnim);
+          end;
+    SetLength(targets, 1);
+    targets[0] := mem[0];
+  end
+  else
+  begin
+    SetLength(targets, Length(FMulti));
+    for k := 0 to High(FMulti) do targets[k] := FMulti[k];
+  end;
+  RenumberAnim(CurrentSlide);
+  for k := 0 to High(targets) do
+  begin
+    o := TSlideObject(CurrentSlide.Objects[targets[k]]);
     for c := Low(TAnimClass) to High(TAnimClass) do
     begin
       if (A[c].Effect = aeNone) or not EffectFits(c, A[c].Effect) then begin o.Anims[c] := Default(TAnim); Continue; end;
@@ -1003,14 +1079,16 @@ begin
       o.Anims[c] := A[c];
       if (c <> acEntrance) or (o.Kind <> okText) or (o.Text = nil) or (o.Text.ParaCount < 2) or (A[c].Trigger <> 0) then o.Anims[c].ByPara := False;
       if (o.Text = nil) or (o.Kind = okTable) or not (c in [acEntrance, acExit]) then o.Anims[c].Split := 0;
+      o.Anims[c].Grp := Max(0, g);
+      if g > 0 then begin o.Anims[c].ByPara := False; o.Anims[c].Split := 0; end;
       if A[c].Trigger <> 0 then begin o.Anims[c].Order := 0; Continue; end;
       if i = 0 then o.Anims[c].Order := 1000000 + k * 3 + Ord(c) else o.Anims[c].Order := i;
     end;
   end;
   RenumberAnim(CurrentSlide);
-  if SelCount = 1 then
+  if (SelCount = 1) or (g > 0) then
   begin
-    o := TSlideObject(CurrentSlide.Objects[FMulti[0]]);
+    o := TSlideObject(CurrentSlide.Objects[targets[0]]);
     for c := Low(TAnimClass) to High(TAnimClass) do
     begin
       if (Ord(c) > High(Position)) or (Position[Ord(c)] <= 0) or (o.Anims[c].Effect = aeNone) or (o.Anims[c].Trigger <> 0) then Continue;

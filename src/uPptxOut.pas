@@ -49,6 +49,7 @@ type
     FMediaN: Integer;
     FMeasFonts: TPdfFonts;
     FMeas: TPdfMeasurer;
+    FGrpIds: TStringList;         { group number -> the id of its <p:grpSp>, for the animation of the slide }
     FObjIds: TStringList;         { object address -> shape id, for the animation of the slide }
     FNextId: Integer;             { shape ids of the part being written }
     FSlideNo: Integer;            { for the number field }
@@ -1097,6 +1098,8 @@ begin
   FieldSlide := S;
   FreeAndNil(FObjIds);
   FObjIds := TStringList.Create;
+  FreeAndNil(FGrpIds);
+  FGrpIds := TStringList.Create;
   m := FDeck.FindMaster(S.Master);
   if m = nil then m := FDeck.Masters[0];
   if not m.FindLayout(S.Layout, li) then li := 0;
@@ -1114,7 +1117,7 @@ end;
   objects that share the group at this level is a <p:grpSp> (whose own space is the slide's, so the members keep their places). }
 function TPptx.GroupRangeXml(S: TSlide; M: TMaster; LayoutIdx, First, Last, Depth: Integer): string;
 var
-  i, j, k, g: Integer;
+  i, j, k, g, gid: Integer;
   o: TSlideObject;
   ch, c2: TGroupChain;
   gr: TRect100;
@@ -1149,7 +1152,9 @@ begin
       gr := Box(o);
       for k := i + 1 to j do gr := UnionRect(gr, Box(TSlideObject(S.Objects[k])));
       inner := GroupRangeXml(S, M, LayoutIdx, i, j, Depth + 1);
-      Result := Result + '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="' + IntToStr(NewId) + '" name="Group ' + IntToStr(g) +
+      gid := NewId;
+      if FGrpIds <> nil then FGrpIds.Values[IntToStr(g)] := IntToStr(gid);
+      Result := Result + '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="' + IntToStr(gid) + '" name="Group ' + IntToStr(g) +
         '"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="' + IntToStr(Emu(gr.X)) + '" y="' + IntToStr(Emu(gr.Y)) +
         '"/><a:ext cx="' + IntToStr(Emu(Max(gr.W, 1))) + '" cy="' + IntToStr(Emu(Max(gr.H, 1))) + '"/><a:chOff x="' + IntToStr(Emu(gr.X)) +
         '" y="' + IntToStr(Emu(gr.Y)) + '"/><a:chExt cx="' + IntToStr(Emu(Max(gr.W, 1))) + '" cy="' + IntToStr(Emu(Max(gr.H, 1))) +
@@ -1211,14 +1216,28 @@ var
   begin
     Result := '';
     o := items[i].Obj;
-    idStr := FObjIds.Values[IntToStr(PtrUInt(o))];
-    if (idStr = '') or (o.Group <> 0) then
+    if items[i].Grp <> 0 then
     begin
-      Rep('The animation of an object that is in a group is not exported.');
-      Exit;
+      { the effect of a group goes to the group }
+      idStr := FGrpIds.Values[IntToStr(items[i].Grp)];
+      if idStr = '' then
+      begin
+        Rep('The animation of a group was not exported.');
+        Exit;
+      end;
+      isSp := False;
+    end
+    else
+    begin
+      idStr := FObjIds.Values[IntToStr(PtrUInt(o))];
+      if (idStr = '') or (o.Group <> 0) then
+      begin
+        Rep('The animation of an object that is in a group is not exported.');
+        Exit;
+      end;
+      isSp := not (o.Kind in [okPicture, okMedia, okTable]);
     end;
     spid := StrToIntDef(idStr, 0);
-    isSp := not (o.Kind in [okPicture, okMedia, okTable]);
     if items[i].Para >= 0 then
       tgt := '<p:spTgt spid="' + idStr + '"><p:txEl><p:pRg st="' + IntToStr(items[i].Para) + '" end="' + IntToStr(items[i].Para) + '"/></p:txEl></p:spTgt>'
     else tgt := '<p:spTgt spid="' + idStr + '"/>';
