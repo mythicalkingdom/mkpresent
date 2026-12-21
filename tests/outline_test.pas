@@ -81,6 +81,7 @@ end;
 
 var
   d, d2, dd: TDeck;
+  tt: TSlideObject;
   ds: TSlide;
   w: TStringList;
   opt: TOutlineOptions;
@@ -224,6 +225,39 @@ begin
     Check(Pos('#', Copy(md, 3, MaxInt)) = 0, 'no placeholder character of a field in the outline: ' + md);
   finally
     dd.Free;
+  end;
+  { tables: a slide of its own with the heading as title; export writes them again }
+  d := TDeck.Create;
+  w := TStringList.Create;
+  try
+    ImportOutline(d, '## Prices'#10'| Item | Cost |'#10'|---|:--:|'#10'| Bread | 2 |'#10'| a\|b | **3** |'#10#10'- after'#10, DefaultOutlineOptions, w);
+    Check(d.SlideCount = 2, 'table: two slides, got ' + IntToStr(d.SlideCount));
+    tt := nil;
+    if d.SlideCount > 0 then
+      for i := 0 to d.Slides[0].Objects.Count - 1 do
+        if TSlideObject(d.Slides[0].Objects[i]).Kind = okTable then tt := TSlideObject(d.Slides[0].Objects[i]);
+    Check(tt <> nil, 'table object made');
+    if tt <> nil then
+    begin
+      Check((tt.Rows = 3) and (tt.Cols = 2), 'table size ' + IntToStr(tt.Rows) + 'x' + IntToStr(tt.Cols));
+      Check(U(tt.CellAt(2, 0).Text.PlainText) = 'a|b', 'escaped bar: ' + U(tt.CellAt(2, 0).Text.PlainText));
+      Check(U(tt.CellAt(2, 1).Text.PlainText) = '3', 'inline marks dropped: ' + U(tt.CellAt(2, 1).Text.PlainText));
+      Check(U(tt.CellAt(0, 1).Text.PlainText) = 'Cost', 'header text');
+    end;
+    md := ExportOutline(d);
+    Check(Pos('| Item | Cost |'#10'|---|---|', StringReplace(md, #13#10, #10, [rfReplaceAll])) > 0, 'exported table: ' + md);
+    Check(Pos('a\|b', md) > 0, 'bar escaped on export: ' + md);
+    d2 := TDeck.Create;
+    try
+      ImportOutline(d2, md, DefaultOutlineOptions, w);
+      Check(d2.SlideCount = d.SlideCount, 'round trip slide count ' + IntToStr(d2.SlideCount));
+    finally
+      d2.Free;
+    end;
+    SaveOdp(d, 'build/test/mdtable.odp');
+  finally
+    w.Free;
+    d.Free;
   end;
   if fails = 0 then WriteLn('outline_test: all passed') else begin WriteLn('outline_test: ', fails, ' FAILED'); Halt(1); end;
 end.

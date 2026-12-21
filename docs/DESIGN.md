@@ -450,3 +450,7 @@ A group is a number (`TSlideObject.Group`, 0 = none, unique on its slide) shared
 ## Phase 7k: links to a slide
 
 A link whose address is `#N` jumps to slide N (1-based, deck order) in the show; a hidden target goes to the next shown slide. The link dialog already takes `#3`. PPTX: `a:hlinkClick action="ppaction://hlinksldjump"` with a relationship to the slide part, on export and import. ODP keeps `#N` as the href. PowerPoint opens the exported file; the jump itself was not clicked in a running show.
+
+## Phase 7l: Markdown tables
+
+Outline import: lines starting with `|` are table rows (`\|` is a bar in a cell; the `|---|:--:|` rule row is dropped and alignment is not kept; the first row is the header). A table gets a slide of its own (title = the heading, table where the body placeholder was, columns in proportion to their longest text); other lines under the same heading get slides before or after it, the notes and the hidden mark stay with the first. Cell text is plain (inline marks are dropped). Export writes each table after the body text as `| a | b |` plus a `|---|---|` rule under the first row; merged-away cells are empty.

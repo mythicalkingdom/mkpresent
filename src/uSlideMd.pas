@@ -4,6 +4,8 @@ unit uSlideMd;
 
     # Title                  a title slide (the plain text under it is its subtitle); with a list under it, a Title and Body slide
     ## Heading               a Title and Body slide (headings down to SlideLevel start slides; the default is 2)
+    | a | b |               a table (the row under the first one, |---|---|, is the header rule): a slide of its own, with
+                             the heading as title
     - point                  Body 1; two spaces or a tab of indent make it Body 2, 3 ... 5   (1. 2. are bullets too)
     > Matthew 6:33 KJV       a quotation: style Scripture. A last line that looks like a reference (Book 1:2) or starts
                              with a dash becomes its Reference part. Under a heading the quotation is the body of that
@@ -39,7 +41,7 @@ procedure ExportOutlineFile(Deck: TDeck; const FileName: string);
 
 implementation
 
-uses uRich;
+uses Math, uRich, uTable;
 
 const
   StrongStyle = 'Strong';
@@ -130,12 +132,12 @@ end;
 { ===================================================================== import }
 
 type
-  TItemKind = (ikText, ikBullet, ikQuote);
+  TItemKind = (ikText, ikBullet, ikQuote, ikTable);
 
   TItem = record
     Kind: TItemKind;
     Level: Integer;             { bullets: 0 .. 4 }
-    Text: string;               { quotes: one paragraph, the reference not yet taken off }
+    Text: string;               { quotes: one paragraph, the reference not yet taken off; tables: the rows, #10 between rows and #1 between cells }
     Ref: string;                { quotes: its reference, '' = none }
     BreakAfter: Boolean;        { quotes: a blank > line follows (a new paragraph) }
   end;
@@ -168,6 +170,7 @@ type
     procedure Fill(S: TSlide; const Kind: string; const Paras: array of TPara);
     procedure PutNotes(S: TSlide);
     procedure Tidy(S: TSlide);
+    procedure EmitTable(const Title: string; const Item: TItem; Cont: Boolean);
     procedure Emit(const Title: string; const Items: array of TItem; First, Last: Integer; Cont: Boolean);
   end;
 
@@ -348,6 +351,67 @@ begin
   until startAt > Last;
 end;
 
+{ a table: a slide with the heading as title and the table where the body would be }
+procedure TImporter.EmitTable(const Title: string; const Item: TItem; Cont: Boolean);
+var
+  s: TSlide;
+  rows, cells: TStringList;
+  body: TSlideObject;
+  r: TRect100;
+  t: TSlideObject;
+  i, j, nc, tot: Integer;
+  w: array of Integer;
+  ti: string;
+begin
+  rows := TStringList.Create;
+  cells := TStringList.Create;
+  try
+    rows.Text := StringReplace(Item.Text, #10, sLineBreak, [rfReplaceAll]);
+    nc := 0;
+    for i := 0 to rows.Count - 1 do
+    begin
+      cells.Delimiter := #1;
+      cells.StrictDelimiter := True;
+      cells.DelimitedText := rows[i];
+      if cells.Count > nc then nc := cells.Count;
+    end;
+    if (rows.Count = 0) or (nc = 0) then Exit;
+    ti := Title;
+    if Cont and (ti <> '') then ti := ti + Opt.ContSuffix;
+    s := NewSlide('Title and Body', (not Cont) and P.Hidden);
+    if ti <> '' then Fill(s, 'title', [MakePara('Title', ParseInline(ti))]);
+    body := s.FindPlaceholder('body', 0);
+    if body <> nil then
+    begin
+      r := Deck.RectOf(s, body);
+      s.Objects.Remove(body);
+    end
+    else r := Rect100(Deck.Width div 20, Deck.Height div 4, Deck.Width * 9 div 10, Deck.Height div 2);
+    t := AddTable(Deck, s, rows.Count, nc, r);
+    SetLength(w, nc);
+    for i := 0 to nc - 1 do w[i] := 4;
+    for i := 0 to rows.Count - 1 do
+    begin
+      cells.DelimitedText := rows[i];
+      for j := 0 to Min(nc, cells.Count) - 1 do
+      begin
+        t.CellAt(i, j).Text.SetPlainText(UnicodeString(PlainOf(ParseInline(cells[j]))));
+        w[j] := Max(w[j], Length(cells[j]) + 2);
+      end;
+    end;
+    { columns in proportion to the longest text in them }
+    tot := 0;
+    for i := 0 to nc - 1 do Inc(tot, w[i]);
+    for i := 0 to nc - 1 do t.ColW[i] := r.W * w[i] div tot;
+    LayoutTable(Deck, t);
+    if not Cont then PutNotes(s);
+    Tidy(s);
+  finally
+    cells.Free;
+    rows.Free;
+  end;
+end;
+
 procedure TImporter.Flush;
 var
   i, n: Integer;
@@ -357,6 +421,8 @@ var
   allText: Boolean;
   sub: TParaArray;
   trimmed: Integer;
+  hasTable, first: Boolean;
+  j: Integer;
 begin
   if not P.Active then Exit;
   title := P.Heading;
@@ -396,7 +462,32 @@ begin
     Reset;
     Exit;
   end;
-  Emit(title, P.Items, 0, n - 1, False);
+  hasTable := False;
+  for i := 0 to n - 1 do
+    if P.Items[i].Kind = ikTable then hasTable := True;
+  if not hasTable then Emit(title, P.Items, 0, n - 1, False)
+  else
+  begin
+    { tables get slides of their own, the other lines go before and after them as usual }
+    i := 0;
+    first := True;
+    while i < n do
+    begin
+      if P.Items[i].Kind = ikTable then
+      begin
+        EmitTable(title, P.Items[i], not first);
+        Inc(i);
+      end
+      else
+      begin
+        j := i;
+        while (j + 1 < n) and (P.Items[j + 1].Kind <> ikTable) do Inc(j);
+        Emit(title, P.Items, i, j, not first);
+        i := j + 1;
+      end;
+      if first then begin first := False; P.Hidden := False; P.Notes.Clear; end;
+    end;
+  end;
   Reset;
 end;
 
@@ -407,6 +498,8 @@ var
   it: TItem;
   m: Integer;
   newSlide_: Boolean;
+  cellsText, cur: string;
+  isRule: Boolean;
 
   procedure Add(const Item: TItem);
   begin
@@ -435,7 +528,7 @@ begin
   if Trim(t) = '' then
   begin
     { a blank line inside a quotation ends the paragraph; elsewhere it means nothing }
-    if (Length(P.Items) > 0) and (P.Items[High(P.Items)].Kind = ikQuote) then P.Items[High(P.Items)].BreakAfter := True;
+    if (Length(P.Items) > 0) and (P.Items[High(P.Items)].Kind in [ikQuote, ikTable]) then P.Items[High(P.Items)].BreakAfter := True;
     Exit;
   end;
   if (Pos('<!--', Trim(t)) = 1) then
@@ -470,6 +563,47 @@ begin
       Add(it);
       Exit;
     end;
+  end;
+  if (Copy(Trim(t), 1, 1) = '|') and (Pos('|', Copy(Trim(t), 2, MaxInt)) > 0) then
+  begin
+    { a table row; the rule row (|---|:--:|) only marks the header }
+    rest := Trim(t);
+    if rest[Length(rest)] = '|' then Delete(rest, Length(rest), 1);
+    Delete(rest, 1, 1);
+    cellsText := '';
+    isRule := True;
+    i := 1;
+    cur := '';
+    while i <= Length(rest) + 1 do
+    begin
+      if (i > Length(rest)) or ((rest[i] = '|') and not ((i > 1) and (rest[i - 1] = '\'))) then
+      begin
+        cur := Trim(cur);
+        if cur <> '' then
+          for m := 1 to Length(cur) do
+            if not (cur[m] in ['-', ':']) then isRule := False;
+        if cur = '' then isRule := False;
+        if cellsText <> '' then cellsText := cellsText + #1;
+        cellsText := cellsText + cur;
+        cur := '';
+      end
+      else if (rest[i] = '\') and (i < Length(rest)) and (rest[i + 1] = '|') then
+      begin
+        cur := cur + '|';
+        Inc(i);
+      end
+      else cur := cur + rest[i];
+      Inc(i);
+    end;
+    if isRule then Exit;
+    if (Length(P.Items) > 0) and (P.Items[High(P.Items)].Kind = ikTable) and not P.Items[High(P.Items)].BreakAfter then
+      P.Items[High(P.Items)].Text := P.Items[High(P.Items)].Text + #10 + cellsText
+    else
+    begin
+      it.Kind := ikTable; it.Level := 0; it.Text := cellsText; it.Ref := ''; it.BreakAfter := False;
+      Add(it);
+    end;
+    Exit;
   end;
   if LowerCase(Copy(Trim(t), 1, 6)) = 'notes:' then
   begin
@@ -658,6 +792,8 @@ var
   lvl: Integer;
   wroteHead: Boolean;
   prevQuote: Boolean;
+  m: Integer;
+  cellTxt: string;
 begin
   out_ := TStringList.Create;
   try
@@ -713,6 +849,30 @@ begin
               out_.Add(StringOfChar(' ', lvl * 2) + '- ' + line);
             end
             else if line <> '' then out_.Add(line);
+          end;
+        end;
+        { tables }
+        for j := 0 to s.Objects.Count - 1 do
+        begin
+          o := TSlideObject(s.Objects[j]);
+          if o.Kind <> okTable then Continue;
+          if out_.Count > 0 then out_.Add('');
+          for k := 0 to o.Rows - 1 do
+          begin
+            line := '|';
+            for m := 0 to o.Cols - 1 do
+            begin
+              cellTxt := '';
+              if not o.CellAt(k, m).Covered then cellTxt := InlineOf(o.CellAt(k, m).Text, 0, False, ref);
+              line := line + ' ' + StringReplace(cellTxt, '|', '\|', [rfReplaceAll]) + ' |';
+            end;
+            out_.Add(line);
+            if k = 0 then
+            begin
+              line := '|';
+              for m := 0 to o.Cols - 1 do line := line + '---|';
+              out_.Add(line);
+            end;
           end;
         end;
       end;
