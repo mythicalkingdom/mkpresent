@@ -30,7 +30,7 @@ var
   s: TSlide;
   t, t2: TSlideObject;
   ed: TDeckEditor;
-  h0, i: Integer;
+  h0, i, k: Integer;
   w: TStringList;
 begin
   ForceDirectories('build/test');
@@ -114,6 +114,40 @@ begin
         Check(t2.CellAt(0, 0).HasFill, 'pptx: header fill');
         Check(Abs(t2.ColW[0] - t.ColW[0]) < 50, 'pptx: column widths');
       end;
+    finally
+      d3.Free;
+    end;
+
+    { video and sound }
+    d.AddMedia(d.Slides[0], 'FAKEMP4' + StringOfChar('x', 5000), 'video/mp4', 'clip.mp4', Rect100(1000, 1000, 6000, 3375));
+    d.AddMedia(d.Slides[0], 'FAKEMP3' + StringOfChar('y', 3000), 'audio/mpeg', 'song.mp3', Rect100(8000, 1000, 4000, 1000));
+    SaveOdp(d, 'build/test/media.odp');
+    d2 := TDeck.Create;
+    try
+      w.Clear;
+      LoadOdp(d2, 'build/test/media.odp', w);
+      k := 0;
+      for i := 0 to d2.Slides[0].Objects.Count - 1 do
+        with TSlideObject(d2.Slides[0].Objects[i]) do
+          if (Kind = okMedia) and (Length(ImageData) > 3000) and (Alt <> '') then Inc(k);
+      Check(k = 2, 'odp: video and sound come back ' + IntToStr(k));
+    finally
+      d2.Free;
+    end;
+    SavePptx(d, 'build/test/media.pptx', w);
+    d3 := TDeck.Create;
+    try
+      w.Clear;
+      LoadPptx(d3, 'build/test/media.pptx', w);
+      k := 0;
+      for i := 0 to d3.Slides[0].Objects.Count - 1 do
+        with TSlideObject(d3.Slides[0].Objects[i]) do
+          if (Kind = okMedia) and (Length(ImageData) > 3000) then
+          begin
+            Inc(k);
+            if Alt = '' then Dec(k);
+          end;
+      Check(k = 2, 'pptx: video and sound come back ' + IntToStr(k));
     finally
       d3.Free;
     end;

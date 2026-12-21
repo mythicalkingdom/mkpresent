@@ -25,7 +25,7 @@ const
   DefaultFontName = 'Liberation Sans';
 
 type
-  TObjKind = (okText, okPicture, okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okTable);   { a line runs from the top left to the bottom right of its box }
+  TObjKind = (okText, okPicture, okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow, okTable, okMedia);   { okMedia: video or audio; ImageData/ImageMime hold the file, Alt its name }   { a line runs from the top left to the bottom right of its box }
 
 const
   ShapeKinds = [okRect, okEllipse, okRoundRect, okTriangle, okLine, okArrow];
@@ -83,6 +83,7 @@ type
     { okTable: a grid of cells, each a text frame of its own (a TSlideObject of kind okText with Owner = the table) whose place on
       the slide is kept up to date by uTable.LayoutTable. The table's Geom has the width and the top left; its height follows the
       text. Fill, line and anchor of a cell are the cell's own. }
+    FlipH, FlipV: Boolean;              { a line or arrow: it starts at the right (FlipH) / at the bottom (FlipV) of its box }
     Owner: TSlideObject;                { a cell: its table }
     Rows, Cols: Integer;
     ColW: array of Integer;             { 1/100 mm, they add up to Geom.W }
@@ -186,6 +187,7 @@ type
     procedure MoveSlide(From, To_: Integer);
     function AddText(S: TSlide; const R: TRect100; const Style: string = 'Normal'): TSlideObject;
     function AddShape(S: TSlide; Kind: TObjKind; const R: TRect100): TSlideObject;
+    function AddMedia(S: TSlide; const Data: RawByteString; const Mime, AName: string; const R: TRect100): TSlideObject;
     function AddPicture(S: TSlide; const Data: RawByteString; const R: TRect100; const Alt: string = ''): TSlideObject;
     { new text frame for a master's decor, or a frame in any container; styled like the deck }
     function NewFrameDoc: TRichDoc;
@@ -937,6 +939,8 @@ begin
   Result.ImagePxW := O.ImagePxW;
   Result.ImagePxH := O.ImagePxH;
   Result.Alt := O.Alt;
+  Result.FlipH := O.FlipH;
+  Result.FlipV := O.FlipV;
   Result.Rows := O.Rows;
   Result.Cols := O.Cols;
   Result.ColW := Copy(O.ColW);
@@ -1121,6 +1125,17 @@ begin
   Result.HasFill := True;
   Result.FillColor := Theme.Colors[2];
   Result.FillSlot := 2;
+  S.Objects.Add(Result);
+end;
+
+function TDeck.AddMedia(S: TSlide; const Data: RawByteString; const Mime, AName: string; const R: TRect100): TSlideObject;
+begin
+  Result := TSlideObject.Create(okMedia);
+  Result.HasGeom := True;
+  Result.Geom := R;
+  Result.ImageData := Data;
+  Result.ImageMime := Mime;
+  Result.Alt := AName;
   S.Objects.Add(Result);
 end;
 

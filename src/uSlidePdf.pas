@@ -9,7 +9,7 @@ unit uSlidePdf;
 
 interface
 
-uses SysUtils, Classes, uRich, uLayout, uSlide, uFontMeasure;
+uses SysUtils, Classes, uRich, uLayout, uSlide, uFontMeasure, uMedia;
 
 type
   ESlidePdfError = EFontError;
@@ -190,7 +190,7 @@ end;
 
 procedure TSlideWriter.Shape(O: TSlideObject; const R: TRect100);
 var
-  x, y, w, h, lw, ang, hl: Single;
+  x, y, w, h, lw, ang, hl, sx, sy, ex, ey: Single;
   p: array[0..2] of TPDFCoord;
   procedure Pt(i: Integer; ax, ay: Single);
   begin
@@ -211,17 +211,19 @@ begin
   if O.Kind in [okLine, okArrow] then
   begin
     if not O.HasLine then Exit;
+    if O.FlipH then begin sx := x + w; ex := x; end else begin sx := x; ex := x + w; end;
+    if O.FlipV then begin sy := y + h; ey := y; end else begin sy := y; ey := y + h; end;
     FPage.SetColor(O.LineColor and $FFFFFF, True);
-    if O.Kind = okLine then FPage.DrawLine(x, y, x + w, y + h, lw)
+    if O.Kind = okLine then FPage.DrawLine(sx, sy, ex, ey, lw)
     else
     begin
-      ang := ArcTan2(h, w);
+      ang := ArcTan2(ey - sy, ex - sx);
       hl := Max(lw * 5, 12.0);
-      FPage.DrawLine(x, y, x + w - Cos(ang) * hl * 0.8, y + h - Sin(ang) * hl * 0.8, lw);
+      FPage.DrawLine(sx, sy, ex - Cos(ang) * hl * 0.8, ey - Sin(ang) * hl * 0.8, lw);
       FPage.SetColor(O.LineColor and $FFFFFF, False);
-      Pt(0, x + w, y + h);
-      Pt(1, x + w - Cos(ang) * hl + Sin(ang) * hl * 0.45, y + h - Sin(ang) * hl - Cos(ang) * hl * 0.45);
-      Pt(2, x + w - Cos(ang) * hl - Sin(ang) * hl * 0.45, y + h - Sin(ang) * hl + Cos(ang) * hl * 0.45);
+      Pt(0, ex, ey);
+      Pt(1, ex - Cos(ang) * hl + Sin(ang) * hl * 0.45, ey - Sin(ang) * hl - Cos(ang) * hl * 0.45);
+      Pt(2, ex - Cos(ang) * hl - Sin(ang) * hl * 0.45, ey - Sin(ang) * hl + Cos(ang) * hl * 0.45);
       Tri(True, True);
     end;
     Exit;
@@ -259,11 +261,35 @@ var
   r: TRect100;
   cell: TSlideObject;
   i: Integer;
+  cx, cy, rd: Single;
+  tp: array[0..2] of TPDFCoord;
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   case O.Kind of
     okText: Frame(O, r, Deck);
     okPicture: Pic(O, r);
+    okMedia:
+      begin
+        FPage.SetColor($303030, False);
+        FPage.DrawRect(Mm100ToPt(r.X), Mm100ToPt(r.Y + r.H), Mm100ToPt(r.W), Mm100ToPt(r.H), 0, True, False);
+        FPage.SetColor($E0E0E0, False);
+        FPage.SetColor($E0E0E0, True);
+        cx := Mm100ToPt(r.X + r.W div 2);
+        cy := Mm100ToPt(r.Y + r.H div 2);
+        rd := Mm100ToPt(Min(r.W, r.H)) * 0.22;
+        if IsVideoMime(O.ImageMime) then
+        begin
+          tp[0].X := cx - rd * 0.7; tp[0].Y := cy - rd;
+          tp[1].X := cx + rd * 0.9; tp[1].Y := cy;
+          tp[2].X := cx - rd * 0.7; tp[2].Y := cy + rd;
+          FPage.ResetPath;
+          FPage.MoveTo(tp[0].X, tp[0].Y);
+          FPage.DrawPolyLine([tp[0], tp[1], tp[2]], 0.5);
+          FPage.ClosePath;
+          FPage.FillStrokePath;
+        end
+        else FPage.DrawRect(cx - rd, cy + rd * 0.2, rd * 2, rd * 0.4, 0.5, True, True);
+      end;
     okTable:
       for i := 0 to O.Cells.Count - 1 do
       begin

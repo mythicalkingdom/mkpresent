@@ -25,7 +25,7 @@ procedure LoadOdp(Deck: TDeck; const FileName: string; Warnings: TStrings = nil)
 
 implementation
 
-uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable;
+uses DOM, XMLRead, Zipper, zstream, Math, StrUtils, uRich, uOdt, uTable, uMedia;
 
 const
   MIME = 'application/vnd.oasis.opendocument.presentation';
@@ -266,7 +266,9 @@ end;
 
 function ImageExt(const Mime: string): string;
 begin
-  if Mime = 'image/png' then Result := 'png' else Result := 'jpg';
+  if Mime = 'image/png' then Result := 'png'
+  else if IsMediaMime(Mime) then Result := MediaExtOfMime(Mime)
+  else Result := 'jpg';
 end;
 
 { ===================================================================== zip in memory }
@@ -535,6 +537,10 @@ begin
         end;
         Result := Result + '</table:table></draw:frame>';
       end;
+    okMedia:
+      Result := '<draw:frame' + x + Geometry(r) + '><draw:plugin xlink:href="' + PicName(O) +
+        '" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="' + O.ImageMime + '"/>' +
+        '<svg:desc>' + XmlEsc(O.Alt, False) + '</svg:desc></draw:frame>';
     okPicture:
       Result := '<draw:frame' + x + Geometry(r) + '><draw:image xlink:href="' + PicName(O) +
         '" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>' +
@@ -548,7 +554,8 @@ begin
         '"><draw:enhanced-geometry draw:type="' + IfThen(O.Kind = okRoundRect, 'round-rectangle', 'isosceles-triangle') +
         '" svg:viewBox="0 0 21600 21600"/></draw:custom-shape>';
     okLine, okArrow:
-      Result := '<draw:line' + x + ' svg:x1="' + Mm(r.X) + '" svg:y1="' + Mm(r.Y) + '" svg:x2="' + Mm(r.X + r.W) + '" svg:y2="' + Mm(r.Y + r.H) + '"' +
+      Result := '<draw:line' + x + ' svg:x1="' + Mm(IfThen(O.FlipH, r.X + r.W, r.X)) + '" svg:y1="' + Mm(IfThen(O.FlipV, r.Y + r.H, r.Y)) +
+        '" svg:x2="' + Mm(IfThen(O.FlipH, r.X, r.X + r.W)) + '" svg:y2="' + Mm(IfThen(O.FlipV, r.Y, r.Y + r.H)) + '"' +
         IfThen(O.Kind = okArrow, ' mkp:arrow="1"', '') + '/>';
   end;
 end;
@@ -1100,6 +1107,7 @@ var
   img, href: string;
   ims: TMemoryStream;
   desc: TDOMNode;
+  fh, fv: Boolean;
 
   procedure Geom;
   var
@@ -1160,6 +1168,28 @@ begin
     begin
       ReadTable(el, Slide, Decor);
     end
+    else if ChildEl(el, 'draw:plugin') <> nil then
+    begin
+      o := TSlideObject.Create(okMedia);
+      o.HasGeom := True;
+      o.Geom := r;
+      href := Attr(ChildEl(el, 'draw:plugin'), 'xlink:href');
+      o.ImageMime := Attr(ChildEl(el, 'draw:plugin'), 'draw:mime-type');
+      ims := Zip.Get(href);
+      if (ims <> nil) and IsMediaMime(o.ImageMime) then
+      begin
+        SetLength(o.ImageData, ims.Size);
+        if ims.Size > 0 then ims.ReadBuffer(o.ImageData[1], ims.Size);
+        desc := ChildEl(el, 'svg:desc');
+        if desc <> nil then o.Alt := Utf(desc.TextContent);
+        if Slide <> nil then Slide.Objects.Add(o) else Decor.Add(o);
+      end
+      else
+      begin
+        o.Free;
+        Warn('A plug-in object (or a media file that is missing) was left out');
+      end;
+    end
     else if ChildEl(el, 'draw:image') <> nil then
     begin
       o := TSlideObject.Create(okPicture);
@@ -1211,9 +1241,13 @@ begin
     if ParseMm100(Attr(el, 'svg:y1'), v) then r.Y := v;
     if ParseMm100(Attr(el, 'svg:x2'), v) then r.W := v - r.X;
     if ParseMm100(Attr(el, 'svg:y2'), v) then r.H := v - r.Y;
-    if r.W < 0 then begin r.X := r.X + r.W; r.W := -r.W; end;
-    if r.H < 0 then begin r.Y := r.Y + r.H; r.H := -r.H; end;
+    fh := r.W < 0;
+    fv := r.H < 0;
+    if fh then begin r.X := r.X + r.W; r.W := -r.W; end;
+    if fv then begin r.Y := r.Y + r.H; r.H := -r.H; end;
     if Attr(el, 'mkp:arrow') = '1' then o := TSlideObject.Create(okArrow) else o := TSlideObject.Create(okLine);
+    o.FlipH := fh;
+    o.FlipV := fv;
     Look(o);
     o.HasFill := False;
     o.HasGeom := True;

@@ -407,3 +407,12 @@ PPTX import reads grids, text, fills and borders (a table style's look is approx
 cells come in as separate cells).
 Not done: merged cells, resizing single columns/rows by dragging, per-cell formatting UI (cell fill/border), Markdown tables,
 text formatting of several cells at once.
+
+## Phase 7d: video and sound, line flipping (built)
+`okMedia` (`src/uMedia.pas`): the file (mp4, mov, webm, ogv, avi, mp3, m4a, wav, ogg) is kept in the deck (`ImageData`,
+`ImageMime`, name in `Alt`) and shown as a dark box with a play symbol. Insert > Video or Sound...; in the show a click on it plays
+the file with the first of mpv, vlc, ffplay, xdg-open found (no player built in; the show goes on when the click is elsewhere).
+ODP: `draw:plugin` + the file in the package; PPTX: a picture with `a:videoFile`/`a:audioFile` and the p14 media extension
+(poster PNG made here), read back too. Opens in real PowerPoint without repair; python-pptx sees a movie.
+Lines and arrows can be flipped (`FlipH`/`FlipV`, Arrange > Flip Line...); ODP x1/y1/x2/y2, PPTX `flipH/flipV` read and written.
+Not done: playing inside the show window, trimming, a poster taken from the video, rotation.

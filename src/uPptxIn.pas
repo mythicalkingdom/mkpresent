@@ -19,7 +19,7 @@ procedure LoadPptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable;
+uses Math, StrUtils, Zipper, DOM, XMLRead, uRich, uTable, uMedia;
 
 const
   NoVal = -2147483647;
@@ -1027,11 +1027,35 @@ begin
         o.HasFill := False;
         o.HasLine := True; o.LineColor := c.RGB; o.LineSlot := c.Slot;
         o.LineWidth := Max(10, EmuTo100(AtInt(lnN, 'w', 12700)));
-        if (At(El(sppr, 'a:xfrm'), 'flipH') = '1') or (At(El(sppr, 'a:xfrm'), 'flipV') = '1') then
-          Warn('Lines that run from bottom left to top right are drawn from top left to bottom right.');
+        o.FlipH := At(El(sppr, 'a:xfrm'), 'flipH') = '1';
+        o.FlipV := At(El(sppr, 'a:xfrm'), 'flipV') = '1';
         if S <> nil then S.Objects.Add(o) else Decor.Add(o);
       end
       else Warn('Connectors other than straight lines are not imported.');
+    end
+    else if (n.NodeName = 'p:pic') and ((El(El(El(n, 'p:nvPicPr'), 'p:nvPr'), 'a:videoFile') <> nil) or (El(El(El(n, 'p:nvPicPr'), 'p:nvPr'), 'a:audioFile') <> nil)) then
+    begin
+      { a movie or sound: the file behind the poster picture }
+      ph := El(El(n, 'p:nvPicPr'), 'p:nvPr');
+      rid := At(El(El(El(ph, 'p:extLst'), 'p:ext'), 'p14:media'), 'r:embed');
+      target := '';
+      if rid <> '' then target := RelTarget(Part, rid);
+      if target = '' then
+      begin
+        blip := El(ph, 'a:videoFile');
+        if blip = nil then blip := El(ph, 'a:audioFile');
+        target := RelTarget(Part, At(blip, 'r:link'));
+      end;
+      data := BlobOf(target);
+      mime := MediaMimeOfFile(target);
+      if (data <> '') and (mime <> '') and GeomOf(n, nil, nil, Dx, Dy, r) then
+      begin
+        o := TSlideObject.Create(okMedia);
+        o.HasGeom := True; o.Geom := r; o.ImageData := data; o.ImageMime := mime;
+        o.Alt := At(El(El(n, 'p:nvPicPr'), 'p:cNvPr'), 'name');
+        if S <> nil then S.Objects.Add(o) else Decor.Add(o);
+      end
+      else Warn('A video or sound that is not stored in the file (or of a kind not known here) was left out.');
     end
     else if n.NodeName = 'p:pic' then
     begin

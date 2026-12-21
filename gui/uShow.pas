@@ -8,7 +8,7 @@ unit uShow;
 interface
 
 uses Classes, SysUtils, Math, Forms, Controls, Graphics, ExtCtrls, LCLType, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen,
-  uSlide, uSlideDraw, uTransFx;
+  Process, uSlide, uSlideDraw, uTransFx, uMedia;
 
 { Start: the slide to begin with; Presenter: also open the presenter view }
 procedure RunSlideShow(Owner: TComponent; Deck: TDeck; Start: Integer; Presenter: Boolean);
@@ -65,6 +65,9 @@ type
     procedure KeyDown(var Key: Word);
     procedure KeyChar(C: Char);
     procedure Click(Right: Boolean);
+    { a click at X, Y of a W x H screen: plays the video or sound under it, else goes on }
+    procedure ClickAt(X, Y, W, H: Integer; Right: Boolean);
+    procedure PlayMedia(O: TSlideObject);
     function SlideAt(P: Integer): TSlide;
     procedure ArmAdvance;
     procedure DrawAudience(B: TBGRABitmap);
@@ -246,6 +249,72 @@ begin
   if Right then Prev else Next;
 end;
 
+procedure TShow.ClickAt(X, Y, W, H: Integer; Right: Boolean);
+var
+  sc: Double;
+  sx, sy, i: Integer;
+  sl: TSlide;
+  o: TSlideObject;
+  r: TRect100;
+begin
+  if (not Right) and (Pos < Length(Vis)) and (W > 0) and (H > 0) then
+  begin
+    sl := Deck.Slides[Vis[Pos]];
+    sc := Min(W / Deck.Width, H / Deck.Height);
+    sx := Round((X - (W - Deck.Width * sc) / 2) / sc);
+    sy := Round((Y - (H - Deck.Height * sc) / 2) / sc);
+    for i := sl.Objects.Count - 1 downto 0 do
+    begin
+      o := TSlideObject(sl.Objects[i]);
+      if o.Kind <> okMedia then Continue;
+      r := Deck.RectOf(sl, o);
+      if (sx >= r.X) and (sx <= r.X + r.W) and (sy >= r.Y) and (sy <= r.Y + r.H) then
+      begin
+        PlayMedia(o);
+        Exit;
+      end;
+    end;
+  end;
+  Click(Right);
+end;
+
+{ the file goes to a temporary place and a player of the system shows it; mpv, vlc, ffplay and xdg-open are tried in this order }
+procedure TShow.PlayMedia(O: TSlideObject);
+const
+  Players: array[0..3] of string = ('mpv', 'vlc', 'ffplay', 'xdg-open');
+  Args: array[0..3] of string = ('--fs', '--fullscreen', '-autoexit', '');
+var
+  fn: string;
+  fs: TFileStream;
+  p: TProcess;
+  i: Integer;
+  exe: string;
+begin
+  fn := IncludeTrailingPathDelimiter(GetTempDir) + 'mkpresent-media-' + IntToStr(GetProcessID) + '.' + MediaExtOfMime(O.ImageMime);
+  fs := TFileStream.Create(fn, fmCreate);
+  try
+    if O.ImageData <> '' then fs.WriteBuffer(O.ImageData[1], Length(O.ImageData));
+  finally
+    fs.Free;
+  end;
+  for i := 0 to High(Players) do
+  begin
+    exe := ExeSearch(Players[i], GetEnvironmentVariable('PATH'));
+    if exe = '' then Continue;
+    p := TProcess.Create(nil);
+    try
+      p.Executable := exe;
+      if Args[i] <> '' then p.Parameters.Add(Args[i]);
+      p.Parameters.Add(fn);
+      p.Options := [poNoConsole];
+      p.Execute;
+    except
+    end;
+    p.Free;
+    Exit;
+  end;
+end;
+
 procedure TShow.DrawAudience(B: TBGRABitmap);
 var
   w, h: Integer;
@@ -382,7 +451,7 @@ end;
 
 procedure TShowForm.MouseDownH(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 begin
-  Ctl.Click(Button = mbRight);
+  if IsPresenter then Ctl.Click(Button = mbRight) else Ctl.ClickAt(X, Y, ClientWidth, ClientHeight, Button = mbRight);
 end;
 
 procedure TShowForm.ShowH(Sender: TObject);

@@ -21,7 +21,7 @@ procedure SavePptx(Deck: TDeck; const FileName: string; Report: TStrings = nil);
 
 implementation
 
-uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure;
+uses Math, StrUtils, DateUtils, Zipper, uRich, uLayout, uAutofit, uFontMeasure, uMedia;
 
 type
   TPart = record
@@ -176,7 +176,7 @@ begin
   begin
     v := Items.ValueFromIndex[i];
     parts := v.Split('|');
-    Result := Result + '<Relationship Id="' + Items.Names[i] + '" Type="' + RelNs + parts[0] + '" Target="' + EscA(parts[1]) + '"';
+    Result := Result + '<Relationship Id="' + Items.Names[i] + '" Type="' + IfThen(Copy(parts[0], 1, 4) = 'http', parts[0], RelNs + parts[0]) + '" Target="' + EscA(parts[1]) + '"';
     if parts[2] = '1' then Result := Result + ' TargetMode="External"';
     Result := Result + '/>';
   end;
@@ -682,6 +682,21 @@ begin
         if O.HasLine then Result := Result + LineXml(O);
         Result := Result + '</p:spPr></p:pic>';
       end;
+    okMedia:
+      begin
+        { a movie or sound is a picture (the poster) that has the file hanging on it }
+        media := 'media' + IntToStr(NewId) + '.' + MediaExtOfMime(O.ImageMime);
+        AddPart('ppt/media/' + media, O.ImageData, '');
+        ptag := 'poster' + IntToStr(NewId) + '.png';
+        AddPart('ppt/media/' + ptag, MediaPosterPng(not IsVideoMime(O.ImageMime)), '');
+        rid := FRels.Add(IfThen(IsVideoMime(O.ImageMime), 'video', 'audio'), '../media/' + media);
+        Result := '<p:pic><p:nvPicPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '" descr="' + EscA(O.Alt) + '"/>' +
+          '<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr><a:' + IfThen(IsVideoMime(O.ImageMime), 'videoFile', 'audioFile') +
+          ' r:link="' + rid + '"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="' +
+          FRels.Add('http://schemas.microsoft.com/office/2007/relationships/media', '../media/' + media) + '"/></p:ext></p:extLst></p:nvPr></p:nvPicPr>' +
+          '<p:blipFill><a:blip r:embed="' + FRels.Add('image', '../media/' + ptag) + '"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
+          '<p:spPr>' + XfrmXml(r) + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>';
+      end;
     okTable:
       begin
         Result := '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvGraphicFramePr>' +
@@ -701,7 +716,8 @@ begin
       end;
     okLine, okArrow:
       begin
-        Result := '<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>' + XfrmXml(r) +
+        Result := '<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="' + id + '" name="' + EscA(nm) + '"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>' +
+          StringReplace(XfrmXml(r), '<a:xfrm>', '<a:xfrm' + IfThen(O.FlipH, ' flipH="1"', '') + IfThen(O.FlipV, ' flipV="1"', '') + '>', []) +
           '<a:prstGeom prst="line"><a:avLst/></a:prstGeom>';
         if O.HasLine then
           Result := Result + '<a:ln w="' + IntToStr(Max(1, Emu(O.LineWidth))) + '">' + ColorXml(O.LineColor, O.LineSlot) +
@@ -1153,7 +1169,11 @@ begin
     '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
     '<Relationship Id="rId3" Type="' + RelNs + 'extended-properties" Target="docProps/app.xml"/></Relationships>', '');
   ct := XmlHead + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
-    '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>';
+    '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>' +
+    '<Default Extension="mp4" ContentType="video/mp4"/><Default Extension="mov" ContentType="video/quicktime"/><Default Extension="webm" ContentType="video/webm"/>' +
+    '<Default Extension="ogv" ContentType="video/ogg"/><Default Extension="avi" ContentType="video/x-msvideo"/><Default Extension="mp3" ContentType="audio/mpeg"/>' +
+    '<Default Extension="m4a" ContentType="audio/mp4"/><Default Extension="wav" ContentType="audio/wav"/><Default Extension="ogg" ContentType="audio/ogg"/>' +
+    '<Default Extension="oga" ContentType="audio/ogg"/>';
   for i := 0 to High(FParts) do
     if FParts[i].CType <> '' then ct := ct + '<Override PartName="/' + FParts[i].Name + '" ContentType="' + FParts[i].CType + '"/>';
   ct := ct + '</Types>';

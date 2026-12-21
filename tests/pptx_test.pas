@@ -175,6 +175,7 @@ begin
     o := d.AddShape(s, okTriangle, Rect100(5000, 9000, 3000, 1500));
     o := d.AddShape(s, okArrow, Rect100(9000, 9000, 3000, 0));
     o.HasLine := True; o.LineColor := $0000FF; o.LineSlot := -1; o.LineWidth := 100;
+    o.FlipV := True;
     o.HasLine := True; o.LineColor := $FF0000; o.LineSlot := -1; o.LineWidth := 100;
     png := ReadAll('icons/mkpresent-64.png');
     d.AddPicture(s, png, Rect100(12000, 5000, 2000, 2000), 'The icon');
@@ -285,9 +286,9 @@ begin
           case TSlideObject(d2.Slides[2].Objects[i]).Kind of
             okRoundRect: k := k or 1;
             okTriangle: k := k or 2;
-            okArrow: k := k or 4;
+            okArrow: begin k := k or 4; if TSlideObject(d2.Slides[2].Objects[i]).FlipV then k := k or 8; end;
           end;
-        Check(k = 7, 'import: rounded rectangle, triangle and arrow ' + IntToStr(k));
+        Check(k = 15, 'import: rounded rectangle, triangle and flipped arrow ' + IntToStr(k));
       end;
     finally
       w.Free;

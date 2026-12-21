@@ -63,6 +63,8 @@ type
     function UnionStart: TRect100;
     { aligning: with several objects to their common edges, with one to the slide }
     procedure AlignSelected(Mode: TAlignMode);
+    { lines and arrows: start at the other side }
+    procedure FlipSelected(Horizontal: Boolean);
     procedure DistributeSelected(Horizontal: Boolean);
     function RectOfSelected: TRect100;
 
@@ -98,6 +100,7 @@ type
     procedure Backward;
     function AddTextBox(const R: TRect100): TSlideObject;
     function AddTable(ARows, ACols: Integer): TSlideObject;
+    function AddMedia(const Data: RawByteString; const Mime, AName: string): TSlideObject;
     { Row and Col: the cell the command is about }
     procedure TableOp(Op: TTableOp; Row, Col: Integer);
     function AddShape(Kind: TObjKind; const R: TRect100): TSlideObject;
@@ -636,6 +639,21 @@ begin
   Changed;
 end;
 
+procedure TDeckEditor.FlipSelected(Horizontal: Boolean);
+var
+  k: Integer;
+  o: TSlideObject;
+begin
+  Push;
+  for k := 0 to High(FMulti) do
+  begin
+    o := TSlideObject(CurrentSlide.Objects[FMulti[k]]);
+    if o.Kind in [okLine, okArrow] then
+      if Horizontal then o.FlipH := not o.FlipH else o.FlipV := not o.FlipV;
+  end;
+  Changed;
+end;
+
 procedure TDeckEditor.AlignSelected(Mode: TAlignMode);
 var
   k: Integer;
@@ -874,6 +892,19 @@ function TDeckEditor.AddTextBox(const R: TRect100): TSlideObject;
 begin
   Push;
   Result := FDeck.AddText(CurrentSlide, R, 'Normal');
+  SetSel(CurrentSlide.Objects.Count - 1);
+  Changed;
+end;
+
+function TDeckEditor.AddMedia(const Data: RawByteString; const Mime, AName: string): TSlideObject;
+var
+  w, h: Integer;
+begin
+  Push;
+  w := FDeck.Width * 2 div 5;
+  h := w * 9 div 16;
+  if Copy(Mime, 1, 6) = 'audio/' then h := w div 4;
+  Result := FDeck.AddMedia(CurrentSlide, Data, Mime, AName, Rect100((FDeck.Width - w) div 2, (FDeck.Height - h) div 2, w, h));
   SetSel(CurrentSlide.Objects.Count - 1);
   Changed;
 end;

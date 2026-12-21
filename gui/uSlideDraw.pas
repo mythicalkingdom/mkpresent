@@ -9,7 +9,7 @@ unit uSlideDraw;
 
 interface
 
-uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit;
+uses Classes, SysUtils, Math, Graphics, BGRABitmap, BGRABitmapTypes, uRich, uLayout, uSlide, uFontMeasure, uAutofit, uMedia;
 
 type
   { the layout of one text frame, for drawing it and for the caret of the editor }
@@ -211,6 +211,7 @@ var
   pts: array of TPointF;
   cell: TSlideObject;
   i: Integer;
+  lx1, ly1, lx2, ly2: Integer;
 begin
   if S <> nil then r := Deck.RectOf(S, O) else r := O.Geom;
   x1 := OX + Round(r.X * Scale);
@@ -218,6 +219,28 @@ begin
   x2 := OX + Round((r.X + r.W) * Scale);
   y2 := OY + Round((r.Y + r.H) * Scale);
   case O.Kind of
+    okMedia:
+      begin
+        B.FillRect(x1, y1, x2, y2, BGRA($30, $30, $30), dmSet);
+        SetLength(pts, 3);
+        if IsVideoMime(O.ImageMime) then
+        begin
+          rad := Min(x2 - x1, y2 - y1) * 0.22;
+          pts[0] := PointF((x1 + x2) / 2 - rad * 0.7, (y1 + y2) / 2 - rad);
+          pts[1] := PointF((x1 + x2) / 2 + rad * 0.9, (y1 + y2) / 2);
+          pts[2] := PointF((x1 + x2) / 2 - rad * 0.7, (y1 + y2) / 2 + rad);
+          B.FillPolyAntialias(pts, BGRA($E0, $E0, $E0));
+        end
+        else
+        begin
+          rad := Min(x2 - x1, y2 - y1) * 0.1;
+          B.FillRoundRectAntialias((x1 + x2) / 2 - rad * 2.5, (y1 + y2) / 2 - rad * 0.4, (x1 + x2) / 2 + rad * 2.5, (y1 + y2) / 2 + rad * 0.4, rad * 0.3, rad * 0.3, BGRA($E0, $E0, $E0));
+        end;
+        B.FontName := 'DejaVu Sans';
+        B.FontHeight := Max(8, Round(Min(x2 - x1, y2 - y1) * 0.07));
+        B.FontStyle := [];
+        if O.Alt <> '' then B.TextOut(x1 + 6, y2 - B.FontHeight - 8, O.Alt, BGRA($C0, $C0, $C0));
+      end;
     okTable:
       for i := 0 to O.Cells.Count - 1 do
       begin
@@ -285,19 +308,21 @@ begin
           okLine, okArrow:
             if O.HasLine then
             begin
+              if O.FlipH then begin lx1 := x2; lx2 := x1; end else begin lx1 := x1; lx2 := x2; end;
+              if O.FlipV then begin ly1 := y2; ly2 := y1; end else begin ly1 := y1; ly2 := y2; end;
               if O.Kind = okArrow then
               begin
                 { stop the shaft at the base of the head }
-                ang := ArcTan2(y2 - y1, x2 - x1);
+                ang := ArcTan2(ly2 - ly1, lx2 - lx1);
                 hl := Max(lw * 5, 10.0);
-                B.DrawLineAntialias(x1, y1, x2 - Cos(ang) * hl * 0.8, y2 - Sin(ang) * hl * 0.8, Pix(O.LineColor), lw);
+                B.DrawLineAntialias(lx1, ly1, lx2 - Cos(ang) * hl * 0.8, ly2 - Sin(ang) * hl * 0.8, Pix(O.LineColor), lw);
                 SetLength(pts, 3);
-                pts[0] := PointF(x2, y2);
-                pts[1] := PointF(x2 - Cos(ang) * hl + Sin(ang) * hl * 0.45, y2 - Sin(ang) * hl - Cos(ang) * hl * 0.45);
-                pts[2] := PointF(x2 - Cos(ang) * hl - Sin(ang) * hl * 0.45, y2 - Sin(ang) * hl + Cos(ang) * hl * 0.45);
+                pts[0] := PointF(lx2, ly2);
+                pts[1] := PointF(lx2 - Cos(ang) * hl + Sin(ang) * hl * 0.45, ly2 - Sin(ang) * hl - Cos(ang) * hl * 0.45);
+                pts[2] := PointF(lx2 - Cos(ang) * hl - Sin(ang) * hl * 0.45, ly2 - Sin(ang) * hl + Cos(ang) * hl * 0.45);
                 B.FillPolyAntialias(pts, Pix(O.LineColor));
               end
-              else B.DrawLineAntialias(x1, y1, x2, y2, Pix(O.LineColor), lw);
+              else B.DrawLineAntialias(lx1, ly1, lx2, ly2, Pix(O.LineColor), lw);
             end;
         end;
       end;

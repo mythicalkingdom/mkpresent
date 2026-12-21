@@ -8,7 +8,7 @@ interface
 uses
   Classes, SysUtils, Graphics, Controls, Forms, Dialogs, ExtCtrls, StdCtrls, LCLType, Math, Contnrs, FileUtil,
   BGRABitmap, BGRABitmapTypes, uTheme, uFlat, uTabs, uSlide, uSlideEdit, uSlideCanvas, uSorter, uSlideDraw, StrUtils, uOdp, uPptxIn,
-  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uShow;
+  uSlidePdf, uSlideMd, uImage, uRich, uStyleDlg, uHelper, uHelperDlg, uSlideHelper, uSplitDlg, uMasterEdit, uThemeDlg, uDeckTheme, uColorDlg, uMasterDlg, uFooterDlg, uAboutDlg, uVersion, uPptxOut, uTransDlg, uTableDlg, uMedia, uShow;
 
 const
   HelperCmdBase = 1000;        { menu commands of helper actions: base + helper * 100 + action }
@@ -18,9 +18,9 @@ type
     cmPhTitle, cmPhSubtitle, cmPhBody, cmPhFooter, cmPhNumber, cmHelperEdit, cmHelperManage, cmNew, cmOpen, cmSave, cmSaveAs, cmExportPdf, cmExportPptx, cmImportMd, cmExportMd, cmCloseTab, cmQuit,
     cmUndo, cmRedo, cmDelete, cmEditText,
     cmNewSlide, cmDupSlide, cmDelSlide, cmHide, cmSlideUp, cmSlideDown,
-    cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow, cmPicture, cmTable,
+    cmTextBox, cmRect, cmEllipse, cmRoundRect, cmTriangle, cmLine, cmArrow, cmPicture, cmMedia, cmTable,
     cmRowAbove, cmRowBelow, cmColLeft, cmColRight, cmDelRow, cmDelCol,
-    cmFront, cmBack, cmForward, cmBackward, cmResetPlace,
+    cmFront, cmBack, cmForward, cmBackward, cmFlipH, cmFlipV, cmResetPlace,
     cmBold, cmItalic, cmUnderline, cmStyles, cmDark, cmAutofit, cmCut, cmCopy, cmPaste, cmSelectAll, cmAlignL, cmAlignC, cmAlignR, cmAlignT, cmAlignM, cmAlignB, cmDistH, cmDistV, cmTextColor, cmLeft, cmCenter, cmRight,
     cmLayoutBase = 100);
 
@@ -400,6 +400,7 @@ begin
   Item('Triangle', cmTriangle);
   Item('Line', cmLine);
   Item('Arrow', cmArrow);
+  Item('Video or Sound...', cmMedia);
   Item('Table...', cmTable);
   Item('Picture...', cmPicture);
   FMenu.AddSep;
@@ -411,6 +412,9 @@ begin
   Item('Send to Back', cmBack);
   Item('Bring Forward', cmForward);
   Item('Send Backward', cmBackward);
+  FMenu.AddSep;
+  Item('Flip Line Horizontally', cmFlipH);
+  Item('Flip Line Vertically', cmFlipV);
   FMenu.AddSep;
   Item('Align Left', cmAlignL);
   Item('Align Center', cmAlignC);
@@ -809,6 +813,9 @@ var
   nd: TDeck;
   w: TStringList;
   i, j, k: Integer;
+  mime: string;
+  media: RawByteString;
+  fs: TFileStream;
   m: TMaster;
   sheet: TStyleDefArray;
   renames: TStyleRenames;
@@ -997,6 +1004,34 @@ begin
         UpdateAll;
       end;
     cmPicture: begin FCanvas.EndEdit; InsertPicture; end;
+    cmMedia:
+      begin
+        FCanvas.EndEdit;
+        d := TOpenDialog.Create(Self);
+        try
+          d.Filter := MediaFilter;
+          if d.Execute then
+          begin
+            mime := MediaMimeOfFile(d.FileName);
+            if mime = '' then MessageDlg('Insert Video or Sound', 'That kind of file is not one mkpresent takes (mp4, mov, webm, ogv, avi, mp3, m4a, wav, ogg).', mtError, [mbOK], 0)
+            else
+            begin
+              fs := TFileStream.Create(d.FileName, fmOpenRead or fmShareDenyWrite);
+              try
+                SetLength(media, fs.Size);
+                if fs.Size > 0 then fs.ReadBuffer(media[1], fs.Size);
+              finally
+                fs.Free;
+              end;
+              ed.AddMedia(media, mime, ExtractFileName(d.FileName));
+              t.Modified := True;
+              UpdateAll;
+            end;
+          end;
+        finally
+          d.Free;
+        end;
+      end;
     cmTable:
       begin
         FCanvas.EndEdit;
@@ -1031,6 +1066,7 @@ begin
     cmBack: begin ed.SendToBack; t.Modified := True; UpdateAll; end;
     cmForward: begin ed.Forward; t.Modified := True; UpdateAll; end;
     cmBackward: begin ed.Backward; t.Modified := True; UpdateAll; end;
+    cmFlipH, cmFlipV: begin ed.FlipSelected(Cmd = cmFlipH); t.Modified := True; UpdateAll; end;
     cmResetPlace: begin ed.ResetToLayout; t.Modified := True; UpdateAll; end;
     cmMasterEnter..cmPhNumber, cmPhDate: MasterCommand(Cmd);
     cmMasterUse..cmMasterDelete: MasterAdmin(Cmd);
